@@ -21,13 +21,16 @@ The MVP uses a **simplified stack** to enable rapid delivery:
 - **Web App** (React/TypeScript/Vite): SPA with TanStack Query, Zustand, React Router
 - **PostgreSQL**: Primary database for all data (users, legacies, stories, media references)
 - **S3**: Media storage (images, videos)
-- **Neptune** (graph database): Social network relationships and story-extracted entity connections
+- **Amazon Bedrock**: AI model access, called directly from core-api via the alias catalog `services/core-api/app/config/bedrock_models.yaml`
+- **Runtime**: ECS on Fargate (cluster `mosaic`), one shared ALB, RDS PostgreSQL 16 (`db.t4g.micro`); CDK in `infra/cdk`. See [infra/LEAN-RUNTIME.md](infra/LEAN-RUNTIME.md)
 - **Google OAuth**: User authentication (no Cognito)
 
 **What we're NOT using (deferred to future phases)**:
 - ❌ OpenSearch / Elasticsearch (using Postgres search)
 - ❌ SNS/SQS event bus (direct database writes)
-- ✅ LiteLLM proxy (deployed in `aiservices` namespace, Bedrock models configured)
+- ❌ LiteLLM proxy (no longer deployed; core-api calls Bedrock directly)
+- ❌ Neptune / graph database (retired; graph augmentation disabled)
+- ❌ EKS / Kubernetes (production moved to ECS Fargate 2026-11-28; return path in [infra/EKS-RETURN.md](infra/EKS-RETURN.md))
 - ❌ Module Federation plugins (deferred)
 - ❌ Microservices decomposition (single service)
 
@@ -48,7 +51,7 @@ Complex features documented in [docs/architecture/target/](docs/architecture/tar
 4. **Vite + React Router** for web app (Next.js only for future marketing site)
 5. **Direct API calls** - No proxies, no message queues (simplicity over theoretical scalability)
 6. **Separate backend/frontend** - Independent deployment and scaling
-7. **Helm deployments** to existing EKS cluster
+7. **ECS Fargate + CDK** for production (Helm charts kept dormant for an EKS return path)
 
 ## Operational Guidelines
 
@@ -86,26 +89,28 @@ python -m pytest
 python -m app.main
 ```
 
-### Production Deployment
+### Production Deployment: ECS release workflow + CDK
 
-Production changes flow through GitOps:
+Production runs on ECS Fargate (moved from EKS on 2026-11-28; see [infra/LEAN-RUNTIME.md](infra/LEAN-RUNTIME.md)). Production changes flow through the repository:
 
-1. **All changes must be committed to the repository** - No manual kubectl/helm changes in production
+1. **All changes must be committed to the repository** - No manual changes to ECS services, task definitions or CDK-owned resources in production
 2. **GitHub Actions validates** - Build must pass, tests must succeed
-3. **ArgoCD reconciles automatically** - Picks up changes after successful CI
+3. **Release workflow deploys** - `build-push.yml` job `deploy-ecs` registers task definitions, runs the `migrate` one-off task, updates core-api then web, and verifies stability (push to `develop` -> staging, `main` -> prod). Infrastructure changes deploy via `cdk-deploy.yml` (`cdk deploy --all`).
 
 **Allowed production tools** (for inspection/debugging only, not configuration):
-- `argocd` - View sync status, trigger manual syncs
-- `kubectl` - Inspect resources, view logs
-- `helm` - Template validation, dry-runs
-- `aws` - Check AWS resources
+- `aws ecs` / `aws logs` / `aws cloudwatch` - Describe services, ECS Exec, view logs, metrics and alarms
+- `aws` - Check other AWS resources
+- `cdk diff` / `cdk synth` - Preview infrastructure changes (deploys go through CI)
 - `gh` - GitHub operations
 - `git` - Version control
 
+`kubectl`, `argocd` and `helm` no longer apply to production. The Helm charts and the `mosaic-stories/gitops` repo are kept dormant for a possible return to EKS ([infra/EKS-RETURN.md](infra/EKS-RETURN.md)).
+
 ### Infrastructure References
 
-- **Core infrastructure** (EKS, Karpenter, external-secrets, Route53, IAM): https://github.com/mosaic-stories/infrastructure (local: `/apps/mosaic-life-infrastructure`)
-- **Application deployment** (Helm charts, CDK): Managed in this repository under `infra/`
+- **Core infrastructure** (VPC, Route53 zone, IAM, GitHub OIDC deploy roles; formerly also EKS): https://github.com/mosaic-stories/infrastructure (local: `/apps/mosaic-life-infrastructure`)
+- **Application deployment** (ECS/ALB/RDS CDK stacks, release scripts): Managed in this repository under `infra/` ([LEAN-RUNTIME.md](infra/LEAN-RUNTIME.md), [DEPLOYMENT.md](infra/DEPLOYMENT.md))
+- **EKS return path** (dormant Helm charts + `mosaic-stories/gitops`): [infra/EKS-RETURN.md](infra/EKS-RETURN.md)
 
 ### Production URLs
 
@@ -202,7 +207,7 @@ docker compose -f infra/compose/docker-compose.yml exec postgres pg_dump -U post
 # Database: core, User: postgres, Password: postgres
 ```
 
-### Graph Database (Neptune/TinkerPop)
+### Graph Database (Neptune/TinkerPop, local only)
 
 ```bash
 # Start the local graph database
@@ -287,10 +292,10 @@ Living capability specs (current system behavior) live in **openspec/specs/** an
 
 ### Infrastructure
 - **Container Registry:** ECR
-- **Charts:** Helm (OCI format)
-- **Deployment:** Kubernetes via ArgoCD GitOps
+- **IaC:** AWS CDK (`infra/cdk`); Helm charts kept dormant for an EKS return path
+- **Deployment:** ECS Fargate via the `deploy-ecs` release job in GitHub Actions
 - **CI/CD:** GitHub Actions
-- **Observability:** OpenTelemetry + Jaeger, Prometheus metrics, structured JSON logs
+- **Observability:** Structured JSON logs to CloudWatch Logs, CloudWatch dashboard/alarms in production (OpenTelemetry + Jaeger and Prometheus run locally only)
 
 ## Development Workflow
 
@@ -426,9 +431,10 @@ OpenSearch indexes with tenant isolation:
 │       ├── alembic/      # Database migrations
 │       └── pyproject.toml
 ├── infra/
-│   ├── helm/             # Helm charts per service
+│   ├── helm/             # Helm charts (dormant; EKS return path)
 │   ├── compose/          # docker-compose.yml for local dev
-│   └── cdk/              # AWS CDK infrastructure (future)
+│   ├── cdk/              # AWS CDK: ECS runtime, ALB, RDS, DNS, alarms
+│   └── config/           # runtime-env/{prod,staging}.yaml (non-secret env)
 ├── packages/
 │   └── shared-types/     # Shared TypeScript types
 ├── openspec/             # OpenSpec: living specs + in-flight changes (see SPEC-DRIVEN-WORKFLOW.md)
@@ -500,7 +506,7 @@ When working with this codebase:
 1. **Docker Compose only** - Never use standalone `docker` CLI. Always use `docker compose -f infra/compose/docker-compose.yml ...`
 2. **uv for Python** - Never use `pip`, `python`, or `venv` directly. Always use `uv run ...` or `uv sync`
 3. **Validate all backend changes** - Run `just validate-backend` before completing any backend task. All code must pass ruff and mypy checks.
-4. **GitOps for production** - All production changes must be committed to repo. Never make manual changes via kubectl/helm
+4. **Repo-driven production** - All production changes go through the repo (release workflow + CDK). No manual changes to ECS services or CDK-owned resources; `kubectl`/`argocd`/`helm` no longer apply to prod
 
 ### Architecture Guidelines
 
@@ -522,8 +528,8 @@ When working with this codebase:
 
 ### Infrastructure Context
 
-- **Core infrastructure repo:** `/apps/mosaic-life-infrastructure` (EKS, Karpenter, external-secrets, Route53, IAM)
-- **Application infra:** Managed in this repo under `infra/` (Helm charts, CDK)
+- **Core infrastructure repo:** `/apps/mosaic-life-infrastructure` (VPC, Route53, IAM, deploy roles)
+- **Application infra:** Managed in this repo under `infra/` (CDK, ECS release scripts; Helm charts dormant)
 - **Production URLs:** https://mosaiclife.me (web), https://api.mosaiclife.me (API)
 
 ## Additional Resources

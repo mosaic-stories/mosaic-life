@@ -56,8 +56,8 @@ If a document is missing or outdated, prefer newer decisions captured in CLAUDE.
 - **Web App** (React/TypeScript/Vite): SPA with TanStack Query, Zustand, React Router
 - **PostgreSQL**: Primary database for all data (users, legacies, stories, media references)
 - **S3**: Media storage (images, videos)
-- **Neptune** (graph database): Social relationships and story-extracted entity connections
-- **LiteLLM proxy**: AI model access (deployed in `aiservices` namespace, Bedrock models configured)
+- **Amazon Bedrock**: AI model access, called directly from core-api (`AI_LLM_PROVIDER=bedrock`; alias catalog in `services/core-api/app/config/bedrock_models.yaml`)
+- **Runtime**: ECS on Fargate + RDS PostgreSQL 16, managed by CDK (`infra/LEAN-RUNTIME.md`)
 - **OIDC auth**: Google OAuth in production; Keycloak locally (`AUTH_PROVIDER` selects; no Cognito)
 
 ### What We're NOT Using (Deferred)
@@ -66,8 +66,10 @@ If a document is missing or outdated, prefer newer decisions captured in CLAUDE.
 - ❌ SNS/SQS event bus (direct database writes)
 - ❌ Module Federation plugins (deferred)
 - ❌ Microservices decomposition (single service)
+- ❌ Neptune / graph database (retired; graph augmentation disabled) and LiteLLM proxy (no longer deployed)
+- ❌ EKS / Kubernetes in production (moved to ECS 2026-11-28; see `infra/EKS-RETURN.md`)
 
-**Migration path:** See MVP-SIMPLIFIED-ARCHITECTURE.md for when and how to add OpenSearch, Neo4j, microservices, etc.
+**Migration path:** See MVP-SIMPLIFIED-ARCHITECTURE.md for when and how to add OpenSearch, a graph database, EKS, microservices, etc.
 
 ---
 
@@ -118,21 +120,22 @@ python -m pytest
 python -m app.main
 ```
 
-### Production Deployment: GitOps Only
+### Production Deployment: ECS release workflow + CDK
 
-Production changes flow through GitOps:
+Production runs on ECS Fargate (moved from EKS on 2026-11-28; see [infra/LEAN-RUNTIME.md](infra/LEAN-RUNTIME.md)). Production changes flow through the repository:
 
-1. **All changes must be committed to the repository** - No manual kubectl/helm changes in production
+1. **All changes must be committed to the repository** - No manual changes to ECS services, task definitions or CDK-owned resources in production
 2. **GitHub Actions validates** - Build must pass, tests must succeed
-3. **ArgoCD reconciles automatically** - Picks up changes after successful CI
+3. **Release workflow deploys** - `build-push.yml` job `deploy-ecs` registers task definitions, runs the `migrate` one-off task, updates core-api then web, and verifies stability (push to `develop` -> staging, `main` -> prod). Infrastructure changes deploy via `cdk-deploy.yml` (`cdk deploy --all`).
 
 **Allowed production tools** (for inspection/debugging only, not configuration):
-- `argocd` - View sync status, trigger manual syncs
-- `kubectl` - Inspect resources, view logs
-- `helm` - Template validation, dry-runs
-- `aws` - Check AWS resources
+- `aws ecs` / `aws logs` / `aws cloudwatch` - Describe services, ECS Exec, view logs, metrics and alarms
+- `aws` - Check other AWS resources
+- `cdk diff` / `cdk synth` - Preview infrastructure changes (deploys go through CI)
 - `gh` - GitHub operations
 - `git` - Version control
+
+`kubectl`, `argocd` and `helm` no longer apply to production. The Helm charts and the `mosaic-stories/gitops` repo are kept dormant for a possible return to EKS ([infra/EKS-RETURN.md](infra/EKS-RETURN.md)).
 
 ---
 
@@ -162,7 +165,7 @@ Run `openspec validate` before requesting review. Requirement sources (design re
 * **Languages & frameworks** per CODING-STANDARDS.md:
 
   * Frontend: React + TS + **Vite**, **React Router**, **TanStack Query**, **Zustand**, **TipTap** editor; **SSE** for streaming.
-  * Backend: **FastAPI**, Pydantic v2, Postgres (SQLAlchemy/Alembic), Neptune via adapters. AI calls go through the **LiteLLM proxy**; future phases may add OpenSearch, SNS/SQS.
+  * Backend: **FastAPI**, Pydantic v2, Postgres (SQLAlchemy/Alembic). AI calls go directly to **Amazon Bedrock** via the alias catalog (no LiteLLM, no graph database); future phases may add OpenSearch, SNS/SQS.
 * **Auth:** OIDC with BFF-managed httpOnly cookies — Google OAuth in production, Keycloak locally (`AUTH_PROVIDER`).
 * **Plugins:** Deferred to post-MVP. Future: UI via **Module Federation** (Pattern A); backend plugins deploy via **Helm-only** (Pattern 1).
 * **Search:** Postgres full-text search for MVP. Future: **OpenSearch** with k-NN vectors for hybrid search.
@@ -199,8 +202,8 @@ Run `openspec validate` before requesting review. Requirement sources (design re
 ## 9) CI/CD Expectations
 
 * Generate SBOM (syft) and sign images/charts (cosign) in GitHub Actions.
-* Use Helm (OCI) charts; ArgoCD deploys from a GitOps repo. No direct kubectl to prod.
-* Include chart updates and values changes in PRs.
+* Production deploys via the `deploy-ecs` release job and CDK (`cdk-deploy.yml`); no manual changes to prod resources. Helm charts under `infra/helm/` are kept dormant for a possible EKS return (`infra/EKS-RETURN.md`) — keep the CI `helm-template` job passing.
+* Include CDK/runtime-env changes (`infra/config/runtime-env/*.yaml`) in PRs.
 
 ---
 
@@ -239,7 +242,7 @@ Files: services/stories/*, packages/shared-types/*
 
 ```
 Goal: Index Story updates in OpenSearch (hybrid + vector-ready).
-Inputs: index mapping, outbox event payload, LiteLLM embedding call.
+Inputs: index mapping, outbox event payload, Bedrock embedding call.
 Acceptance: idempotent indexing, alias switch pattern, integration test with Localstack/OpenSearch.
 Files: services/search-indexer/*
 ```
@@ -257,9 +260,9 @@ Files: services/search-indexer/*
 ## 12) Known Consistency Decisions (Latest)
 
 * **Spec-driven workflow:** OpenSpec is the backbone for non-trivial changes (docs/developer/SPEC-DRIVEN-WORKFLOW.md). Spec Kit was evaluated and not adopted; its constitution/clarify ideas are folded into our docs and proposal rules. `docs/plans/` is legacy.
-* **Postgres + Neptune:** Postgres for primary data and search; Neptune (graph) for social relationships and story-entity connections. OpenSearch deferred until proven necessary.
+* **Postgres only:** Postgres for primary data and search. Neptune was retired in 2026-11 (graph augmentation disabled); OpenSearch deferred until proven necessary.
 * **OIDC dual-provider:** Google OAuth in production, Keycloak for offline-capable local dev (`AUTH_PROVIDER`); no Cognito.
-* **LiteLLM proxy** for all AI model access (Bedrock models configured); no direct provider SDK calls.
+* **Direct Bedrock** for AI model access in production (LiteLLM is no longer deployed); models are referenced by alias via `bedrock_models.yaml`.
 * **Single-tenant** product. Multi-tenancy may be added later; design APIs to accept a tenant_id without exposing it in UI now.
 * **Vite + React Router** for the web app shell. Next.js may be used only for a separate marketing site later.
 * **SSE-first** streaming for AI chat; WebSockets are optional later.
