@@ -38,7 +38,7 @@ kubectl get clusterrole github-actions-deploy
 kubectl get clusterrolebinding github-actions-deploy
 ```
 
-See `docs/cicd/QUICK-START.md` for detailed verification steps.
+See `docs/archive/eks-era/cicd/QUICK-START.md` for detailed verification steps.
 
 ## For Infrastructure Operators
 
@@ -51,4 +51,4 @@ To set up or modify CI/CD infrastructure:
 
 ## Historical Reference
 
-The `setup-instructions.md` file in this directory is retained for historical reference but is no longer the active deployment method.
+The former `setup-instructions.md` was archived to `docs/archive/eks-era/iam/setup-instructions.md` and is no longer the active deployment method.

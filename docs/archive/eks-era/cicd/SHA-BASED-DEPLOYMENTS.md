@@ -426,6 +426,6 @@ just deploy-sha <previous-sha> prod
 
 ## See Also
 
-- [GitOps Setup Guide](GITOPS-SETUP.md)
+- [GitOps Setup Guide](../ops/GITOPS-SETUP.md)
 - [CI/CD Overview](README.md)
-- [Deployment Runbook](../ops/DEPLOYMENT-RUNBOOK.md) (if exists)
+- [Deployment Guide](../../../../infra/DEPLOYMENT.md)
