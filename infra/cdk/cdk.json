@@ -15,7 +15,7 @@
     ]
   },
   "context": {
-    "eksRoles": true,
+    "eksRoles": false,
     "leanRuntime": true,
     "manageDns": "prod,staging",
     "dbCopy": false,
