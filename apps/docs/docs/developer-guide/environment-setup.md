@@ -1,51 +1,18 @@
 # Developer Environment Setup
 
-This comprehensive guide covers everything you need to set up a complete development environment for the Mosaic Life platform, including multi-system configuration, AWS authentication, Kubernetes access, and CI/CD workflows.
+This comprehensive guide covers everything you need to set up a complete development environment for the Mosaic Life platform, including multi-system configuration, AWS authentication, ECS access, and CI/CD workflows.
 
 ## Architecture Overview
 
-The Mosaic Life development workflow uses a multi-repository, multi-system architecture:
+Day-to-day development runs entirely in Docker Compose. Production and staging run on ECS Fargate (cluster `mosaic`) with RDS PostgreSQL; code reaches them through GitHub Actions (`develop` deploys staging, `main` deploys production). See [infra/DEPLOYMENT.md](https://github.com/mosaic-stories/mosaic-life/blob/main/infra/DEPLOYMENT.md) for details.
 
 ```mermaid
-graph TB
-    subgraph "Windows Desktop"
-        VS["VS Code + SSH Remote"]
-        Browser["Browser (AWS SSO, ArgoCD UI)"]
-        WinTools["AWS CLI, kubectl, gh"]
-    end
-
-    subgraph "Linux Development Server"
-        Code["Repository Clones"]
-        Docker["Docker + Compose"]
-        Tools["AWS CLI, kubectl, argocd, gh, just"]
-        AI["AI Coding Assistants"]
-    end
-
-    subgraph "GitHub"
-        Repos["Repositories"]
-        Actions["GitHub Actions"]
-    end
-
-    subgraph "AWS (us-east-1)"
-        ECR["ECR"]
-        EKS["EKS Cluster"]
-        S3["S3 Buckets"]
-        SecretsManager["Secrets Manager"]
-    end
-
-    subgraph "Kubernetes"
-        ArgoCD["ArgoCD"]
-        Apps["Application Pods"]
-    end
-
-    VS -->|SSH| Code
-    Browser -->|HTTPS| ArgoCD
-    Code --> Docker
-    Tools --> EKS
-    Actions --> ECR
-    Actions --> Repos
-    ECR --> ArgoCD
-    ArgoCD --> Apps
+graph LR
+    Dev["Developer: VS Code + Docker Compose"] -->|PR / push| GH["GitHub Actions"]
+    GH -->|build, scan, sign| ECR["ECR"]
+    GH -->|deploy-ecs: migrate, update services| ECS["ECS Fargate (staging, prod)"]
+    ECS --> RDS[("RDS PostgreSQL")]
+    ECS --> Bedrock["Amazon Bedrock"]
 ```
 
 ### Repository Structure
@@ -54,9 +21,10 @@ Clone the following repositories under `/apps`:
 
 | Repository | Local Path | Purpose |
 |------------|------------|---------|
-| [mosaic-stories/mosaic-life](https://github.com/mosaic-stories/mosaic-life) | `/apps/mosaic-life` | Main application (web, API, docs) |
-| [mosaic-stories/infrastructure](https://github.com/mosaic-stories/infrastructure) | `/apps/mosaic-life-infrastructure` | AWS/EKS infrastructure (CDK, eksctl) |
-| [mosaic-stories/gitops](https://github.com/mosaic-stories/gitops) | `/apps/mosaic-life-gitops` | Deployment configurations |
+| [mosaic-stories/mosaic-life](https://github.com/mosaic-stories/mosaic-life) | `/apps/mosaic-life` | Main application (web, API, docs, CDK) |
+| [mosaic-stories/infrastructure](https://github.com/mosaic-stories/infrastructure) | `/apps/mosaic-life-infrastructure` | AWS foundation (VPC, GitHub OIDC roles) |
+
+The `mosaic-stories/gitops` repository is dormant (kept for a possible return to EKS) and is not needed for development.
 
 ## System Requirements
 
@@ -71,9 +39,6 @@ This is your primary development environment, accessed via VS Code SSH Remote.
 | Docker | `sudo apt install docker.io` | Container runtime |
 | Docker Compose | `sudo apt install docker-compose-plugin` | Local orchestration |
 | AWS CLI v2 | [AWS CLI Install Guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) | AWS authentication |
-| kubectl | `sudo snap install kubectl --classic` | Kubernetes CLI |
-| eksctl | [eksctl Installation](https://eksctl.io/installation/) | EKS cluster management |
-| ArgoCD CLI | [ArgoCD CLI Install](https://argo-cd.readthedocs.io/en/stable/cli_installation/) | GitOps deployments |
 | GitHub CLI | `sudo apt install gh` | GitHub operations |
 | Git | `sudo apt install git` | Version control |
 | just | `cargo install just` or [Pre-built binaries](https://github.com/casey/just/releases) | Task runner |
@@ -106,7 +71,6 @@ This is your IDE and browser access point.
 | VS Code | [Download](https://code.visualstudio.com/) | IDE |
 | VS Code Remote - SSH | Extension marketplace | Connect to Linux server |
 | AWS CLI v2 | [MSI Installer](https://awscli.amazonaws.com/AWSCLIV2.msi) | AWS SSO authentication |
-| kubectl | `winget install Kubernetes.kubectl` | Kubernetes CLI (port-forward) |
 | Git | [Git for Windows](https://git-scm.com/download/win) | Version control |
 
 #### VS Code Extensions (Recommended)
@@ -142,11 +106,6 @@ cd mosaic-life-infrastructure
 git checkout main
 cd ..
 
-# Clone GitOps
-git clone https://github.com/mosaic-stories/gitops.git mosaic-life-gitops
-cd mosaic-life-gitops
-git checkout main
-cd ..
 ```
 
 ### GitHub CLI Authentication
@@ -236,105 +195,21 @@ aws sts get-caller-identity
 # }
 ```
 
-## Kubernetes Configuration
+## ECS Access
 
-### Configure kubectl
-
-```bash
-# Update kubeconfig for EKS cluster
-aws eks update-kubeconfig --region us-east-1 --name mosaiclife-eks
-
-# Verify connection
-kubectl get nodes
-
-# Expected output:
-# NAME                          STATUS   ROLES    AGE   VERSION
-# ip-10-20-xxx-xxx.ec2.internal Ready    <none>   ...   v1.33.x
-```
-
-### Using just Commands
-
-The `/apps/mosaic-life/justfile` provides shortcuts:
+Production and staging are inspected with the AWS CLI and `just` shortcuts (read-only except ECS Exec). ECS Exec needs the AWS `session-manager-plugin`.
 
 ```bash
 cd /apps/mosaic-life
 
-# Update kubeconfig
-just kubeconfig
-
-# View cluster info
-just cluster-info
-
-# List pods in application namespace
-just pods
+just ecs-status prod          # running/desired count, task definition, rollout state
+just ecs-logs prod core-api   # tail CloudWatch logs (core-api | web | migrate)
+just ecs-exec prod            # shell in the running core-api task
+just staging-up               # scale staging up (auto-stops after 2 h)
+just staging-down
 ```
 
-## ArgoCD Access
-
-ArgoCD is not exposed publicly. Access it via port-forwarding.
-
-### Port Forward Setup
-
-=== "Linux (CLI Access)"
-
-    ```bash
-    cd /apps/mosaic-life
-
-    # Start port-forward (runs in foreground)
-    just argocd-ui
-    # Or manually:
-    kubectl port-forward svc/argocd-server -n argocd 8085:443
-
-    # Get admin password
-    just argocd-password
-
-    # Login via CLI
-    just argocd-login
-    ```
-
-=== "Windows (UI Access)"
-
-    ```powershell
-    # Start port-forward
-    kubectl port-forward svc/argocd-server -n argocd 8085:443
-
-    # Open browser: http://localhost:8085
-    # Username: admin
-    # Password: (get from Linux using just argocd-password)
-    ```
-
-### Dual Access Pattern
-
-For effective development:
-
-1. **Linux terminal**: Run `just argocd-ui` for CLI access
-2. **Windows browser**: Port-forward and access `http://localhost:8085` for visual monitoring
-
-```bash
-# On Linux - Get password for Windows browser login
-just argocd-password
-```
-
-### Common ArgoCD Commands
-
-```bash
-cd /apps/mosaic-life
-
-# List applications
-just argocd-list
-
-# Check application status
-just argocd-status mosaic-life-staging
-
-# Sync (deploy) application
-just argocd-sync mosaic-life-staging
-
-# Watch sync progress
-just argocd-watch mosaic-life-staging
-
-# View diff before sync
-just argocd-diff mosaic-life-staging
-```
+See [LEAN-RUNTIME.md](https://github.com/mosaic-stories/mosaic-life/blob/main/infra/LEAN-RUNTIME.md) for alarms, one-off tasks and restores.
 
 ## Local Development
 
@@ -343,13 +218,11 @@ just argocd-diff mosaic-life-staging
 ```bash
 cd /apps/mosaic-life
 
-# Full setup (start services, run migrations, seed data)
-just setup
+# Start the Docker Compose stack
+just start
 
-# Or step by step:
-just dev-up              # Start Docker Compose stack
-just db-migrate          # Run database migrations
-just seed                # Add sample data
+# Run database migrations
+cd services/core-api && uv run alembic upgrade head
 ```
 
 ### Service URLs
@@ -386,8 +259,8 @@ just seed                # Add sample data
 
     ```bash
     cd /apps/mosaic-life
-    just dev-up     # Start all services
-    just logs       # Tail logs
+    just start      # Start all services
+    just dev-logs   # Tail logs
     ```
 
 === "Documentation"
@@ -422,112 +295,34 @@ uv run alembic revision --autogenerate -m "add_new_table"
 
 | Branch | Environment | Domain | Auto-Deploy |
 |--------|-------------|--------|-------------|
-| `develop` | Staging | stage.mosaiclife.me | Yes |
+| `develop` | Staging (scales to zero when idle) | stage.mosaiclife.me | Yes |
 | `main` | Production | mosaiclife.me | Yes |
-| `feature/*` | Preview | pr-{n}.mosaiclife.me | On PR |
 
 ### Deployment Flow
 
-```mermaid
-sequenceDiagram
-    participant Dev as Developer
-    participant GH as GitHub
-    participant GA as GitHub Actions
-    participant ECR as AWS ECR
-    participant GitOps as GitOps Repo
-    participant Argo as ArgoCD
-    participant K8s as Kubernetes
-
-    Dev->>GH: Push to develop
-    GH->>GA: Trigger workflow
-    GA->>GA: Build & Test
-    GA->>ECR: Push Docker images
-    GA->>GitOps: Update image tags
-    GitOps->>Argo: Detect changes
-    Argo->>K8s: Deploy new version
-    K8s-->>Dev: Staging available
-```
+1. Push or merge to `develop` or `main`; `ci.yml` runs and `build-push.yml` builds, scans and signs the images.
+2. The `deploy-ecs` job runs `.github/scripts/ecs-deploy.sh`: it registers new task definitions, runs the `migrate` task (Alembic), updates core-api then web, and waits for stability.
+3. Infrastructure changes under `infra/cdk/**` are deployed by `cdk-deploy.yml`.
 
 ### Monitoring CI/CD
 
-#### GitHub Actions
-
 ```bash
-# List recent workflow runs
-gh run list --repo mosaic-stories/mosaic-life
-
-# View specific run
-gh run view <run-id>
-
-# Watch running workflow
-gh run watch <run-id>
-
-# View logs for failed job
-gh run view <run-id> --log-failed
+gh run list --limit 5
+gh run watch
+just ecs-status staging
+just ecs-logs staging migrate
 ```
 
-#### ArgoCD Status
-
-```bash
-cd /apps/mosaic-life
-
-# Check all applications
-just argocd-list
-
-# Detailed status
-just argocd-status mosaic-life-staging
-
-# Watch sync progress
-just argocd-watch mosaic-life-staging
-```
-
-### Troubleshooting Deployments
-
-```bash
-# View pod status
-just pods
-
-# Tail application logs
-just logs core-api
-just logs web
-
-# Describe failing pod
-kubectl describe pod -n mosaiclife <pod-name>
-
-# Get events
-kubectl get events -n mosaiclife --sort-by='.lastTimestamp'
-
-# Execute into pod
-just exec core-api bash
-```
+If a rollout fails, the ECS circuit breaker rolls it back automatically; a failed migration stops the release before any service changes.
 
 ## Environment Domains
 
-### Production
+| Environment | Web | API |
+|-------------|-----|-----|
+| Production | https://mosaiclife.me | https://api.mosaiclife.me |
+| Staging | https://stage.mosaiclife.me | https://stage-api.mosaiclife.me |
 
-| Service | URL |
-|---------|-----|
-| Web Application | https://mosaiclife.me |
-| API | https://api.mosaiclife.me |
-| Documentation | https://docs.mosaiclife.me |
-
-### Staging
-
-| Service | URL |
-|---------|-----|
-| Web Application | https://stage.mosaiclife.me |
-| API | https://stage-api.mosaiclife.me |
-| Documentation | https://stage-docs.mosaiclife.me |
-
-### Preview Environments
-
-Preview environments are created automatically for pull requests:
-
-- Web: `https://pr-{number}.mosaiclife.me`
-- API: `https://pr-{number}-api.mosaiclife.me`
-
-!!! note "Preview Environment Status"
-    Preview environments are currently in development. Some workflow issues are being debugged.
+The documentation site is not deployed (`docs.mosaiclife.me` does not exist); serve it locally with `just docs-serve`. Preview environments no longer exist.
 
 ## Code Quality & Validation
 
@@ -593,17 +388,10 @@ npm run test
 # 2. Verify AWS access
 aws sts get-caller-identity
 
-# 3. Update kubeconfig
-just kubeconfig
+# 3. Start local development stack
+just start
 
-# 4. Start port-forwards for ArgoCD (optional)
-just argocd-ui &  # Background on Linux
-# Also start on Windows for UI access
-
-# 5. Start local development stack
-just dev-up
-
-# 6. Pull latest changes
+# 4. Pull latest changes
 git pull origin develop
 ```
 
@@ -629,19 +417,16 @@ git push origin develop
 # Watch GitHub Actions
 gh run watch
 
-# Once Actions complete, watch ArgoCD
-just argocd-watch mosaic-life-staging
-
-# Verify deployment
-kubectl get pods -n mosaiclife
-just logs core-api
+# Verify the rollout
+just ecs-status staging
+just ecs-logs staging core-api
 ```
 
 ### End of Session
 
 ```bash
 # Stop local services
-just dev-down
+just stop
 
 # Or keep running for background testing
 ```
@@ -652,36 +437,14 @@ just dev-down
 
 | Command | Description |
 |---------|-------------|
-| `just setup` | Full local setup |
-| `just dev-up` | Start Docker Compose |
-| `just dev-down` | Stop Docker Compose |
-| `just logs [service]` | Tail logs |
-| `just pods` | List Kubernetes pods |
+| `just start` / `just stop` / `just down` | Start, stop or tear down the local Docker Compose stack |
+| `just dev-logs [service]` | Tail local logs |
+| `just dev` / `just dev-backend` | Vite dev server / backend services only |
 | `just validate-all` | Run all validations |
-| `just argocd-ui` | Port-forward to ArgoCD |
-| `just argocd-password` | Get admin password |
-| `just argocd-status [app]` | Check app status |
-| `just argocd-sync [app]` | Trigger deployment |
-
-### Useful Aliases
-
-Add to your `~/.bashrc` or `~/.zshrc`:
-
-```bash
-# Quick navigation
-alias ml='cd /apps/mosaic-life'
-alias mli='cd /apps/mosaic-life-infrastructure'
-alias mlg='cd /apps/mosaic-life-gitops'
-
-# Kubernetes shortcuts
-alias k='kubectl'
-alias kgp='kubectl get pods -n mosaiclife'
-alias kgs='kubectl get svc -n mosaiclife'
-alias kl='kubectl logs -n mosaiclife'
-
-# Docker shortcuts
-alias dc='docker compose -f /apps/mosaic-life/infra/compose/docker-compose.yml'
-```
+| `just ecs-status [env]` | ECS service status |
+| `just ecs-logs [env] [svc]` | Tail CloudWatch logs |
+| `just ecs-exec [env]` | Shell in the core-api task |
+| `just staging-up` / `just staging-down` | Scale staging |
 
 ## Troubleshooting
 
@@ -693,20 +456,11 @@ alias dc='docker compose -f /apps/mosaic-life/infra/compose/docker-compose.yml'
 # https://d-9067ae6582.awsapps.com/start/#/?tab=accounts
 ```
 
-### kubectl Connection Refused
+### ECS Exec Fails
 
 ```bash
-# Error: Unable to connect to the server
-# Solution: Update kubeconfig
-aws eks update-kubeconfig --region us-east-1 --name mosaiclife-eks
-```
-
-### ArgoCD Connection Failed
-
-```bash
-# Error: dial tcp 127.0.0.1:8085: connect: connection refused
-# Solution: Start port-forward
-kubectl port-forward svc/argocd-server -n argocd 8085:443
+# Error: SessionManagerPlugin is not found / TargetNotConnected
+# Solution: install the session-manager-plugin; make sure the task is running (just ecs-status)
 ```
 
 ### Docker Compose Issues

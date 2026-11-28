@@ -1081,7 +1081,7 @@ pnpm dev
     │   ├── MVP-SIMPLIFIED-ARCHITECTURE.md  (this file)
     │   └── target/             # Future complex architecture (archived)
     └── ops/
-        ├── DEPLOYMENT-GUIDE.md
+        ├── (deployment: see infra/DEPLOYMENT.md)
         └── RUNBOOK.md
 ```
 
@@ -1147,7 +1147,7 @@ This architecture is **intentionally simple** to enable rapid delivery while pre
 - [Project Assessment](../project/PROJECT-ASSESSMENT.md)
 - [Database Schema Migrations](../../services/core-api/alembic/)
 - [API Documentation](http://localhost:8080/docs) (local dev)
-- [Deployment Guide](../ops/DEPLOYMENT-GUIDE.md)
+- [Deployment Guide](../../infra/DEPLOYMENT.md)
 - [Archived Target Architecture](./target/CORE-BACKEND-ARCHITECTURE.md)
 
 ---

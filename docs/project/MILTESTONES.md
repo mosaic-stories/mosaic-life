@@ -5,7 +5,7 @@ This roadmap captures the key milestones from first working MVP to a hardened, e
 * `/docs/architecture/CORE-BACKEND-ARCHITECTURE.md`
 * `/docs/architecture/FRONTEND-ARCHITECTURE.md`
 * `/docs/architecture/PLUGIN-ARCHITECTURE.md`
-* `/docs/ops/SHARED-SERVICES.md`
+* `/docs/archive/eks-era/ops/SHARED-SERVICES.md`
 * `/docs/standards/CODING-STANDARDS.md`
 * `/AGENTS.md`
 

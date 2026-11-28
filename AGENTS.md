@@ -175,7 +175,7 @@ Run `openspec validate` before requesting review. Requirement sources (design re
 
 ## 7) Security & Compliance (always)
 
-* Never commit secrets. Use AWS Secrets Manager + External Secrets (see docs/ops/SHARED-SERVICES.md if available).
+* Never commit secrets. Use AWS Secrets Manager + External Secrets (see docs/archive/eks-era/ops/SHARED-SERVICES.md if available).
 * Sanitize all user-rendered content (Markdown/HTML) using the shared sanitizer.
 * Enforce CSP and only allow declared plugin origins.
 * Validate inputs with zod (frontend) and Pydantic (backend). Use least-privileged IAM roles via IRSA.

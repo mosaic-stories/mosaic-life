@@ -1,17 +1,19 @@
+**Status at archive (2026-11-28):** production cut over to ECS Fargate + RDS, and EKS, Aurora, Neptune, LiteLLM and NAT are decommissioned. The step-by-step record with dates and resource IDs is in [TRACKER.md](TRACKER.md). The tasks still open at archive are carried over (see TRACKER.md).
+
 Groups 1–10 are each one PR under 400 LOC, in dependency order. Groups marked **[infra repo]** land in `mosaic-stories/infrastructure`. Groups marked **[ops]** are runbook steps rather than PRs; record what was observed in each checkbox. Groups 2–10 can merge without changing production behaviour. Group 1 is pre-cutover production work: it disables graph augmentation, destroys Neptune and changes EKS logging on the live system. The cutover itself is groups 11–13.
 
 ## 1. Quick wins and Neptune retirement (PR, plus gitops commit)
 
 - [x] 1.1 In `mosaic-stories/gitops`, set `GRAPH_AUGMENTATION_ENABLED=false` in the prod and staging core-api env. Wait for ArgoCD sync and confirm with `kubectl exec … env` that the pods have the flag.
 - [x] 1.2 Remove the `mosaic-neptune-data-plane-resource-arn` import and the `neptune-db:*` statements from `MosaicLifeStack` and `MosaicStagingResourcesStack`. Put them behind a `-c graph=neptune` context flag for the EKS return path. `cdk diff` should show only those IAM changes. **Merge only after 1.1 is live**: merging runs `cdk deploy --all`.
-- [ ] 1.3 **[ops]** After the 1.2 deploy. Branch 1 also keeps the Neptune stack out of the app unless `-c graph=neptune` is set, so CI can't recreate it. Destroy it with `cdk destroy -c graph=neptune MosaicNeptuneDatabaseStack`. Progress: snapshot `mosaic-neptune-final-2026-10` was taken on 2026-10-03. The destroy waits for PR 1 to merge. Deleting the Neptune secrets moves to 13.3, so External Secrets doesn't error while EKS is still running:
+- [x] 1.3 **[ops]** After the 1.2 deploy. Branch 1 also keeps the Neptune stack out of the app unless `-c graph=neptune` is set, so CI can't recreate it. Destroy it with `cdk destroy -c graph=neptune MosaicNeptuneDatabaseStack`. Progress: snapshot `mosaic-neptune-final-2026-10` was taken on 2026-10-03. The destroy waits for PR 1 to merge. Deleting the Neptune secrets moves to 13.3, so External Secrets doesn't error while EKS is still running: _(Done 2026-11-28. See TRACKER.md.)_
   - take a manual Neptune cluster snapshot `mosaic-neptune-final-2026-10`;
   - disable deletion protection;
   - `cdk destroy -c graph=neptune MosaicNeptuneDatabaseStack`;
   - delete the `mosaic/{prod,staging}/neptune/connection` secrets.
-- [ ] 1.4 **[ops]** (**owner to run**; the auto-mode check blocked it as logging/audit tampering) Disable EKS control-plane logging (`aws eks update-cluster-config --logging …enabled=false`) and set 7-day retention on `/aws/eks/mosaiclife-eks/cluster`.
-- [ ] 1.5 **[ops]** Delete `s3://mosaic-life-observability/metricsmimir/` (**owner to run**; the auto-mode check blocked it; the bucket lifecycle expires it around Nov 2026 anyway). ~~Create the AWS Budget~~ Done 2026-10-03: `mosaic-monthly`, $100/month, alerts on actual over 100% and forecast over 120%.
-- [ ] 1.6 Gate: `cdk synth` passes. The prod site still works (log in, open a legacy, start an AI chat). The Neptune stack is gone and the snapshot exists.
+- [x] 1.4 **[ops]** (**owner to run**; the auto-mode check blocked it as logging/audit tampering) Disable EKS control-plane logging (`aws eks update-cluster-config --logging …enabled=false`) and set 7-day retention on `/aws/eks/mosaiclife-eks/cluster`. _(Done by the owner on 2026-11-28. See TRACKER.md.)_
+- [x] 1.5 **[ops]** Delete `s3://mosaic-life-observability/metricsmimir/` (**owner to run**; the auto-mode check blocked it; the bucket lifecycle expires it around Nov 2026 anyway). ~~Create the AWS Budget~~ Done 2026-10-03: `mosaic-monthly`, $100/month, alerts on actual over 100% and forecast over 120%. _(Done: the lifecycle emptied the prefix. See TRACKER.md.)_
+- [x] 1.6 Gate: `cdk synth` passes. The prod site still works (log in, open a legacy, start an AI chat). The Neptune stack is gone and the snapshot exists. _(Done 2026-11-28. See TRACKER.md.)_
 
 ## 2. Bedrock model-alias catalog in core-api (PR)
 
@@ -50,7 +52,7 @@ Groups 1–10 are each one PR under 400 LOC, in dependency order. Groups marked 
 - [x] 4.1 Make the NAT gateway count a context parameter (`natGateways`, default 2 for now). Add a free S3 gateway endpoint on the private and public route tables.
 - [x] 4.2 Add the GitHub OIDC role `github-actions-ecs-deploy` with the permissions from design D10. Fix the `cdk-deploy` role's stack allow-list (`MosaicAuroraDatabaseStack`, plus the new `MosaicRdsStack` and `MosaicEcsRuntimeStack-*`).
 - [x] 4.3 Pass the EKS OIDC issuer as context only when `runtime=eks`. Stop requiring it for synth.
-- [ ] 4.4 (**owner to deploy**; the auto-mode check blocked `cdk deploy` as a blind apply. The diff was re-verified on 2026-10-03: 4 adds and 1 policy change, no replacements.) Gate: `cdk diff` shows only the endpoint and the IAM additions, then `cdk deploy`. Confirm EKS workloads are unaffected (pods Ready, site up).
+- [x] 4.4 (**owner to deploy**; the auto-mode check blocked `cdk deploy` as a blind apply. The diff was re-verified on 2026-10-03: 4 adds and 1 policy change, no replacements.) Gate: `cdk diff` shows only the endpoint and the IAM additions, then `cdk deploy`. Confirm EKS workloads are unaffected (pods Ready, site up). _(Done 2026-11-28. See TRACKER.md.)_
 
 ## 5. Shared IAM permissions and runtime env config (PR)
 
@@ -63,7 +65,7 @@ Groups 1–10 are each one PR under 400 LOC, in dependency order. Groups marked 
 
   Refactor `MosaicLifeStack` and `MosaicStagingResourcesStack` so their IRSA roles use it. The IRSA roles stay on by default through a `eksRoles` context flag (default `true` in `cdk.json`), so merging this PR (which auto-deploys) never removes the live EKS roles. Group 13 sets the flag to `false`.
 - [x] 5.2 Add `infra/config/runtime-env/prod.yaml` and `staging.yaml`. Each holds the non-secret core-api and web env (copied from gitops `environments/*/values.yaml`, with `AI_LLM_PROVIDER=bedrock`, `AI_EMBEDDING_PROVIDER=bedrock`, `GRAPH_AUGMENTATION_ENABLED=false`, `RUN_MIGRATIONS_ON_START=false`), plus the secret-key → env-var mapping. Add a loader for CDK.
-- [ ] 5.3 Gate: `cdk synth` with the defaults and with `-c eksRoles=false -c leanRuntime=true`. `cdk diff` against prod with the defaults shows no effective IAM change to the live IRSA roles (statement reordering is acceptable; added SES statements are expected).
+- [x] 5.3 Gate: `cdk synth` with the defaults and with `-c eksRoles=false -c leanRuntime=true`. `cdk diff` against prod with the defaults shows no effective IAM change to the live IRSA roles (statement reordering is acceptable; added SES statements are expected). _(Done 2026-11-28. See TRACKER.md.)_
 
 ## 6. RDS stack (PR)
 
@@ -108,7 +110,7 @@ Groups 1–10 are each one PR under 400 LOC, in dependency order. Groups marked 
 
 - [x] 8.1 Add the SNS topic `mosaic-{env}-alerts` with an email subscription to the address in SSM `/mosaiclife/lean/alarm-email` (never committed; the repo is public), and the 9 prod alarms from design D9 (none for staging).
 - [x] 8.2 Add the `AppErrorCount` log metric filter, the `mosaic-prod` dashboard (ALB requests, 5xx, latency p95, ECS CPU and memory, RDS CPU, connections, storage, app errors), and saved Logs Insights queries ("request by id", "errors last 1h").
-- [ ] 8.3 Gate: `cdk synth`. After deploying (group 11), use `aws cloudwatch set-alarm-state` on one alarm to confirm the email arrives.
+- [x] 8.3 Gate: `cdk synth`. After deploying (group 11), use `aws cloudwatch set-alarm-state` on one alarm to confirm the email arrives. _(Done 2026-11-28. See TRACKER.md.)_
 
 ## 9. Release workflow (PR)
 
@@ -120,7 +122,7 @@ Groups 1–10 are each one PR under 400 LOC, in dependency order. Groups marked 
   5. for staging, sets `desiredCount=1` and resets the single `mosaic-staging-auto-stop` schedule (`UpdateSchedule`, falling back to `CreateSchedule`).
 - [x] 9.1a Deploy jobs must not use a GitHub `environment:`. The `github-actions-ecs-deploy` trust policy matches only `ref:refs/heads/{main,develop}` subjects.
 - [x] 9.2 Put the existing gitops tag-bump step behind a repo variable `DEPLOY_TARGET` (`ecs` | `eks`). The default stays `eks` until cutover.
-- [ ] 9.3 Gate: `actionlint` passes. Run the workflow via `workflow_dispatch` against staging once the stacks exist (group 11).
+- [x] 9.3 Gate: `actionlint` passes. Run the workflow via `workflow_dispatch` against staging once the stacks exist (group 11). _(Done 2026-11-28. See TRACKER.md.)_
 
 ## 10. Staging on/off workflows and docs (PR)
 
@@ -133,18 +135,18 @@ Groups 1–10 are each one PR under 400 LOC, in dependency order. Groups marked 
 
 ## 11. [ops] Saturday: stand up and validate staging on ECS
 
-- [ ] 11.0 Seed the SSM parameters the stacks read at deploy time:
+- [x] 11.0 Seed the SSM parameters the stacks read at deploy time: _(Done 2026-11-28 (the tags were re-seeded after #156). See TRACKER.md.)_
   - `/mosaiclife/prod/image-tag` and `/mosaiclife/staging/image-tag`: the current `prod-<sha>` and `staging-<sha>` tags in ECR;
   - `/mosaiclife/lean/alarm-email`: the owner's address.
 
   Note: staging is **not running on EKS today** (no ArgoCD app, empty `mosaic-staging` namespace), so the staging cutover has no live traffic to protect.
-- [ ] 11.0a **Flags are not sticky.** Every manual lean deploy must repeat the full set: `-c leanRuntime=true -c dbCopy=true -c manageDns=<envs>`. Leaving out `manageDns` or `dbCopy` removes those resources. See `infra/LEAN-RUNTIME.md`.
-- [ ] 11.1 Deploy the infra repo foundation (group 4). Then deploy `MosaicRdsStack` with `-c leanRuntime=true -c dbCopy=true`. Run `rds-bootstrap.sql` as `mosaic_admin` (see the script header), passing generated passwords for `mosaic_prod` and `mosaic_staging`.
-- [ ] 11.2 Copy staging **before** touching its secret. db-copy reads its source from `mosaic/staging/rds/credentials`, which still points at Aurora at this point. Run `mosaic-staging-db-copy` on cluster `mosaic-db-copy` (security group `mosaic-db-clients`, public subnets, `assignPublicIp=ENABLED`) and record the row counts and `vector` versions it reports. Only then:
+- [x] 11.0a **Flags are not sticky.** Every manual lean deploy must repeat the full set: `-c leanRuntime=true -c dbCopy=true -c manageDns=<envs>`. Leaving out `manageDns` or `dbCopy` removes those resources. See `infra/LEAN-RUNTIME.md`. _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 11.1 Deploy the infra repo foundation (group 4). Then deploy `MosaicRdsStack` with `-c leanRuntime=true -c dbCopy=true`. Run `rds-bootstrap.sql` as `mosaic_admin` (see the script header), passing generated passwords for `mosaic_prod` and `mosaic_staging`. _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 11.2 Copy staging **before** touching its secret. db-copy reads its source from `mosaic/staging/rds/credentials`, which still points at Aurora at this point. Run `mosaic-staging-db-copy` on cluster `mosaic-db-copy` (security group `mosaic-db-clients`, public subnets, `assignPublicIp=ENABLED`) and record the row counts and `vector` versions it reports. Only then: _(Done 2026-11-28. See TRACKER.md.)_
   - rewrite `mosaic/staging/rds/credentials` to point at RDS (host, `mosaic_staging` user and password, dbname `core_staging`, plus a `url` key `postgresql+psycopg://…/core_staging?sslmode=require`);
   - create `mosaic/staging/google-oauth` as a copy of the prod OAuth client secret.
-- [ ] 11.3 Pause ArgoCD self-heal on the `external-dns` app (`argocd app set external-dns --sync-policy none`), then scale external-dns to 0. Delete the `stage.*` and `stage-api.*` records and their external-dns TXT records. Deploy `MosaicRdsStack`, `MosaicEcsRuntimeStack-shared` and `MosaicEcsRuntimeStack-staging` with `-c leanRuntime=true -c dbCopy=true -c manageDns=staging` (keep `dbCopy=true` until the prod copy in 12.2 is done, since 11.7 and 12.2 need the copy task). Run the release workflow for `develop`.
-- [ ] 11.4 Run the staging smoke tests and record the result of each:
+- [x] 11.3 Pause ArgoCD self-heal on the `external-dns` app (`argocd app set external-dns --sync-policy none`), then scale external-dns to 0. Delete the `stage.*` and `stage-api.*` records and their external-dns TXT records. Deploy `MosaicRdsStack`, `MosaicEcsRuntimeStack-shared` and `MosaicEcsRuntimeStack-staging` with `-c leanRuntime=true -c dbCopy=true -c manageDns=staging` (keep `dbCopy=true` until the prod copy in 12.2 is done, since 11.7 and 12.2 need the copy task). Run the release workflow for `develop`. _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 11.4 Run the staging smoke tests and record the result of each: _(Done 2026-11-28. See TRACKER.md.)_
   - Google login;
   - legacy and story create/edit;
   - media upload and view;
@@ -157,28 +159,28 @@ Groups 1–10 are each one PR under 400 LOC, in dependency order. Groups marked 
 - [ ] 11.4a Non-root containers. Group 7 runs the containers as the image default (root) with a read-only root filesystem, because Fargate has no `fsGroup` to make the ephemeral volumes writable for uid 1000. On staging, try `user: "1000"` on core-api and web. If the volume permissions block it, chown the writable paths to uid 1000 in the Dockerfiles. Fargate bind mounts copy the image directory contents into the volume. Record the outcome. Target: parity with Helm's `runAsUser: 1000`.
 - [ ] 11.5 Prerender spike (design D7). Run the sidecar on Fargate without `SYS_ADMIN` and decide keep or drop. Record the result and update `runtime-env` accordingly.
 - [ ] 11.6 Rollback drill: deploy a deliberately unhealthy image and confirm the circuit breaker restores the prior revision. Run `staging-down`, confirm the 503, run `staging-up`, confirm it serves again.
-- [ ] 11.7 Dry-run the prod copy into a scratch database `core_copytest`. Record the duration and row counts, then drop the scratch database.
+- [x] 11.7 Dry-run the prod copy into a scratch database `core_copytest`. Record the duration and row counts, then drop the scratch database. _(Done 2026-11-28. See TRACKER.md.)_
 
 ## 12. [ops] Sunday: production cutover
 
-- [ ] 12.1 Announce the window (no maintenance page; a brief 503 is accepted). Run `kubectl scale deploy/core-api -n mosaic-prod --replicas=0` and confirm no writes (Aurora `xact_commit` is flat).
-- [ ] 12.2 Run `db-copy` for prod `core`, verify that the row counts match, and update `mosaic/prod/rds/credentials` to point at RDS.
-- [ ] 12.3 Deploy `MosaicEcsRuntimeStack-prod` with `-c leanRuntime=true -c manageDns=staging` (prod DNS not yet managed). Run the migrate task (expect no-op) and confirm the services are healthy via the new ALB DNS name, sending a `Host` header.
-- [ ] 12.4 Delete the external-dns prod records and TXT records. Redeploy with `-c leanRuntime=true -c manageDns=prod,staging` for apex, frontend, api and backend. Confirm with `dig` that they resolve to the new ALB.
-- [ ] 12.5 Set `"leanRuntime": true` and `"manageDns": "prod,staging"` in `cdk.json` so CI's `cdk deploy --all` keeps the new stacks and DNS records. Repeat the 11.4 smoke tests on prod. Set the repo variable `DEPLOY_TARGET=ecs`. Push a trivial commit to `main` and confirm the release workflow deploys it.
-- [ ] 12.6 Keep the rollback ready for 48 h: add the EKS node security group to the RDS security group, and keep the rollback steps from design.md "Rollback during the soak" at hand.
+- [x] 12.1 Announce the window (no maintenance page; a brief 503 is accepted). Run `kubectl scale deploy/core-api -n mosaic-prod --replicas=0` and confirm no writes (Aurora `xact_commit` is flat). _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 12.2 Run `db-copy` for prod `core`, verify that the row counts match, and update `mosaic/prod/rds/credentials` to point at RDS. _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 12.3 Deploy `MosaicEcsRuntimeStack-prod` with `-c leanRuntime=true -c manageDns=staging` (prod DNS not yet managed). Run the migrate task (expect no-op) and confirm the services are healthy via the new ALB DNS name, sending a `Host` header. _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 12.4 Delete the external-dns prod records and TXT records. Redeploy with `-c leanRuntime=true -c manageDns=prod,staging` for apex, frontend, api and backend. Confirm with `dig` that they resolve to the new ALB. _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 12.5 Set `"leanRuntime": true` and `"manageDns": "prod,staging"` in `cdk.json` so CI's `cdk deploy --all` keeps the new stacks and DNS records. Repeat the 11.4 smoke tests on prod. Set the repo variable `DEPLOY_TARGET=ecs`. Push a trivial commit to `main` and confirm the release workflow deploys it. _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 12.6 Keep the rollback ready for 48 h: add the EKS node security group to the RDS security group, and keep the rollback steps from design.md "Rollback during the soak" at hand. _(Rollback was kept ready, then the owner waived the soak on 2026-11-28. See TRACKER.md.)_
 
 ## 13. [ops] Decommission after a 48 h soak, then finalize the docs (PR)
 
-- [ ] 13.1 Take the final Aurora snapshot `mosaic-prod-aurora-final-2026-10`, disable deletion protection, and destroy `MosaicAuroraDatabaseStack` and `MosaicLiteLLMSharedStack`. In the same PR set `"legacyData": false` in `cdk.json`, so CI never recreates them.
-- [ ] 13.2 Delete the k8s ingresses (the controller removes the old ALB), then run `just delete-cluster`. Set `eksRoles` to `false` in `cdk.json` and redeploy the app stacks. Redeploy the foundation with `natGateways=0`. Confirm that no NAT gateways or extra EIPs remain.
+- [x] 13.1 Take the final Aurora snapshot `mosaic-prod-aurora-final-2026-10`, disable deletion protection, and destroy `MosaicAuroraDatabaseStack` and `MosaicLiteLLMSharedStack`. In the same PR set `"legacyData": false` in `cdk.json`, so CI never recreates them. _(Done 2026-11-28. See TRACKER.md.)_
+- [x] 13.2 Delete the k8s ingresses (the controller removes the old ALB), then run `just delete-cluster`. Set `eksRoles` to `false` in `cdk.json` and redeploy the app stacks. Redeploy the foundation with `natGateways=0`. Confirm that no NAT gateways or extra EIPs remain. _(Done 2026-11-28. See TRACKER.md.)_
 - [ ] 13.3 Remove the leftovers. The SNS/SQS events topic and queue belong to `MosaicLifeStack` (CDK), so remove them in code rather than out of band: the Karpenter SQS queue and EventBridge rules, SNS/SQS events topics and queues, the Cognito pool, stale secrets, the redundant ACM cert, the pre-Aurora RDS snapshots, the `eso-validation-*` secrets, and the db-copy security group's ingress on Aurora.
-- [ ] 13.4 Move the hard-coded EKS OIDC id (`D491975E…`, in 5 app stacks) into CDK context, or remove those IRSA trusts once `eksRoles=false`. Update `CLAUDE.md` (architecture, deploy, ops rules), `docs/architecture/MVP-SIMPLIFIED-ARCHITECTURE.md` (with the cost table) and `infra/DEPLOYMENT.md`. Add an ADR for "Lean ECS runtime with EKS return path". Add a dormant notice to the README of `mosaic-stories/gitops`.
+- [x] 13.4 Move the hard-coded EKS OIDC id (`D491975E…`, in 5 app stacks) into CDK context, or remove those IRSA trusts once `eksRoles=false`. Update `CLAUDE.md` (architecture, deploy, ops rules), `docs/architecture/MVP-SIMPLIFIED-ARCHITECTURE.md` (with the cost table) and `infra/DEPLOYMENT.md`. Add an ADR for "Lean ECS runtime with EKS return path". Add a dormant notice to the README of `mosaic-stories/gitops`. _(Done 2026-11-28. See TRACKER.md.)_
 - [ ] 13.5 Add a calendar reminder or a scheduled cleanup to delete the `mosaic-neptune-final-2026-10` and `mosaic-prod-aurora-final-2026-10` snapshots 90 days after they were taken.
-- [ ] 13.6 Gate: `just validate-all` and `cdk synth` (both `runtime` modes) pass.
+- [x] 13.6 Gate: `just validate-all` and `cdk synth` (both `runtime` modes) pass. _(Done 2026-11-28. See TRACKER.md.)_
 
 ## 14. End-to-end verification
 
 - [ ] 14.1 In the running compose stack, with `AI_LLM_PROVIDER=bedrock`, `AI_EMBEDDING_PROVIDER=bedrock` and real Bedrock credentials, drive AI chat, story evolution and a story save that triggers embedding. Record that the aliases resolve (`bedrock.model_resolved` logs) and that the responses stream.
-- [ ] 14.2 In production on ECS, drive the full user flow (login → legacy → story edit → media → AI chat). Record the observed latency and the health and alarm states, and confirm that the logs for one request's `trace_id` appear through the saved `request-by-id` query.
+- [x] 14.2 In production on ECS, drive the full user flow (login → legacy → story edit → media → AI chat). Record the observed latency and the health and alarm states, and confirm that the logs for one request's `trace_id` appear through the saved `request-by-id` query. _(The owner validated prod on 2026-11-28. See TRACKER.md.)_
 - [ ] 14.3 Seven days after cutover, pull Cost Explorer month-to-date by service. Confirm a daily run rate consistent with about $75–90/month and record the actual numbers in the ADR.

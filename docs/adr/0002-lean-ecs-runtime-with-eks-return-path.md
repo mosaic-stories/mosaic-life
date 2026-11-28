@@ -3,7 +3,7 @@
 Status: Accepted
 Date: 2026-11-28
 Deciders: Core Team
-Consulted: `openspec/changes/lean-runtime-ecs-migration/` (proposal, design, tasks), [infra/LEAN-RUNTIME.md](../../infra/LEAN-RUNTIME.md), [infra/EKS-RETURN.md](../../infra/EKS-RETURN.md)
+Consulted: `openspec/changes/archive/2026-11-28-lean-runtime-ecs-migration/` (proposal, design, tasks), [infra/LEAN-RUNTIME.md](../../infra/LEAN-RUNTIME.md), [infra/EKS-RETURN.md](../../infra/EKS-RETURN.md)
 Supersedes (runtime parts of): [ADR 0001](0001-mvp-option-b.md) (LiteLLM, SNS/SQS and Helm/EKS deployment assumptions)
 
 ## Context

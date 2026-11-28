@@ -6,10 +6,10 @@
 **Anchors:**
 
 * **Search:** OpenSearch (not Elasticsearch)
-* **Images/Charts:** ECR (images) + Helm (OCI) for charts
+* **Images/Charts:** ECR (images); Helm charts are kept dormant for an EKS return
 * **Graph:** Neo4j self‑hosted in Kubernetes
 * **Auth:** AWS Cognito via BFF
-* **CI/CD:** GitHub Actions → ArgoCD
+* **CI/CD:** GitHub Actions → ECS Fargate (`deploy-ecs`); see [CI/CD](../CICD.md)
 * **Issue tracking:** **GitHub Projects + GitHub Issues** (Option B), with Notion for specs/runbooks
 
 ---
@@ -196,9 +196,7 @@
   * `verify`: type‑check, lint, unit tests, build
   * `security`: gitleaks, audit, Bandit/Ruff report
   * `build`: container, SBOM (syft), scan (grype/trivy), **cosign sign**
-  * `package`: Helm chart (OCI), **cosign sign**
-  * `preview`: spin a namespace; run smoke tests
-  * `promote`: open PR to GitOps repo (ArgoCD watches)
+  * `deploy`: register ECS task definitions, run the `migrate` task, update services (`deploy-ecs`)
 * **Blocking rules:** tests + linters must pass; signatures required for deploy.
 
 ---
@@ -293,5 +291,5 @@ A PR is **ready** when it has:
 ## 20) Acceptance Gates per Environment
 
 * **dev:** non‑blocking checks; CI must pass `verify`.
-* **staging:** require all tests + signatures; deploy via ArgoCD from GitOps repo; smoke + E2E.
+* **staging:** require all tests + signatures; deploy to ECS via `deploy-ecs`; smoke + E2E.
 * **prod:** manual approval; migrations run with back‑out plan; SLO alerts green; dashboards updated.

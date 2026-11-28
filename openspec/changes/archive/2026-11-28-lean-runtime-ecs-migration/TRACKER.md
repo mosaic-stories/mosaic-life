@@ -235,9 +235,12 @@ Follow `infra/LEAN-RUNTIME.md` → "Cutover runbook / Staging first". Record the
   - #162, code: `eksOidcId` CDK context replaces the hard-coded id; `requireEksOidcId()` fails clearly when it's missing, and EKS-RETURN.md is updated.
   - gitops #3: README dormant notice.
 
-  Follow-ups left on purpose:
-  - `infra/README.md` and `infra/QUICK_START.md` still describe EKS/Helm;
-  - a pre-existing broken link to `docs/ops/DEPLOYMENT-GUIDE.md`;
+  Follow-ups: done in the docs sweep on 2026-11-28:
+  - #165 archived 18 EKS-era guides to `docs/archive/eks-era/` and fixed the `DEPLOYMENT-GUIDE` link;
+  - #166 replaced the `justfile` EKS recipes with `just ecs-*` and removed `preview-env.yml`;
+  - #167 rewrote `infra/README.md`, `QUICK_START.md`, the CI/CD, AWS, DB and AI docs, and the MkDocs pages.
+
+  Still left:
   - the stale remote branch `docs/dormant-notice` in gitops (from closed PR #2).
 
   Original scope: docs PR (CLAUDE.md, AGENTS.md, MVP-SIMPLIFIED-ARCHITECTURE.md with the cost table, infra/DEPLOYMENT.md, ADR 0002), a code PR (`eksOidcId` context instead of the hard-coded id, plus an EKS-RETURN.md note) and a gitops README dormant-notice PR. Move the hard-coded OIDC id `D491975E…` (5 stacks) into context, or drop it. Update the docs (`CLAUDE.md`, `MVP-SIMPLIFIED-ARCHITECTURE.md`, `infra/DEPLOYMENT.md`). Add the ADR "Lean ECS runtime with EKS return path". Add a dormant notice to the gitops README.
@@ -248,4 +251,4 @@ Follow `infra/LEAN-RUNTIME.md` → "Cutover runbook / Staging first". Record the
 - [ ] 6.1 [14.1] Compose stack with direct Bedrock: chat, story evolution and embedding work, and the `bedrock.model_resolved` logs appear.
 - [x] 6.2 [14.2] **The owner validated the prod user flow on ECS on 2026-11-28.** Alarms are OK and the alarm email was delivered (3.3). Full prod user flow on ECS. Latency: ____ · alarms OK · a `request-by-id` query returns logs for one `trace_id`.
 - [ ] 6.3 [14.3] Cost Explorer 7 days after cutover. Daily run rate: $____ (target ≈ $2.5–3/day). Record it in the ADR.
-- [ ] 6.4 Reconcile [tasks.md](tasks.md) with this file, then run `/opsx:archive lean-runtime-ecs-migration`. Update the memory note on the cost migration.
+- [x] 6.4 **Done 2026-11-28.** `tasks.md` reconciled (58 done, 7 carried over: 11.4a, 11.5, 11.6, 13.3, 13.5, 14.1, 14.3), and the change archived. Reconcile [tasks.md](tasks.md) with this file, then run `/opsx:archive lean-runtime-ecs-migration`. Update the memory note on the cost migration.

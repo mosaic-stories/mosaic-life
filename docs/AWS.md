@@ -1,88 +1,63 @@
 # AWS Platform Checklist
 
-Concise guide for provisioning and operating the AWS foundation that hosts Mosaic Life. Complements `/docs/KUBERNETES.md`.
+Concise guide for provisioning and operating the AWS foundation that hosts Mosaic Life. Production and staging run on ECS Fargate (moved from EKS on 2026-11-28, see [ADR 0002](adr/0002-lean-ecs-runtime-with-eks-return-path.md)). Deployment is in [infra/DEPLOYMENT.md](../infra/DEPLOYMENT.md); operations are in [infra/LEAN-RUNTIME.md](../infra/LEAN-RUNTIME.md).
 
 ---
 
 ## Provisioning Approach
-- **Infrastructure as Code:**
-  - Use `eksctl` (YAML + CLI) for EKS cluster lifecycle and node group management (see `/docs/KUBERNETES.md`).
-  - Prefer AWS CDK for defining other resources (VPC, IAM roles/policies, RDS, S3, Route53, ACM, Bedrock access, etc.), synthesizing CloudFormation templates only as deployment artifacts when required.
-  - Store IaC definitions in `infra/` repo; require code review + pipeline validation before changes.
-- **Environment Layout:** Dev, staging, prod accounts or isolated VPCs within single account (document chosen pattern). Ensure least privilege and blast-radius boundaries.
+- **Infrastructure as Code:** AWS CDK in `infra/cdk` for the application runtime (RDS, ECS cluster/ALB/services, Route53 records, alarms, IAM, Bedrock guardrail). Foundation (VPC, S3 endpoint, GitHub OIDC deploy role) lives in [mosaic-stories/infrastructure](https://github.com/mosaic-stories/infrastructure).
+- **Changes deploy by merge:** `cdk-deploy.yml` runs `cdk deploy --all` for pushes to `main`/`develop` touching `infra/cdk/**`. Review with `npx cdk diff --all` first.
+- **Environment layout:** one AWS account, one VPC, one ECS cluster (`mosaic`) and one ALB shared by prod and staging, separated by services, databases (`core`, `core_staging`), secrets and log groups.
 
 ## Core Networking
-- **VPC:** Dedicated VPC per environment with public/private subnets across ≥2 AZs; private subnets for workloads, public for ingress/egress.
-- **Routing:** NAT gateways for outbound access; VPC endpoints for S3, SNS, SQS, Secrets Manager, ECR to minimize public traffic.
-- **Security Groups:** Per service security groups with least privilege; ALB SG allows HTTPS only; database SG restricts to cluster nodes.
+- **VPC:** Tasks run in public subnets with public IPs; there is no NAT gateway. RDS sits in private subnets.
+- **Security groups:** `mosaic-{env}-tasks` admits 8080 from the ALB only; core-api tasks also carry `mosaic-db-clients`, the only source RDS accepts.
+- **Endpoints:** an S3 gateway endpoint from the foundation stack.
 
 ## Compute & Containers
-- **EKS:** Managed control plane; node groups with spot/on-demand mix; enable logging (API, audit) to CloudWatch; integrate IRSA.
-- **EC2:** Additional instances only when necessary (e.g., bastion, build runners); manage via ASG or Systems Manager Session Manager; enforce SSM onboarding and patch compliance.
-- **Autoscaling:** Configure Cluster Autoscaler/Karpenter roles; ensure IAM permissions scoped appropriately.
+- **ECS Fargate:** services `mosaic-{prod,staging}-core-api` (0.5 vCPU / 1 GB) and `mosaic-{prod,staging}-web` (Fargate Spot). Read-only root filesystems; shell access through ECS Exec.
+- **Staging** scales to zero when idle (Staging Up/Down workflows, 2 h auto-stop, nightly 03:00 UTC stop).
+- **Registry:** ECR. **No EKS cluster exists**; Helm charts and ArgoCD manifests are kept dormant ([infra/EKS-RETURN.md](../infra/EKS-RETURN.md)).
 
 ## Storage & Data
-- **S3:**
-  - Buckets for media, backups, Thanos/Loki object storage, artifact retention.
-  - Enable versioning, encryption (SSE-S3/KMS), lifecycle policies (IA/Glacier), access logging.
-- **RDS (Postgres):** Multi-AZ deployment, automatic backups, enhanced monitoring, IAM authentication optional; encrypt with KMS CMK; parameter groups for workload tuning.
-- **Neo4j:** If self-hosted on EKS, provide EBS-backed storage classes; if managed externally, secure access via PrivateLink or VPC peering.
-- **Secrets:** AWS Secrets Manager/Parameter Store as source of truth; integrated with External Secrets Operator for Kubernetes consumption.
+- **S3:** media buckets with versioning and encryption.
+- **RDS PostgreSQL 16** `mosaic-lean-db` (`db.t4g.micro`, pgvector, 7-day backups, deletion protection). See [DATABASE_SETUP.md](DATABASE_SETUP.md).
+- **Graph:** Neptune is retired and graph augmentation is disabled in prod. A local Gremlin server remains in Docker Compose for development.
+- **Secrets:** Secrets Manager (`mosaic/{env}/...`) injected into tasks at start; non-secret config in `infra/config/runtime-env/{env}.yaml`; image tag per environment in SSM.
 
 ## Identity & Access Management
-- **IAM Strategy:**
-  - Separate roles for humans (SSO via IAM Identity Center) vs workloads (IRSA/role assumption).
-  - Enforce least privilege; use permission boundaries and tagging for governance.
-  - Enable Access Analyzer; schedule monthly review of policies and CloudTrail findings.
-- **Federation:** GitHub OIDC roles for CI; short-lived credentials only.
-- **Cognito:** Provision user pools/identity pools for auth flows; secure secrets in Secrets Manager; integrate with BFF per backend architecture.
+- **Workloads:** per-service ECS task and execution roles defined in CDK, least privilege (S3, SES, Bedrock, Secrets Manager).
+- **CI:** GitHub OIDC roles (`github-actions-ecr-push`, `github-actions-ecs-deploy`, `github-actions-cdk-deploy`); short-lived credentials only.
+- **Auth:** Google OAuth in production; Keycloak for local/offline development. Cognito is not used.
 
-## Networking Edge & Security Services
-- **ALB/WAF:** Deploy ALB via AWS Load Balancer Controller; attach AWS WAF with managed + custom rules; enable logging to S3.
-- **ACM:** Request/validate certificates for ALB hostnames; manage renewals automatically; track in Route53.
-- **Route53:** Host public/private zones; manage records for app, ArgoCD, observability endpoints; enable DNSSEC if required.
-- **CloudFront (optional):** Consider for CDN/caching needs; integrate with S3 and ALB as needed.
+## Edge & Security
+- **ALB:** `mosaic-lean-alb` with host/path rules, HTTPS listener, ACM certificate, HSTS via listener attribute.
+- **Route53:** CDK-managed alias records (`manageDns`); `docs.mosaiclife.me` is not deployed.
 
-## Messaging & AI Services
-- **SNS/SQS:** Provision topics/queues with DLQs; enforce encryption at rest (KMS) and access policies; allow VPC endpoints; integrate with KEDA.
-- **Bedrock:** Configure access policies for approved models; monitor spend; restrict to necessary accounts.
-- **LiteLLM:** Deploy inside VPC (EKS) with IAM access to provider APIs; log and monitor usage.
+## AI Services
+- **Bedrock:** called directly by core-api with the alias catalog `services/core-api/app/config/bedrock_models.yaml`; guardrail configured in the runtime env. LiteLLM is not deployed in AWS. See [ai-models.md](ai-models.md).
+- **Messaging:** no SNS/SQS event bus (SNS is used only for alarm notifications).
 
 ## Monitoring & Logging
-- **CloudWatch:** Centralize VPC Flow Logs, NAT/ALB logs (if not solely in S3), RDS metrics, Lambda logs (if any); integrate with observability stack.
-- **CloudTrail:** Enable organization and account trails; deliver to S3 with lifecycle; monitor via CloudWatch Events.
-- **Config:** Optionally enable AWS Config for compliance tracking (drift, tagging, encryption). Automate remediation via SSM/Config rules.
+- **CloudWatch Logs:** `/mosaic/{prod,staging}/{core-api,web,migrate}` (30-day prod, 7-day staging), saved Logs Insights queries, dashboards `mosaic-prod` / `mosaic-staging`.
+- **Alarms:** nine prod alarms to SNS `mosaic-prod-alerts` (healthy targets, ALB/target 5xx, latency, RDS CPU/memory/storage, app errors).
 
 ## Backup & DR
-- **Backups:**
-  - RDS automated backups + snapshots; replicate to secondary region if required.
-  - EBS snapshots for stateful workloads (Velero, AWS Backup).
-  - S3 cross-region replication for critical buckets (media, observability data).
-- **Disaster Recovery:** Document RTO/RPO; test failover scenarios (restore EKS state via IaC + Velero, restore DB snapshots, rehydrate observability storage).
+- RDS automated backups and point-in-time restore (procedure in [infra/LEAN-RUNTIME.md](../infra/LEAN-RUNTIME.md#database)); everything else is rebuilt from CDK and ECR images.
 
-## Governance & Cost Management
-- **Tagging:** Enforce standard tags (`Project=MosaicPlatform`, `Env`, `Owner`, `Component`, `CostCenter`). Apply via IaC and service control policies.
-- **Budgets & Alerts:** Configure AWS Budgets, Cost Explorer reports, anomaly detection. Export CUR to S3 for analytics.
-- **Guardrails:** Use AWS Control Tower or SCPs where available (e.g., restrict regions, prevent public S3/EC2, enforce encryption).
+## Governance & Cost
+- Standard tags via CDK. Target run cost is roughly $75-90/month (it was about $780/month on EKS).
 
 ## Validation Checklist
-- [ ] CDK applications (and synthesized templates)/eksctl definitions stored in repo with CI validation (lint, drift detection).
-- [ ] VPC subnets, routing, security groups aligned with EKS requirements and zero-trust principles.
-- [ ] IAM roles mapped for humans, CI, and workloads; Access Analyzer clean.
-- [ ] EKS cluster logging, CloudTrail, Config enabled and shipped to S3/CloudWatch per policy.
-- [ ] RDS/Postgres configured with Multi-AZ, encryption, backups, monitoring.
-- [ ] S3 buckets versioned/encrypted; lifecycle policies active; access logging enabled.
-- [ ] Route53 records + ACM certificates issued for app, ArgoCD, observability endpoints.
-- [ ] SNS/SQS topics/queues provisioned with DLQs and encryption; Bedrock access scoped.
-- [ ] Backup/restore runbooks tested for RDS, EKS state (Velero), and S3 data.
-- [ ] Cost reports and tagging compliance reviewed monthly.
+- [ ] `npx cdk synth` and `cdk diff --all` clean in `infra/cdk`.
+- [ ] Services at desired count, rollout `COMPLETED` (`just ecs-status`).
+- [ ] No `mosaic-prod-*` alarm in ALARM; `/healthz` returns 200.
+- [ ] RDS backups enabled and a restore rehearsed.
+- [ ] Tags and cost reports reviewed monthly.
 
 ---
 
 ## Reference Runbooks
-- Account bootstrap & baseline guardrails.
-- EKS cluster provisioning via eksctl (link to `/docs/KUBERNETES.md`).
-- RDS failover/restore procedures.
-- S3 bucket lifecycle and retention adjustments.
-- IAM role rotation & incident response (privilege escalation, access key detection).
-- CDK synthesis/deploy process and CloudFormation stack update/rollback handling.
+- [infra/DEPLOYMENT.md](../infra/DEPLOYMENT.md) and [infra/LEAN-RUNTIME.md](../infra/LEAN-RUNTIME.md)
+- [infra/EKS-RETURN.md](../infra/EKS-RETURN.md)
+- Archived: [Kubernetes/EKS checklist](archive/eks-era/KUBERNETES.md)
