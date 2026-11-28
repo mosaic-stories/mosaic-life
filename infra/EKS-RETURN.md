@@ -21,7 +21,7 @@ How to move Mosaic Life from the lean ECS runtime ([LEAN-RUNTIME.md](LEAN-RUNTIM
 8. **Optional: Neptune.** Only if graph features come back: restore snapshot `mosaic-neptune-final-2026-10` (kept 90 days from 2026-10-03), recreate `mosaic/{env}/neptune/connection`, use `-c graph=neptune`, and set `GRAPH_AUGMENTATION_ENABLED=true`.
 9. **Sync and verify** via ArgoCD against the *new* ALB hostname before touching DNS.
 10. **DNS handover.** Deploy the ECS env stacks without `manageDns` (`-c leanRuntime=true`, flag omitted or `-c manageDns=` for the envs being moved) so CDK deletes its Route53 aliases; external-dns (running again) creates records for the new ingress. Make sure ArgoCD sync is re-enabled and `external-dns` is scaled back to 1 first. Verify with `dig`. Edit `cdk.json` too if `manageDns` is set there, or the next merge puts the records back.
-11. **Retire ECS.** Scale to zero: `aws ecs update-service --cluster mosaic --service mosaic-prod-core-api --desired-count 0` (and `-web`; the same for staging), then set the repo variable `DEPLOY_TARGET=eks` (`gh variable set DEPLOY_TARGET --body eks`). Remove the lean stacks (`leanRuntime: false` in `cdk.json`) only after a soak; `MosaicRdsStack` is deletion-protected and snapshots on removal.
+11. **Retire ECS.** Scale to zero: `aws ecs update-service --cluster mosaic --service mosaic-prod-core-api --desired-count 0` (and `-web`; the same for staging), then set the repo variables `DEPLOY_TARGET_PROD=eks` and `DEPLOY_TARGET_STAGING=eks` (`gh variable set DEPLOY_TARGET_PROD --body eks`, and the same for staging). Remove the lean stacks (`leanRuntime: false` in `cdk.json`) only after a soak; `MosaicRdsStack` is deletion-protected and snapshots on removal.
 
 ## Keep these healthy while on ECS
 

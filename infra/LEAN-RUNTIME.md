@@ -66,7 +66,7 @@ After changing a secret, restart the service to pick it up: `aws ecs update-serv
 
 ## Release flow
 
-- Repo variable `DEPLOY_TARGET` selects the target: `ecs` runs the `deploy-ecs` job in `build-push.yml`; anything else keeps the old gitops tag bump (EKS). Switch with `gh variable set DEPLOY_TARGET --body ecs`.
+- Per-environment repo variables select the target: `DEPLOY_TARGET_STAGING` for pushes to `develop` and `DEPLOY_TARGET_PROD` for pushes to `main`. `ecs` runs the `deploy-ecs` job in `build-push.yml`; anything else (including unset) keeps the old gitops tag bump (EKS). Switch with `gh variable set DEPLOY_TARGET_STAGING --body ecs`.
 - `main` deploys prod, `develop` deploys staging, tag `{prod|staging}-<sha7>`. Runs only from those branches (OIDC role `github-actions-ecs-deploy`).
 - `.github/scripts/ecs-deploy.sh [--dry-run] <prod|staging> <tag>`:
   1. Clones the current task definitions (`mosaic-{env}-core-api`, `-web`, `-migrate`) with the new image and registers them.
@@ -161,7 +161,7 @@ Condensed from design.md "Migration Plan" and tasks 11-12. Order matters.
 2. `cd infra/cdk && npx cdk deploy MosaicRdsStack -c leanRuntime=true -c dbCopy=true`, then bootstrap SQL.
 3. Run db-copy for `staging` **before** touching its secret. Record row counts and `vector` versions. Then rewrite `mosaic/staging/rds/credentials` (RDS host, `mosaic_staging`, `core_staging`, plus `url`) and create `mosaic/staging/google-oauth`.
 4. **Scale external-dns to 0 first.** It is an ArgoCD app with `selfHeal`, so pause sync (`argocd app set external-dns --sync-policy none`) and then `kubectl -n kube-system scale deploy/external-dns --replicas=0`. Delete the `stage.*`/`stage-api.*` A/AAAA and TXT records (zone `Z039487930F6987CJO4W9`).
-5. Deploy `MosaicRdsStack MosaicEcsRuntimeStack-shared MosaicEcsRuntimeStack-staging` with `-c leanRuntime=true -c dbCopy=true -c manageDns=staging`, set `DEPLOY_TARGET=ecs` when ready to use the pipeline, run the release for `develop`, then smoke test (login, CRUD, media, AI chat SSE 10 min, story evolution, embeddings search, email, HSTS on `stage-api.*`), the rollback drill (unhealthy image) and `staging-down`/`staging-up`.
+5. Deploy `MosaicRdsStack MosaicEcsRuntimeStack-shared MosaicEcsRuntimeStack-staging` with `-c leanRuntime=true -c dbCopy=true -c manageDns=staging`, set `DEPLOY_TARGET_STAGING=ecs` when ready to use the pipeline (prod stays on EKS), run the release for `develop`, then smoke test (login, CRUD, media, AI chat SSE 10 min, story evolution, embeddings search, email, HSTS on `stage-api.*`), the rollback drill (unhealthy image) and `staging-down`/`staging-up`.
 6. Rehearse the prod copy into `core_copytest` to time it.
 
 ### Prod (about 30 min window; a brief 503 is accepted)
@@ -170,11 +170,11 @@ Condensed from design.md "Migration Plan" and tasks 11-12. Order matters.
 2. db-copy for `prod`; verify counts; update `mosaic/prod/rds/credentials`.
 3. Deploy `MosaicEcsRuntimeStack-prod` with `-c leanRuntime=true -c dbCopy=true -c manageDns=staging`. Check health through the ALB DNS name with a `Host` header.
 4. Delete the prod external-dns records (apex, `frontend.`, `api.`, `backend.`, plus TXT). Redeploy with `-c manageDns=prod,staging`; confirm with `dig`.
-5. Set `"leanRuntime": true` and `"manageDns": "prod,staging"` in `infra/cdk/cdk.json`, smoke test prod, set `DEPLOY_TARGET=ecs`, push a trivial commit to `main`.
+5. Set `"leanRuntime": true` and `"manageDns": "prod,staging"` in `infra/cdk/cdk.json`, smoke test prod, set `DEPLOY_TARGET_PROD=ecs`, push a trivial commit to `main`.
 6. Keep rollback ready for 48 h.
 
 ### Rollback during the soak
 
-Both runtimes share the one RDS database, so no data is lost. Allow the EKS node SG on the RDS SG, restart ESO sync so EKS core-api reads the RDS secret, scale EKS core-api to 1, hand DNS back (deploy without `manageDns` so CDK drops its records, re-enable ArgoCD sync and scale external-dns to 1 so it recreates them against the old ALB), set ECS services to 0, and `DEPLOY_TARGET=eks`.
+Both runtimes share the one RDS database, so no data is lost. Allow the EKS node SG on the RDS SG, restart ESO sync so EKS core-api reads the RDS secret, scale EKS core-api to 1, hand DNS back (deploy without `manageDns` so CDK drops its records, re-enable ArgoCD sync and scale external-dns to 1 so it recreates them against the old ALB), set ECS services to 0, and `DEPLOY_TARGET_PROD=eks`.
 
 Decommission (final snapshots, cluster delete, NAT to 0, leftovers) is tasks 13.x in the OpenSpec change.
