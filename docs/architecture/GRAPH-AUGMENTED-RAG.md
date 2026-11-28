@@ -1,5 +1,7 @@
 # Graph-Augmented RAG Overview
 
+> **Status (2026-11):** Neptune was retired and graph augmentation is disabled in production. This describes the implemented design; the local Gremlin server still supports development. See the [MkDocs configuration guide](../../apps/docs/docs/developer-guide/graph-rag-configuration.md).
+
 The Graph-Augmented RAG system (implemented February 2026) enhances AI persona conversations by combining pgvector embedding search with Neptune graph traversals. It discovers connections between people, places, events, and objects across stories to produce richer, more connected context for persona responses.
 
 ## Architecture Summary

@@ -381,8 +381,8 @@ kubectl exec -n mosaic-prod $POD -- alembic downgrade -1
 ## Support
 
 For detailed database management, see:
-- **[Database Setup Guide](docs/DATABASE_SETUP.md)** - Comprehensive database documentation
+- **[Database Setup Guide](../../DATABASE_SETUP.md)** - Comprehensive database documentation
 
 For deployment issues:
-- **[Troubleshooting](docs/DATABASE_SETUP.md#troubleshooting)** - Common issues and solutions
+- **[Troubleshooting](../../DATABASE_SETUP.md#troubleshooting)** - Common issues and solutions
 - **GitHub Issues:** https://github.com/mosaic-stories/mosaic-life/issues

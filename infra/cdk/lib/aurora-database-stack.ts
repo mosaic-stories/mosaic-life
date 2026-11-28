@@ -4,6 +4,7 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
+import { requireEksOidcId } from './eks-oidc';
 
 export interface AuroraDatabaseStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
@@ -153,7 +154,7 @@ export class AuroraDatabaseStack extends cdk.Stack {
     // ============================================================
     // IRSA Role — core-api service account access to secrets + SES
     // ============================================================
-    const clusterId = 'D491975E1999961E7BBAAE1A77332FBA';
+    const clusterId = requireEksOidcId(this);
 
     const eksServiceAccountRole = new iam.Role(this, 'CoreApiSecretsAccessRole', {
       roleName: `mosaic-${environment}-core-api-secrets-role`,

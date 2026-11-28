@@ -325,12 +325,12 @@ just infra-destroy
 
 ## 📚 Documentation
 
-- **[Complete Deployment Guide](infra/DEPLOYMENT.md)** - Step-by-step instructions
-- **[Database Setup Guide](docs/DATABASE_SETUP.md)** ⭐ NEW - RDS PostgreSQL configuration and management
-- **[Infrastructure README](infra/README.md)** - Infrastructure overview
-- **[CDK Documentation](infra/cdk/README.md)** - AWS resources details
-- **[Kubernetes Guide](docs/KUBERNETES.md)** - K8s architecture
-- **[AWS Platform Guide](docs/AWS.md)** - AWS best practices
+- **[Complete Deployment Guide](../../../infra/DEPLOYMENT.md)** - Step-by-step instructions
+- **[Database Setup Guide](../../DATABASE_SETUP.md)** ⭐ NEW - RDS PostgreSQL configuration and management
+- **[Infrastructure README](../../../infra/README.md)** - Infrastructure overview
+- **[CDK Documentation](../../../infra/cdk/README.md)** - AWS resources details
+- **[Kubernetes Guide](KUBERNETES.md)** - K8s architecture
+- **[AWS Platform Guide](../../AWS.md)** - AWS best practices
 
 ## 🐛 Troubleshooting
 

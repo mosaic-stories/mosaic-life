@@ -1,5 +1,7 @@
 # AWS Cognito Authentication - Deployment Guide
 
+> **Historical.** Production authenticates with Google OAuth and local/offline development uses Keycloak (`AUTH_PROVIDER`); Cognito is not deployed. The Helm/ArgoCD steps below describe the retired EKS runtime. Current deployment: [infra/DEPLOYMENT.md](../../infra/DEPLOYMENT.md).
+
 ## Implementation Summary
 
 Full OIDC authentication with AWS Cognito has been implemented following the BFF (Backend-for-Frontend) pattern as specified in the architecture documents.

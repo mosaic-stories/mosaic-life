@@ -46,11 +46,6 @@ class StoryEvolutionSession(Base):
         ForeignKey("story_versions.id", ondelete="SET NULL"),
         nullable=True,
     )
-    phase: Mapped[str] = mapped_column(
-        String(20),
-        nullable=False,
-        server_default="elicitation",
-    )
     summary_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     writing_style: Mapped[str | None] = mapped_column(String(20), nullable=True)
     length_preference: Mapped[str | None] = mapped_column(String(20), nullable=True)
@@ -59,6 +54,11 @@ class StoryEvolutionSession(Base):
         nullable=False,
         default=0,
         server_default=text("0"),
+    )
+    phase: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        server_default="elicitation",
     )
     created_by: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -105,55 +105,14 @@ class StoryEvolutionSession(Base):
     )
 
     # Valid phase values
-    PHASES = {
-        "elicitation",
-        "summary",
-        "style_selection",
-        "drafting",
-        "review",
-        "completed",
-        "discarded",
-    }
+    PHASES = {"elicitation", "completed", "discarded"}
 
     TERMINAL_PHASES = {"completed", "discarded"}
-
-    # Phase ordering for backward transition detection
-    PHASE_ORDER: dict[str, int] = {
-        "elicitation": 0,
-        "summary": 1,
-        "style_selection": 2,
-        "drafting": 3,
-        "review": 4,
-    }
-
-    # Valid phase transitions (forward + backward)
-    VALID_TRANSITIONS: dict[str, set[str]] = {
-        "elicitation": {"summary", "discarded"},
-        "summary": {"style_selection", "elicitation", "discarded"},
-        "style_selection": {"drafting", "summary", "elicitation", "discarded"},
-        "drafting": {"review"},
-        "review": {
-            "completed",
-            "discarded",
-            "review",
-            "style_selection",
-            "summary",
-            "elicitation",
-        },
-    }
-
-    WRITING_STYLES = {"vivid", "emotional", "conversational", "concise", "documentary"}
-    LENGTH_PREFERENCES = {"similar", "shorter", "longer"}
 
     @property
     def is_terminal(self) -> bool:
         """Check if the session is in a terminal phase."""
         return self.phase in self.TERMINAL_PHASES
-
-    def can_transition_to(self, target_phase: str) -> bool:
-        """Check if transition to target phase is allowed."""
-        allowed = self.VALID_TRANSITIONS.get(self.phase, set())
-        return target_phase in allowed
 
     def __repr__(self) -> str:
         return f"<StoryEvolutionSession(id={self.id}, story_id={self.story_id}, phase={self.phase})>"

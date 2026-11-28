@@ -1,239 +1,68 @@
 # GitHub Actions Workflows
 
-This directory contains all CI/CD workflows for the Mosaic Life platform.
+CI/CD workflows for the Mosaic Life platform. Production and staging run on ECS Fargate; the release path is described in [infra/DEPLOYMENT.md](../../infra/DEPLOYMENT.md) and operations in [infra/LEAN-RUNTIME.md](../../infra/LEAN-RUNTIME.md).
 
-## Workflows Overview
+## Workflows
 
-### 🧪 [CI Workflow](./ci.yml)
-**File**: `ci.yml`
-**Triggers**: Pull requests, pushes to main/develop
+| Workflow | File | Triggers | Purpose |
+|----------|------|----------|---------|
+| CI | `ci.yml` | PRs and pushes to main/develop, manual | Frontend lint/type/test/build, backend lint/type/test, Gitleaks and dependency scanning, API contract tests, `helm template` check of the dormant chart |
+| Build and Push | `build-push.yml` | Pushes to main/develop, `v*` tags, PRs to main (build only), manual | Builds web and core-api images, pushes to ECR, SBOM + Grype scan, signs with Cosign, then deploys (below) |
+| CDK Deploy | `cdk-deploy.yml` | Pushes to main/develop touching `infra/cdk/**` or `infra/config/runtime-env/**`, manual | Runs `cdk deploy --all` (merging infrastructure changes deploys them) |
+| Staging Up | `staging-up.yml` | Manual | Scales staging to 1 task per service with a 2 h auto-stop |
+| Staging Down | `staging-down.yml` | Manual | Scales staging to zero |
+| E2E Tests | `e2e-tests.yml` | PRs, pushes, nightly 02:00 UTC, manual | Playwright, accessibility (axe-core) and performance (K6, Lighthouse) tests |
+| Documentation | `docs.yml` | Pushes/PRs touching docs or API/web sources, releases, manual | Builds the MkDocs site and its image. The docs site is not deployed to AWS (`docs.mosaiclife.me` does not exist) |
 
-Runs comprehensive quality checks:
-- Frontend: Lint, type check, unit tests, build
-- Backend: Lint, type check, unit tests
-- Security: Gitleaks, dependency scanning, Bandit
-- Contract: API schema validation
+## Release flow
 
-### 🐳 [Build and Push](./build-push.yml)
-**File**: `build-push.yml`
-**Triggers**: Pushes to main/develop, version tags
-
-Builds and publishes Docker images:
-- Builds web and core-api images
-- Pushes to Amazon ECR
-- Generates SBOM (Software Bill of Materials)
-- Scans for vulnerabilities with Grype
-- Signs images with Cosign
-- Updates GitOps repository with new image tags
-
-### 🚀 [Preview Environment](./preview-env.yml)
-**File**: `preview-env.yml`
-**Triggers**: Pull request open/update/close
-
-Manages ephemeral preview environments:
-- Deploys to dedicated namespace per PR
-- Creates DNS records (pr-{number}.mosaiclife.me)
-- Comments on PR with preview URLs
-- Automatically cleans up on PR close
-
-### 🎭 [E2E Tests](./e2e-tests.yml)
-**File**: `e2e-tests.yml`
-**Triggers**: PRs, pushes, nightly schedule
-
-Runs end-to-end tests:
-- Playwright browser tests
-- Accessibility tests (axe-core)
-- Performance tests (K6, Lighthouse)
-
-## Workflow Dependencies
+`build-push.yml` job `deploy-ecs` runs `.github/scripts/ecs-deploy.sh`: it registers new task definitions, runs the `migrate` task (Alembic), updates core-api then web and waits for stability. `develop` deploys staging, `main` deploys production. Each target is gated by the repository variables `DEPLOY_TARGET_STAGING` / `DEPLOY_TARGET_PROD` (both `ecs`). When a variable is not `ecs`, the legacy `update-image-tags` job (GitOps tag bump for the dormant EKS path, see [infra/EKS-RETURN.md](../../infra/EKS-RETURN.md)) runs instead.
 
 ```mermaid
-graph TB
-    PR[Pull Request] --> CI[CI Workflow]
-    PR --> Preview[Preview Environment]
-    PR --> E2E[E2E Tests]
-
-    Push[Push to main/develop] --> CI
-    Push --> Build[Build & Push]
-    Build --> GitOps[Update GitOps Repo]
-    GitOps --> ArgoCD[ArgoCD Sync]
-    ArgoCD --> Deploy[Deployment]
-
-    CI --> Status{All Pass?}
-    Status -->|Yes| Merge[Merge Allowed]
-    Status -->|No| Block[Merge Blocked]
+graph LR
+    PR[Pull Request] --> CI[ci.yml]
+    PR --> E2E[e2e-tests.yml]
+    Push[Push to develop/main] --> CI
+    Push --> Build[build-push.yml: build, scan, sign]
+    Build --> Deploy[deploy-ecs: migrate, core-api, web]
+    Push -->|infra/cdk changes| CDK[cdk-deploy.yml]
 ```
 
-## Required Secrets
+## AWS authentication
 
-No secrets needed! We use **OIDC (OpenID Connect)** for AWS authentication.
+No static AWS secrets: workflows assume IAM roles through GitHub OIDC. The roles are managed in the [infrastructure repository](https://github.com/mosaic-stories/infrastructure) and the CDK stacks:
 
-### Optional Secrets
+- `github-actions-ecr-push`: push images to ECR (build jobs)
+- `github-actions-ecs-deploy`: deploy to ECS (`deploy-ecs`, staging up/down); trust is limited to the `main` and `develop` branches
+- `github-actions-cdk-deploy`: `cdk deploy`
 
-- `GITOPS_PAT`: GitHub Personal Access Token for GitOps repository updates (only for build-push workflow)
+`GITOPS_PAT` is only used by the legacy GitOps jobs.
 
-## Required IAM Roles
-
-Set up using CloudFormation in `infra/iam/github-actions-oidc.yaml`:
-
-1. **github-actions-ecr-push**: Push Docker images to ECR
-2. **github-actions-eks-deploy**: Deploy to EKS cluster
-3. **github-actions-kubectl-role**: Execute kubectl commands
-
-## Environment Variables
-
-All workflows use these environment variables:
-
-```yaml
-env:
-  AWS_REGION: us-east-1
-  ECR_REGISTRY: 033691785857.dkr.ecr.us-east-1.amazonaws.com
-  EKS_CLUSTER: mosaiclife-eks
-  NODE_VERSION: '22.22.1'
-  PYTHON_VERSION: '3.12'
-```
-
-## Adding a New Workflow
-
-1. Create workflow file in `.github/workflows/`
-2. Define triggers and jobs
-3. Add documentation to this README
-4. Test with manual dispatch first
-5. Update CI/CD documentation
-
-## Workflow Templates
-
-### Basic CI Workflow Template
-
-```yaml
-name: My New Workflow
-on:
-  pull_request:
-    branches: [main, develop]
-jobs:
-  my-job:
-    name: My Job
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run my task
-        run: echo "Hello World"
-```
-
-### AWS OIDC Template
-
-```yaml
-jobs:
-  deploy:
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::033691785857:role/github-actions-ecr-push
-          aws-region: us-east-1
-```
-
-## Monitoring Workflows
-
-### View Recent Runs
+## Monitoring workflows
 
 ```bash
 gh run list --limit 10
-```
-
-### View Specific Run
-
-```bash
 gh run view <run-id> --log
-```
-
-### Re-run Failed Jobs
-
-```bash
-gh run rerun <run-id>
-```
-
-### Manual Trigger
-
-```bash
-gh workflow run build-push.yml --ref main
+gh run rerun <run-id> --failed
+gh workflow run staging-up.yml --ref develop     # or: just staging-up
 ```
 
 ## Troubleshooting
 
-### Workflow Fails to Assume IAM Role
+- **Cannot assume the IAM role** (`sts:AssumeRoleWithWebIdentity`): check the trust policy: `aws iam get-role --role-name github-actions-ecs-deploy --query 'Role.AssumeRolePolicyDocument'`. Deploy jobs must run on `main` or `develop`.
+- **ECR push denied:** `aws ecr describe-repositories` and check the `github-actions-ecr-push` role policy.
+- **Release stopped at migrate:** read `/mosaic/{env}/migrate` (`aws logs tail /mosaic/prod/migrate --since 1h`); the running services are untouched.
+- **Rollout failed:** the ECS circuit breaker rolls back automatically; see [infra/LEAN-RUNTIME.md](../../infra/LEAN-RUNTIME.md#release-flow).
 
-**Error**: `User is not authorized to perform: sts:AssumeRoleWithWebIdentity`
+## Adding a workflow
 
-**Fix**: Verify OIDC provider and trust relationship:
-```bash
-aws iam get-role --role-name github-actions-ecr-push \
-  --query 'Role.AssumeRolePolicyDocument'
-```
+1. Create the file in `.github/workflows/`, with minimal `permissions`.
+2. Use OIDC for AWS access; never commit credentials.
+3. Test with `workflow_dispatch` first and document it in this README.
 
-### Preview Environment Deploy Fails
+## Related documentation
 
-**Error**: `Error from server (Forbidden): namespaces is forbidden`
-
-**Fix**: Check EKS RBAC configuration:
-```bash
-kubectl get configmap aws-auth -n kube-system -o yaml
-kubectl get clusterrolebinding github-actions-deploy
-```
-
-### Image Push to ECR Fails
-
-**Error**: `denied: User is not authorized to perform ecr:PutImage`
-
-**Fix**: Verify ECR repository exists and IAM role has permissions:
-```bash
-aws ecr describe-repositories --repository-names mosaic-life/web
-aws iam get-role-policy --role-name github-actions-ecr-push --policy-name ECRPushPolicy
-```
-
-## Best Practices
-
-1. **Keep workflows DRY**: Use reusable workflows for common tasks
-2. **Security first**: Never commit credentials, use OIDC
-3. **Fast feedback**: Run quick checks first, slow checks later
-4. **Artifact preservation**: Upload test results and reports
-5. **Fail fast**: Use `continue-on-error: false` by default
-6. **Resource limits**: Set timeouts to prevent runaway jobs
-7. **Cache dependencies**: Use cache actions for faster builds
-
-## Metrics
-
-Track these workflow metrics:
-
-- **Success rate**: % of successful workflow runs
-- **Duration**: Average time to complete
-- **Frequency**: Runs per day/week
-- **Cost**: GitHub Actions minutes consumed
-
-View metrics:
-```bash
-# Last 30 days of workflow runs
-gh run list --created $(date -d '30 days ago' +%Y-%m-%d)
-
-# Failed runs only
-gh run list --status failure
-```
-
-## Related Documentation
-
-- [CI/CD Overview](../../docs/cicd/README.md)
-- [Quick Start Guide](../../docs/cicd/QUICK-START.md)
-- [IAM Setup](../../infra/iam/setup-instructions.md)
-- [ArgoCD Configuration](../../infra/argocd/README.md)
-- [Coding Standards](../../docs/developer/CODING-STANDARDS.md)
-
-## Support
-
-For workflow issues:
-1. Check this documentation
-2. Review workflow logs: `gh run view <run-id> --log`
-3. Check [troubleshooting guide](../../docs/cicd/README.md#troubleshooting)
-4. Open issue with `cicd` label
+- [Deployment guide](../../infra/DEPLOYMENT.md)
+- [Lean runtime operations](../../infra/LEAN-RUNTIME.md)
+- [CI/CD overview](../../docs/CICD.md)
+- [Coding standards](../../docs/developer/CODING-STANDARDS.md)

@@ -108,11 +108,11 @@ These configurations were correct but did not fix the root cause:
 ## Verification Commands
 
 ```bash
-# Test streaming directly to pod (bypassing proxies)
-kubectl port-forward -n mosaic-staging svc/core-api 8080:8080
+# Test streaming from inside the task (bypassing the ALB); use ECS Exec, see infra/LEAN-RUNTIME.md
+just ecs-exec staging
 
 # Monitor Bedrock response timing in logs
-kubectl logs -n mosaic-staging -l app=core-api -f | grep bedrock
+just ecs-logs staging core-api | grep bedrock
 
 # Verify streaming works end-to-end
 curl -N -H "Authorization: Bearer $TOKEN" \

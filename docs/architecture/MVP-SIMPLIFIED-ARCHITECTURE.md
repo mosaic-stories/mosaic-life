@@ -2,7 +2,7 @@
 
 **Version**: 1.0
 **Status**: Active (MVP Implementation)
-**Last Updated**: January 2025
+**Last Updated**: 2026-11-28 (runtime moved to ECS Fargate)
 **Target**: 3-month MVP delivery
 
 ---
@@ -16,14 +16,14 @@ This document describes the **simplified architecture** for Mosaic Life MVP. It 
 - ✅ Separate backend and frontend services
 - ✅ PostgreSQL for all data (no distributed systems)
 - ✅ Direct integrations (no middleware/proxies)
-- ✅ Deploy to existing EKS infrastructure
+- ✅ Deploy to ECS Fargate with one small RDS instance (EKS return path kept; see [Migration Path](#migration-path))
 - ✅ Clear migration path to add complexity when needed
 
 **What We're NOT Building (Yet)**:
 - ❌ OpenSearch / Elasticsearch
-- ❌ Neo4j graph database
+- ❌ Graph database (Neptune retired 2026-11; graph augmentation disabled)
 - ❌ SNS/SQS event bus
-- ❌ LiteLLM proxy
+- ❌ LiteLLM proxy (no longer deployed; core-api calls Bedrock directly)
 - ❌ Microservices decomposition
 - ❌ Plugin system / Module Federation
 - ❌ Multi-tenancy
@@ -45,7 +45,7 @@ These features are **deferred** until we have proven user demand. See [Migration
                      ▼
 ┌─────────────────────────────────────────────────────────┐
 │          Application Load Balancer (ALB)                 │
-│  - HTTPS termination (ACM certificate)                   │
+│  - HTTPS termination (ACM certificate), shared ALB       │
 │  - Path-based routing:                                   │
 │    • /api/*  → Backend Service                           │
 │    • /auth/* → Backend Service                           │
@@ -63,7 +63,7 @@ These features are **deferred** until we have proven user demand. See [Migration
 │   - Vite     │  │   - Session management           │
 │   - Static   │  │   - Business logic               │
 │     assets   │  │   - S3 presigned URLs            │
-│              │  │   - Direct OpenAI calls (Phase 3)│
+│              │  │   - Direct Bedrock calls         │
 └──────────────┘  └─────────┬────────────────────────┘
                             │
                    ┌────────┼────────┐
@@ -80,8 +80,8 @@ These features are **deferred** until we have proven user demand. See [Migration
 
 | Component | Technology | Purpose | Scaling Strategy |
 |-----------|-----------|---------|------------------|
-| **Frontend** | React 18 + Vite | User interface, static assets | Horizontal (2+ pods) |
-| **Backend** | FastAPI + Uvicorn | API, business logic, auth | Horizontal (2+ pods) |
+| **Frontend** | React 18 + Vite | User interface, static assets | Fargate service (Spot) |
+| **Backend** | FastAPI + Uvicorn | API, business logic, auth | Fargate service, 0.5 vCPU / 1 GB |
 | **Database** | PostgreSQL 16 (RDS) | All persistent data | Vertical (upgrade instance) |
 | **Storage** | S3 | Media files (images, videos) | Infinite (AWS-managed) |
 | **Auth Provider** | Google OAuth 2.0 | User authentication | External (Google-managed) |
@@ -181,8 +181,7 @@ python-jose[cryptography] # JWT (optional)
 - Excellent performance for <100k rows
 
 **Instance**:
-- Dev/Staging: `db.t3.micro` (2 vCPU, 1GB RAM)
-- Production: `db.t3.small` (2 vCPU, 2GB RAM)
+- Shared `mosaic-lean-db` (`db.t4g.micro`) with databases `core` (prod) and `core_staging`
 
 **Features Used**:
 - Foreign keys for relationships
@@ -505,239 +504,42 @@ def list_legacy_stories(db, user_id, legacy_id):
 
 ## Deployment Architecture
 
-### Kubernetes Deployment (EKS)
+Production and staging run on **ECS Fargate** with a single small RDS instance. Operations are in [infra/LEAN-RUNTIME.md](../../infra/LEAN-RUNTIME.md); the way back to Kubernetes is in [infra/EKS-RETURN.md](../../infra/EKS-RETURN.md).
 
-**Cluster**: Existing EKS cluster (already deployed)
+### Runtime (ECS on Fargate)
 
-**Namespaces**:
-- `mosaic-dev` - Development environment
-- `mosaic-staging` - Pre-production testing
-- `mosaic-prod` - Production
+- **Cluster** `mosaic`; services `mosaic-{prod,staging}-core-api` (0.5 vCPU / 1 GB, FARGATE) and `mosaic-{prod,staging}-web` (FARGATE_SPOT).
+- **Networking**: tasks run in public subnets with public IPs; there is no NAT gateway. Containers use read-only root filesystems.
+- **Edge**: one shared ALB `mosaic-lean-alb` (CDK-owned) with host/path rules. `/api` on the web hosts routes straight to core-api. HSTS is set via the ALB listener attribute. DNS (apex, `frontend.`, `api.`, `backend.`, `stage.`, `stage-api.`) is CDK-managed Route53 alias records (`manageDns` context). `docs.mosaiclife.me` is not deployed.
+- **Config**: non-secret runtime env in `infra/config/runtime-env/{prod,staging}.yaml` (read by CDK); secrets from Secrets Manager injected at task start. Image tag per environment in SSM `/mosaiclife/{env}/image-tag`.
+- **Staging** runs at desiredCount 0 and is started by deploys or the "Staging Up" workflow (auto-stop after 2 hours via EventBridge Scheduler, nightly backstop, "Staging Down" workflow).
 
-**Workloads**:
+### Infrastructure as code
 
-```yaml
-# Backend Deployment
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: core-api
-spec:
-  replicas: 2  # Horizontal scaling
-  selector:
-    matchLabels:
-      app: core-api
-  template:
-    spec:
-      containers:
-      - name: core-api
-        image: {ecr-repo}/core-api:latest
-        ports:
-        - containerPort: 8080
-        env:
-        - name: ENV
-          value: "production"
-        - name: DB_URL
-          valueFrom:
-            secretKeyRef:
-              name: core-api-secrets
-              key: db-url
-        resources:
-          requests:
-            cpu: 200m
-            memory: 256Mi
-          limits:
-            cpu: 500m
-            memory: 512Mi
-        livenessProbe:
-          httpGet:
-            path: /health
-            port: 8080
-          initialDelaySeconds: 10
-          periodSeconds: 30
-        readinessProbe:
-          httpGet:
-            path: /health
-            port: 8080
-          initialDelaySeconds: 5
-          periodSeconds: 10
-
----
-# Frontend Deployment
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: web
-spec:
-  replicas: 2
-  selector:
-    matchLabels:
-      app: web
-  template:
-    spec:
-      containers:
-      - name: web
-        image: {ecr-repo}/web:latest
-        ports:
-        - containerPort: 8080
-        resources:
-          requests:
-            cpu: 100m
-            memory: 128Mi
-          limits:
-            cpu: 200m
-            memory: 256Mi
-```
-
-**Services**:
-```yaml
-# Backend Service
-apiVersion: v1
-kind: Service
-metadata:
-  name: core-api
-spec:
-  selector:
-    app: core-api
-  ports:
-  - port: 80
-    targetPort: 8080
-
----
-# Frontend Service
-apiVersion: v1
-kind: Service
-metadata:
-  name: web
-spec:
-  selector:
-    app: web
-  ports:
-  - port: 80
-    targetPort: 8080
-```
-
-**Ingress** (ALB):
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: mosaic-life
-  annotations:
-    alb.ingress.kubernetes.io/scheme: internet-facing
-    alb.ingress.kubernetes.io/certificate-arn: {acm-cert-arn}
-    alb.ingress.kubernetes.io/ssl-redirect: '443'
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
-spec:
-  ingressClassName: alb
-  rules:
-  - host: app.mosaiclife.com
-    http:
-      paths:
-      - path: /api
-        pathType: Prefix
-        backend:
-          service:
-            name: core-api
-            port:
-              number: 80
-      - path: /auth
-        pathType: Prefix
-        backend:
-          service:
-            name: core-api
-            port:
-              number: 80
-      - path: /
-        pathType: Prefix
-        backend:
-          service:
-            name: web
-            port:
-              number: 80
-```
+CDK in `infra/cdk` owns the ECS cluster, ALB, services, task definitions, RDS, DNS, alarms and dashboard. Context in `infra/cdk/cdk.json` selects the runtime (`leanRuntime`, `manageDns`, `dbCopy`, `legacyData`, `eksRoles`). `cdk-deploy.yml` runs `cdk deploy --all` on merges that touch `infra/cdk/**`.
 
 ### CI/CD Pipeline
 
-**GitHub Actions** (already configured):
+`.github/workflows/build-push.yml` builds and pushes images to ECR, then the `deploy-ecs` job (`.github/scripts/ecs-deploy.sh`):
 
-```yaml
-# .github/workflows/deploy.yml
-name: Deploy
+1. Registers task definitions with the new image.
+2. Runs the one-off `migrate` task (Alembic).
+3. Updates core-api, then web, and waits for stability.
+4. Verifies the PRIMARY deployment and writes the SSM image tag.
 
-on:
-  push:
-    branches: [main]
-
-jobs:
-  backend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build backend image
-        run: |
-          docker build -t $ECR_REPO/core-api:$GITHUB_SHA \
-            -f services/core-api/Dockerfile \
-            services/core-api
-      - name: Push to ECR
-        run: docker push $ECR_REPO/core-api:$GITHUB_SHA
-      - name: Update Helm values
-        run: |
-          yq e '.backend.image.tag = "${{ github.sha }}"' -i \
-            infra/helm/mosaic-life/values.yaml
-
-  frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build frontend image
-        run: |
-          docker build -t $ECR_REPO/web:$GITHUB_SHA \
-            -f apps/web/Dockerfile \
-            apps/web
-      - name: Push to ECR
-        run: docker push $ECR_REPO/web:$GITHUB_SHA
-      - name: Update Helm values
-        run: |
-          yq e '.frontend.image.tag = "${{ github.sha }}"' -i \
-            infra/helm/mosaic-life/values.yaml
-
-  deploy:
-    needs: [backend, frontend]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Trigger ArgoCD sync
-        run: |
-          # ArgoCD auto-syncs on values.yaml change
-          # Or manually: argocd app sync mosaic-life
-```
-
-**ArgoCD** (already deployed):
-- Watches `/infra/helm/mosaic-life/` in Git
-- Auto-syncs on changes to `values.yaml`
-- Rollback via ArgoCD UI or CLI
+Push to `develop` deploys staging; push to `main` deploys production. The repo variables `DEPLOY_TARGET_STAGING` and `DEPLOY_TARGET_PROD` must be `ecs`; any other value falls back to the legacy GitOps tag-bump path.
 
 ### Database (RDS)
 
-**Configuration**:
-- Engine: PostgreSQL 16.1
-- Instance: `db.t3.small` (2 vCPU, 2GB RAM) for production
-- Storage: 20GB SSD (auto-scaling enabled)
-- Multi-AZ: No (enable for production after MVP validation)
-- Backups: Automated daily, 7-day retention
-- Encryption: At rest (KMS), in transit (SSL)
+- Engine: PostgreSQL 16 on `mosaic-lean-db` (`db.t4g.micro`, pgvector), stack `MosaicRdsStack`, deletion protection on, 7-day automated backups.
+- Databases `core` (prod, role `mosaic_prod`) and `core_staging` (role `mosaic_staging`).
+- App credentials live in Secrets Manager `mosaic/{prod,staging}/rds/credentials`; ECS reads the `url` key as `DB_URL`.
+- Migrations run as the `migrate` one-off task during release. Ad-hoc tasks: `aws ecs run-task`; shell access: ECS Exec.
+- Aurora and Neptune are deleted (final snapshots kept 90 days).
 
-**Connection**:
-```python
-# Backend connects via private VPC
-DB_URL = "postgresql+psycopg://user:pass@rds-endpoint.region.rds.amazonaws.com:5432/mosaic"
-```
+### AI
 
-**Migrations**:
-```bash
-# Run migrations via kubectl exec
-kubectl exec -it core-api-pod -- alembic upgrade head
-```
+core-api calls Amazon Bedrock directly (`AI_LLM_PROVIDER=bedrock`, `AI_EMBEDDING_PROVIDER=bedrock`) through the alias catalog `services/core-api/app/config/bedrock_models.yaml`. LiteLLM is no longer deployed; its Helm chart under `infra/helm/litellm` is kept for reference. Graph augmentation is disabled and no graph database is running.
 
 ### S3 Buckets
 
@@ -910,19 +712,12 @@ def validate_upload(filename: str, content_type: str, size_bytes: int):
 
 ### Secrets Management
 
-**Development**: Kubernetes Secrets
-```bash
-kubectl create secret generic core-api-secrets \
-  --from-literal=db-url='postgresql://...' \
-  --from-literal=google-client-id='...' \
-  --from-literal=google-client-secret='...' \
-  --from-literal=session-secret='...'
-```
+**Development**: `.env` files used by Docker Compose (never committed)
 
-**Production**: AWS Secrets Manager + External Secrets Operator (future)
-- Rotate secrets without redeployment
+**Production**: AWS Secrets Manager, injected into ECS tasks at start (`secrets:` map in `infra/config/runtime-env/{env}.yaml`)
+- Rotate secrets and restart the service to pick them up
 - Audit access logs
-- Fine-grained IAM permissions
+- Fine-grained IAM permissions on the task execution role
 
 ---
 
@@ -976,8 +771,8 @@ logger.info("Story created", extra={
 ```
 
 **CloudWatch Logs**:
-- Log group: `/aws/eks/mosaic-life/core-api`
-- Retention: 7 days (dev), 30 days (prod)
+- Log groups: `/mosaic/{env}/{core-api,web,migrate}`
+- Retention: 7 days (staging), 30 days (prod)
 - Insights queries for debugging
 
 ### Metrics
@@ -988,7 +783,7 @@ logger.info("Story created", extra={
 - Error rate
 - Database connection pool size
 
-**Future** (Prometheus + Grafana):
+**Not deployed in production** (no Prometheus, Grafana or Jaeger). Dashboard `mosaic-prod` and 9 alarms to SNS topic `mosaic-prod-alerts` cover the basics. Possible future additions:
 - Custom business metrics (stories created, legacies created)
 - AI usage (messages sent, tokens consumed)
 
@@ -1037,36 +832,26 @@ logger.info("Story created", extra={
 
 ## Cost Estimate
 
-### Monthly AWS Costs (Production)
+Production moved from EKS to ECS Fargate on 2026-11-28 ([ADR 0002](../adr/0002-lean-ecs-runtime-with-eks-return-path.md)). Staging scales to zero outside deploys and test sessions.
 
-| Service | Specification | Monthly Cost |
-|---------|--------------|--------------|
-| **EKS Control Plane** | Single cluster | $73 |
-| **Worker Nodes** | 2x t3.medium (4 vCPU, 8GB RAM) | $60 |
-| **RDS PostgreSQL** | db.t3.small (2 vCPU, 2GB RAM) | $35 |
-| **S3 Storage** | 100GB standard | $2.30 |
-| **S3 Requests** | 100k PUT, 1M GET | $0.50 |
-| **ALB** | 1 load balancer | $25 |
-| **Data Transfer** | 50GB egress | $4.50 |
-| **NAT Gateway** | Single AZ | $32 |
-| **CloudWatch** | Logs + metrics | $15 |
-| **Route53** | Hosted zone + queries | $1 |
-| **ECR** | Image storage (5GB) | $0.50 |
-| **ACM** | SSL certificates | $0 (free) |
-| **OpenAI API** | ~10k messages/month (Phase 3) | $20 |
-| **TOTAL** | | **~$268/month** |
+| Component | Before (EKS) | Target (ECS, lean) |
+|-----------|--------------|--------------------|
+| Kubernetes control plane | ~$360 (1.33 in extended support) | $0 (ECS has no control-plane fee) |
+| Compute | Worker nodes (Karpenter) | Fargate: prod core-api 0.5 vCPU / 1 GB always on, prod web on Fargate Spot, staging on demand |
+| Database | Aurora PostgreSQL | RDS PostgreSQL 16 `db.t4g.micro` (pgvector, 7-day backups) |
+| Graph database | Neptune (idle) | Retired |
+| LLM proxy | LiteLLM + its database | Direct Bedrock calls |
+| NAT gateway | Yes | None (tasks in public subnets) |
+| Load balancer | ALB per ingress | One shared ALB |
+| **Total** | **~$780/month** | **~$75-90/month (target)** |
+| **Measured** | | **To be recorded** (task 14.3, 7 days after cutover) |
 
-**Cost Optimization Tips**:
-- Use Spot instances for non-prod ($30/month savings)
-- Reserved Instances for RDS (30% savings)
-- Delete old ECR images (saves $3-5/month)
-- Use CloudFront for static assets (reduces ALB costs)
+Fixed small items (S3, Route53, ECR, CloudWatch logs and alarms, Bedrock usage) are unchanged in kind and are included in both totals.
 
-**Scaling Costs** (at 1,000 active users):
-- Upgrade RDS to db.t3.medium: +$35/month
-- Add worker node: +$30/month
-- S3 storage (10GB/user avg): +$230/month
-- Estimated total: ~$563/month
+**Cost optimization tips**:
+- Keep staging at zero when idle (the "Staging Up" workflow auto-stops after 2 hours; nightly backstop at 03:00 UTC)
+- Delete old ECR images
+- Revisit Savings Plans or reserved RDS only after the measured bill is stable
 
 ---
 
@@ -1185,7 +970,7 @@ test('create legacy and write story', async ({ page }) => {
   4. Add vector embeddings for semantic search (call OpenAI embeddings API)
   5. Keep simple name search in Postgres as fallback
 
-**Neo4j** (Graph Relationships)
+**Graph database** (Graph Relationships; Neptune was retired, Neo4j is the original option)
 - **Trigger**: Need complex traversals like "show all stories mentioning person X across legacies"
 - **Effort**: 6-8 weeks
 - **Cost**: +$120/month (self-hosted on EC2)
@@ -1194,6 +979,11 @@ test('create legacy and write story', async ({ page }) => {
   2. Create projection pipeline (Postgres → Neo4j via events or batch job)
   3. Add graph query endpoints (`/api/graph/traverse`)
   4. Update frontend to visualize relationships (D3.js or similar)
+
+**Return to EKS** (Kubernetes)
+- **Trigger**: Need for many services, sidecars, or Kubernetes-native tooling that ECS does not justify
+- **Effort**: A few hours plus DNS propagation
+- **Migration**: Follow [infra/EKS-RETURN.md](../../infra/EKS-RETURN.md). The Helm charts in `infra/helm/` and the `mosaic-stories/gitops` repo are kept dormant for this; images, env contract and RDS stay the same.
 
 **Microservices** (Service Decomposition)
 - **Trigger**: Team grows >3 developers, or specific services need independent scaling
@@ -1291,7 +1081,7 @@ pnpm dev
     │   ├── MVP-SIMPLIFIED-ARCHITECTURE.md  (this file)
     │   └── target/             # Future complex architecture (archived)
     └── ops/
-        ├── DEPLOYMENT-GUIDE.md
+        ├── (deployment: see infra/DEPLOYMENT.md)
         └── RUNBOOK.md
 ```
 
@@ -1313,11 +1103,11 @@ pnpm dev
 
 ### Won't a monolithic backend become a bottleneck?
 
-**Answer**: Not at MVP scale. A single FastAPI app can handle 10,000s of requests/second. We can horizontal scale (add pods) for free. Microservices add complexity (network calls, debugging, consistency) that we don't need until we have >100k users or >5 developers.
+**Answer**: Not at MVP scale. A single FastAPI app can handle 10,000s of requests/second. We can horizontal scale (add Fargate tasks) cheaply. Microservices add complexity (network calls, debugging, consistency) that we don't need until we have >100k users or >5 developers.
 
 ### How do we handle database migrations in production?
 
-**Answer**: Run `alembic upgrade head` via `kubectl exec` before deploying new backend version. Use forward-compatible migrations (add columns as nullable, backfill later). ArgoCD can pause rollout if migration fails.
+**Answer**: The release workflow runs the one-off `migrate` ECS task (`alembic upgrade head`) before updating services, and aborts the deploy if it fails. Use forward-compatible migrations (add columns as nullable, backfill later).
 
 ### What if S3 costs explode?
 
@@ -1343,7 +1133,7 @@ This architecture is **intentionally simple** to enable rapid delivery while pre
 - ✅ Separate backend/frontend (as requested)
 - ✅ Google OAuth (free, simple)
 - ✅ S3 for media (industry standard)
-- ✅ Deploy to existing EKS (infrastructure ready)
+- ✅ Deploy to ECS Fargate (moved from EKS 2026-11-28)
 
 **Target**: Production deployment in **3 weeks**, full-featured MVP in **9 weeks**, cost <$350/month.
 
@@ -1357,7 +1147,7 @@ This architecture is **intentionally simple** to enable rapid delivery while pre
 - [Project Assessment](../project/PROJECT-ASSESSMENT.md)
 - [Database Schema Migrations](../../services/core-api/alembic/)
 - [API Documentation](http://localhost:8080/docs) (local dev)
-- [Deployment Guide](../ops/DEPLOYMENT-GUIDE.md)
+- [Deployment Guide](../../infra/DEPLOYMENT.md)
 - [Archived Target Architecture](./target/CORE-BACKEND-ARCHITECTURE.md)
 
 ---

@@ -15,10 +15,11 @@
     ]
   },
   "context": {
-    "eksRoles": true,
+    "eksRoles": false,
     "leanRuntime": true,
     "manageDns": "prod,staging",
-    "dbCopy": true,
+    "dbCopy": false,
+    "legacyData": false,
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,
     "@aws-cdk/core:target-partitions": ["aws", "aws-cn"],

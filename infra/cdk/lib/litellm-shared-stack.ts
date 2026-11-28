@@ -1,12 +1,13 @@
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
+import { requireEksOidcId } from './eks-oidc';
 
 export class LiteLLMSharedStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    const clusterId = 'D491975E1999961E7BBAAE1A77332FBA';
+    const clusterId = requireEksOidcId(this);
     const oidcProviderArn = `arn:aws:iam::${this.account}:oidc-provider/oidc.eks.${this.region}.amazonaws.com/id/${clusterId}`;
     const oidcProviderUrl = `oidc.eks.${this.region}.amazonaws.com/id/${clusterId}`;
 
