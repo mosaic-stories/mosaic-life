@@ -202,5 +202,5 @@ aws cloudformation describe-stack-resource \
 ## Related Documentation
 
 - [Deployment Guide](../DEPLOYMENT.md)
-- [Kubernetes Setup](../../docs/KUBERNETES.md)
+- [Kubernetes Setup (archived)](../../docs/archive/eks-era/KUBERNETES.md)
 - [AWS Platform](../../docs/AWS.md)

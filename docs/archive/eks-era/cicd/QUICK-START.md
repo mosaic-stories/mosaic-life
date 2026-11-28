@@ -329,7 +329,7 @@ Access these URLs to monitor your deployments:
 If you encounter issues:
 
 1. Check the [full documentation](./README.md)
-2. Review [setup instructions](../../infra/iam/setup-instructions.md)
-3. Check [ArgoCD documentation](../../infra/argocd/README.md)
+2. Review [setup instructions](../iam/setup-instructions.md)
+3. Check [ArgoCD documentation](../../../../infra/argocd/README.md)
 4. Open an issue with the `cicd` label
 5. Ask in #mosaic-devops Slack channel

@@ -264,10 +264,10 @@ Set at: https://github.com/mosaic-stories/mosaic-life/settings/secrets/actions
 
 | Document | Purpose |
 |----------|---------|
-| [SHA-Based Deployments](docs/cicd/SHA-BASED-DEPLOYMENTS.md) | Complete deployment guide |
-| [Test Plan](docs/cicd/SHA-DEPLOYMENT-TEST-PLAN.md) | Testing checklist |
-| [GitOps Setup](docs/ops/GITOPS-SETUP.md) | GitOps architecture |
-| [gitops README](../mosaic-life-gitops/README.md) | Values structure |
+| [SHA-Based Deployments](SHA-BASED-DEPLOYMENTS.md) | Complete deployment guide |
+| [Test Plan](SHA-DEPLOYMENT-TEST-PLAN.md) | Testing checklist |
+| [GitOps Setup](../ops/GITOPS-SETUP.md) | GitOps architecture |
+| [gitops README](https://github.com/mosaic-stories/gitops) | Values structure |
 
 ## 📝 Commit Instructions
 
@@ -329,7 +329,7 @@ If issues arise:
 1. Check GitHub Actions logs
 2. Verify ECR images exist
 3. Review ArgoCD application status
-4. Consult [SHA-Based Deployments](docs/cicd/SHA-BASED-DEPLOYMENTS.md)
+4. Consult [SHA-Based Deployments](SHA-BASED-DEPLOYMENTS.md)
 5. Open issue with deployment details
 
 ## 🎓 Team Training

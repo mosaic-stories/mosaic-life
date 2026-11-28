@@ -36,7 +36,7 @@
 * **External Secrets Operator** to sync into Kubernetes Secrets.
 * **Key management:** AWS KMS CMKs; rotation policies.
 * **Config:** ConfigMaps + Helm values; separate overlays per env.
-* **Local dev:** See [Local Development Setup](/docs/developer/LOCAL.md) for environment configuration; never commit secrets.
+* **Local dev:** See [Local Development Setup](../../../developer/LOCAL.md) for environment configuration; never commit secrets.
 
 **Acceptance:** Secrets never in Git; rotations do not require app rebuilds.
 
@@ -125,7 +125,7 @@
 * **Runbooks** per alert/service with Grafana/Loki/Jaeger links.
 * **Changelogs** automated from Conventional Commits (release‑please) and published to Notion + GitHub Releases.
 
-**Acceptance:** A new contributor can set up local dev and ship a small change within one day using the [Local Development Setup](/docs/developer/LOCAL.md) docs alone.
+**Acceptance:** A new contributor can set up local dev and ship a small change within one day using the [Local Development Setup](../../../developer/LOCAL.md) docs alone.
 
 ---
 
@@ -152,13 +152,13 @@
 
 ## 12) Developer Experience
 
-See **[Local Development Setup](/docs/developer/LOCAL.md)** for complete local development environment setup including Docker Compose stack and development workflow.
+See **[Local Development Setup](../../../developer/LOCAL.md)** for complete local development environment setup including Docker Compose stack and development workflow.
 
 * **Preview envs:** PR‑scoped namespaces via ArgoCD ApplicationSets; preview URLs posted to PR.
 * **Conventions:** Conventional Commits, Prettier/ESLint/Black, pre‑commit hooks.
 * **Testing:** unit/integration/E2E; contract tests for APIs and plugin UI contracts.
 
-**Acceptance:** `just dev` (or `make dev`) launches local stack; PRs automatically get a preview link. (Target: see current setup in [Local Development Setup](/docs/developer/LOCAL.md))
+**Acceptance:** `just dev` (or `make dev`) launches local stack; PRs automatically get a preview link. (Target: see current setup in [Local Development Setup](../../../developer/LOCAL.md))
 
 ---
 

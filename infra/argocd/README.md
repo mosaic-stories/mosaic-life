@@ -1,3 +1,6 @@
+> **Dormant since 2026-11-28.** Production and staging now run on ECS Fargate; these manifests are kept only for an EKS return.
+> See [`infra/EKS-RETURN.md`](../EKS-RETURN.md) and [ADR 0002](../../docs/adr/0002-lean-ecs-runtime-with-eks-return-path.md).
+
 # ArgoCD GitOps Configuration
 
 This directory contains ArgoCD application and project manifests for the Mosaic Life platform.
