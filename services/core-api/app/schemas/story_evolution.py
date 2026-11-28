@@ -9,14 +9,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 
-WritingStyle = Literal["vivid", "emotional", "conversational", "concise", "documentary"]
-LengthPreference = Literal["similar", "shorter", "longer"]
 EvolutionPhase = Literal[
     "elicitation",
-    "summary",
-    "style_selection",
-    "drafting",
-    "review",
     "completed",
     "discarded",
 ]
@@ -33,45 +27,6 @@ class EvolutionSessionCreate(BaseModel):
         default=None,
         description="Which first AI action created this session (for observability)",
     )
-
-
-class PhaseAdvanceRequest(BaseModel):
-    """Request to advance the workflow phase."""
-
-    phase: EvolutionPhase
-    summary_text: str | None = None
-    writing_style: WritingStyle | None = None
-    length_preference: LengthPreference | None = None
-
-    @field_validator("writing_style")
-    @classmethod
-    def validate_style_with_phase(cls, v: str | None, info: object) -> str | None:
-        return v
-
-    @field_validator("length_preference")
-    @classmethod
-    def validate_length_with_phase(cls, v: str | None, info: object) -> str | None:
-        return v
-
-
-class GenerateRequest(BaseModel):
-    """Request to trigger draft generation (empty body, triggers from style_selection)."""
-
-    pass
-
-
-class RevisionRequest(BaseModel):
-    """Request to revise the current draft."""
-
-    instructions: str
-
-    @field_validator("instructions")
-    @classmethod
-    def instructions_not_empty(cls, v: str) -> str:
-        if not v.strip():
-            msg = "Revision instructions cannot be empty"
-            raise ValueError(msg)
-        return v
 
 
 class SaveDraftRequest(BaseModel):
@@ -105,10 +60,6 @@ class EvolutionSessionResponse(BaseModel):
     persona_id: str
     draft_version_id: uuid.UUID | None
     phase: EvolutionPhase
-    summary_text: str | None
-    writing_style: WritingStyle | None
-    length_preference: LengthPreference | None
-    revision_count: int
     created_by: uuid.UUID
     created_at: datetime
     updated_at: datetime

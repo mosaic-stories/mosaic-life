@@ -1096,31 +1096,6 @@ async def save_draft(
     await db.flush()
 
     session.draft_version_id = draft.id
-    session.phase = "review"
-    await db.commit()
-    await db.refresh(draft)
-
-    return draft
-
-
-async def update_draft(
-    db: AsyncSession,
-    session: StoryEvolutionSession,
-    content: str,
-) -> StoryVersion:
-    """Update an existing draft with revised content."""
-    if not session.draft_version_id:
-        raise HTTPException(status_code=422, detail="No draft to update")
-
-    result = await db.execute(
-        select(StoryVersion).where(StoryVersion.id == session.draft_version_id)
-    )
-    draft = result.scalar_one_or_none()
-    if not draft:
-        raise HTTPException(status_code=404, detail="Draft version not found")
-
-    draft.content = content
-    session.revision_count += 1
     await db.commit()
     await db.refresh(draft)
 

@@ -46,11 +46,6 @@ class StoryEvolutionSession(Base):
         ForeignKey("story_versions.id", ondelete="SET NULL"),
         nullable=True,
     )
-    phase: Mapped[str] = mapped_column(
-        String(20),
-        nullable=False,
-        server_default="elicitation",
-    )
     summary_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     writing_style: Mapped[str | None] = mapped_column(String(20), nullable=True)
     length_preference: Mapped[str | None] = mapped_column(String(20), nullable=True)
@@ -59,6 +54,11 @@ class StoryEvolutionSession(Base):
         nullable=False,
         default=0,
         server_default=text("0"),
+    )
+    phase: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        server_default="elicitation",
     )
     created_by: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -105,19 +105,9 @@ class StoryEvolutionSession(Base):
     )
 
     # Valid phase values
-    PHASES = {
-        "elicitation",
-        "summary",
-        "style_selection",
-        "drafting",
-        "review",
-        "completed",
-        "discarded",
-    }
+    PHASES = {"elicitation", "completed", "discarded"}
 
     TERMINAL_PHASES = {"completed", "discarded"}
-
-    # Phase ordering for backward transition detection
     PHASE_ORDER: dict[str, int] = {
         "elicitation": 0,
         "summary": 1,
@@ -125,8 +115,6 @@ class StoryEvolutionSession(Base):
         "drafting": 3,
         "review": 4,
     }
-
-    # Valid phase transitions (forward + backward)
     VALID_TRANSITIONS: dict[str, set[str]] = {
         "elicitation": {"summary", "discarded"},
         "summary": {"style_selection", "elicitation", "discarded"},
@@ -141,9 +129,6 @@ class StoryEvolutionSession(Base):
             "elicitation",
         },
     }
-
-    WRITING_STYLES = {"vivid", "emotional", "conversational", "concise", "documentary"}
-    LENGTH_PREFERENCES = {"similar", "shorter", "longer"}
 
     @property
     def is_terminal(self) -> bool:
