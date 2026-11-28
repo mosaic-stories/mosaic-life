@@ -1,5 +1,8 @@
 # Graph-Augmented RAG Architecture
 
+!!! warning "Status"
+    Neptune was retired in November 2026 and graph augmentation is disabled in production. This page describes the implemented design; local development still uses a TinkerPop Gremlin server.
+
 The Graph-Augmented RAG system enhances AI persona conversations by combining pgvector embedding search with Neptune graph traversals. Instead of relying solely on vector similarity to find relevant story context, the system also traverses a knowledge graph of people, places, events, and objects extracted from stories — producing richer, more connected context for persona responses.
 
 For the full design rationale, see the [design document](https://github.com/mosaic-stories/mosaic-life/blob/develop/docs/plans/2026-02-26-graph-augmented-rag-design.md).

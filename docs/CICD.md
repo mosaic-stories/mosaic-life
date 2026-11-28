@@ -1,73 +1,46 @@
-# CI/CD Stack Checklist
+# CI/CD Stack
 
-Concise deployment guide for Mosaic Life continuous integration and delivery using GitHub Actions and ArgoCD on AWS EKS. Complements `/docs/ops/KUBERNETES.md`, `/docs/ops/OBSERVABILITY.md`, and `/docs/ops/SHARED-SERVICES.md`.
+How Mosaic Life code gets built, checked and released. Production and staging run on ECS Fargate; the full deployment guide is [infra/DEPLOYMENT.md](../infra/DEPLOYMENT.md) and operations are in [infra/LEAN-RUNTIME.md](../infra/LEAN-RUNTIME.md). Workflow details: [.github/workflows/README.md](../.github/workflows/README.md).
 
 ---
 
-## CI Platform — GitHub Actions
-- **Repositories:** Use GitHub Issues, Projects, and Pull Requests across the org; enforce linked issues for every PR and Conventional Commit titles.
-- **Workflows:**
-  - `verify`: lint, type-check, unit/integration tests, build artifacts.
-  - `security`: gitleaks, dependency audits, SAST, license checks.
-  - `build`: container images + SBOM (syft), scan (trivy/grype), sign via cosign (keyless) with GitHub OIDC.
-  - `package`: Helm charts (OCI) signed with cosign; publish to registry using Trusted Publishing when available.
-  - `preview`: deploy PR namespace via ArgoCD ApplicationSet; run smoke/Playwright tests.
-  - `promote`: update GitOps repo values (image tags, chart versions) on merge; trigger ArgoCD sync.
-- **Secrets & Credentials:** No static secrets; use GitHub → AWS IAM OIDC federation with role assumption per workflow. **OIDC provider and IAM roles are managed in the infrastructure repository.** Enable GitHub Trusted Publishing for registries (GHCR/ECR, Helm OCI) and package registries.
-- **Caching & Runners:** Use GitHub-hosted runners with per-language caching (pnpm, uv). For heavy builds consider self-hosted runners in isolated subnets.
-- **Checks:** Require `verify`, `security`, and signature verification before merge. Block unsigned artifacts and failing quality gates.
+## CI Platform: GitHub Actions
+- **Repositories:** Use GitHub Issues, Projects, and Pull Requests; link an issue to every PR and use Conventional Commit titles.
+- **`ci.yml`:** frontend lint/type-check/tests/build, backend ruff/mypy/pytest, Gitleaks and dependency scanning, API contract tests. Required for merge.
+- **`e2e-tests.yml`:** Playwright, accessibility and performance tests on PRs, pushes and nightly.
+- **Secrets & credentials:** No static AWS secrets. GitHub OIDC assumes per-purpose IAM roles (`github-actions-ecr-push`, `github-actions-ecs-deploy`, `github-actions-cdk-deploy`); the OIDC provider and roles are managed in the infrastructure repository and CDK.
+- **Runners & caching:** GitHub-hosted runners with pnpm and uv caching.
 
-## Artifact Management
-- **Containers:** Push signed images to ECR (primary) and GHCR (optional mirror). Retain provenance metadata; enforce immutability.
-- **Helm Charts:** Package per service under `infra/helm/*`; publish to OCI registry with exact version; include `chart-testing` validation in CI.
-- **SBOM & Reports:** Store SBOMs and vulnerability reports as GitHub workflow artifacts and optionally upload to artifact bucket (S3) for retention.
-
-## CD Platform — ArgoCD on EKS
-- **Namespace:** Deploy ArgoCD via Helm into dedicated `argocd` namespace.
-- **Access:**
-  - Keep the ArgoCD UI/API internal by default and access it via `kubectl port-forward` against the `argocd-server` service. Only authorized kubeconfig holders can reach the UI.
-  - For production-grade exposure, front with an AWS ALB + ACM certificate (`argocd.<env>.mosaiclife.dev`) once SSO and hardened RBAC are ready.
-  - Enforce SSO (OIDC with Cognito/GitHub) and RBAC groups (`ops-admin`, `dev-readonly`).
-- **GitOps Structure:**
-  - Primary GitOps repo contains environment folders (`envs/prod`, `envs/staging`, previews) referencing Helm charts/values.
-  - Use App-of-Apps or ApplicationSet pattern to manage workloads, including preview namespaces `mosaiclife-${branch}`.
-  - Enable auto-sync for non-prod; require manual sync/approval for production applications.
-- **Cluster Permissions:** Grant ArgoCD ServiceAccount cluster-admin only if necessary; otherwise scope via ClusterRole/Role per namespace. Authenticate via IRSA.
+## Artifacts
+- **Containers:** `build-push.yml` builds the web and core-api images, pushes them to ECR, generates an SBOM (Syft), scans with Grype, and signs with Cosign (keyless, GitHub OIDC).
+- **Helm charts** under `infra/helm/` are kept dormant for an EKS return ([infra/EKS-RETURN.md](../infra/EKS-RETURN.md)); `ci.yml` still runs `helm template` on them.
 
 ## Delivery Flow
-1. Developer opens PR linked to GitHub Issue/Project item.
-2. CI workflows (verify/security/build/package) run; artifacts signed and pushed.
-3. `preview` workflow updates GitOps repo/values for PR namespace; ArgoCD ApplicationSet deploys to `mosaiclife-${branch}`.
-4. On merge to `main`, `promote` workflow bumps image/chart versions in GitOps repo (separate commit/PR if required) and tags release.
-5. ArgoCD syncs staging automatically; post-validation, ops triggers production sync via ArgoCD UI/CLI (auditable).
+1. Developer opens a PR linked to a GitHub Issue; `ci.yml` and `e2e-tests.yml` run.
+2. On merge to `develop`, `build-push.yml` builds and signs images, then `deploy-ecs` (`.github/scripts/ecs-deploy.sh`) registers task definitions, runs the `migrate` task (Alembic), updates core-api then web and waits for stability. Staging scales up for the deploy and auto-stops after 2 h.
+3. On merge to `main`, the same job deploys production.
+4. Each target is enabled by the repo variables `DEPLOY_TARGET_STAGING` / `DEPLOY_TARGET_PROD` (both `ecs`).
+5. Infrastructure changes under `infra/cdk/**` are deployed by `cdk-deploy.yml` (`cdk deploy --all`) on merge to `main`/`develop`.
+
+Rollback: ECS circuit breakers roll a failing rollout back automatically; see [infra/LEAN-RUNTIME.md](../infra/LEAN-RUNTIME.md#release-flow) for redeploying an earlier tag.
 
 ## Observability & Compliance
-- **Telemetry:** Emit build/deploy metrics (duration, status, DORA) via GitHub Actions `workflow_run` export → Prometheus (pushgateway or GitHub exporter). Annotate Grafana dashboards with ArgoCD deployment events.
-- **Audit:** Keep signed commits/tags; enable branch protections (reviews, required checks). Capture GitHub Actions logs centrally as needed.
-- **Policy Enforcement:**
-  - Admission controllers validate cosign signatures on deploy.
-  - ArgoCD `resource.exclusions` configured to prevent drift on managed namespaces.
-  - Use ArgoCD notifications for sync failures, health degradations, manual sync reminders.
+- **Runtime telemetry:** CloudWatch Logs (`/mosaic/{prod,staging}/{core-api,web,migrate}`), dashboard `mosaic-prod`, nine production alarms to SNS `mosaic-prod-alerts`. There is no Prometheus, Grafana or Jaeger in production (they remain in local compose).
+- **Audit:** Branch protections (reviews, required checks); GitHub Actions logs; signed images.
+- **Quick checks:** `just ecs-status`, `just ecs-logs`, `just ecs-exec`.
 
 ## DNS & Certificates
-- **Route53:** Manage DNS zones for environments; create ALB host records (`argocd`, `grafana`, etc.).
-- **ACM:** Issue certificates per domain; auto-renew; attach via Ingress annotations/Helm values.
+- Route53 alias records are CDK-managed (`manageDns`); the ALB uses an ACM certificate. See [infra/DEPLOYMENT.md](../infra/DEPLOYMENT.md).
 
 ## Validation Checklist
-- [ ] GitHub Actions workflows defined, versioned, and required for PR merge.
-- [ ] **OIDC provider and IAM roles configured in infrastructure repository** (no long-lived AWS credentials in repo or secrets).
-- [ ] Images/Helm charts published with cosign signatures and SBOMs.
-- [ ] GitOps repo structure documented; ArgoCD applications synced and healthy.
-- [ ] ArgoCD UI accessible over TLS via ALB + Route53; SSO enforced.
-- [ ] Preview environments create/tear down automatically; smoke tests execute.
-- [ ] Production deploy requires manual approval; rollback procedure tested (ArgoCD revert/rollback Helm).
-- [ ] CI/CD telemetry captured (build stats, deployment events) and alerts configured for pipeline failures.
+- [ ] Workflows are versioned and required for PR merge.
+- [ ] OIDC roles configured; no long-lived AWS credentials in repo or secrets.
+- [ ] Images published with SBOMs and Cosign signatures.
+- [ ] `DEPLOY_TARGET_STAGING` and `DEPLOY_TARGET_PROD` are `ecs` (`gh variable list`).
+- [ ] After a release: services at desired count with rollout `COMPLETED`, `/healthz` OK, no `mosaic-prod-*` alarm in ALARM.
 
 ---
 
-## Reference Runbooks
-- GitHub Actions incident response (failed workflows, credential issues).
-- Artifact signing or verification failures (cosign, policy controller).
-- ArgoCD sync failure triage (health check, drift, permissions).
-- GitOps repo rollback and promotion gating.
-- Certificate/DNS rotation for ArgoCD and other CI/CD endpoints.
+## Reference
+- [infra/DEPLOYMENT.md](../infra/DEPLOYMENT.md), [infra/LEAN-RUNTIME.md](../infra/LEAN-RUNTIME.md), [ADR 0002](adr/0002-lean-ecs-runtime-with-eks-return-path.md)
+- Archived EKS/ArgoCD-era CI/CD docs: [archive/eks-era/cicd/](archive/eks-era/cicd/README.md)
