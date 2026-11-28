@@ -9,7 +9,7 @@ on:
 
 env:
   NODE_VERSION: '22.22.1'
-  PYTHON_VERSION: '3.12.3'
+  PYTHON_VERSION: '3.12'
   PNPM_VERSION: '9'
 
 jobs:
@@ -176,21 +176,21 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
 
       - name: Install uv
         run: pip install uv
 
+      # Install from uv.lock so CI tests the same dependency versions as local dev.
+      # An unlocked `uv pip install -e ".[dev]"` drifted to SQLAlchemy 2.1, which no
+      # longer pulls in greenlet by default.
       - name: Install dependencies
-        run: uv pip install --system -e ".[dev]"
+        run: uv sync --frozen --all-extras
 
       - name: Run pytest
         env:
           DB_URL: postgresql://postgres:postgres@localhost:5432/test_core
           ENVIRONMENT: test
-        run: |
-          pip install pytest pytest-asyncio pytest-cov
-          pytest --cov=app --cov-report=xml --cov-report=term
+        run: uv run pytest --cov=app --cov-report=xml --cov-report=term
 
       - name: Upload coverage
         uses: codecov/codecov-action@v4
@@ -280,6 +280,32 @@ jobs:
           echo "Contract tests placeholder - add OpenAPI spec"
         continue-on-error: true
 
+  helm-template:
+    name: Helm - Template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: helm template (default values)
+        run: helm template mosaic-life infra/helm/mosaic-life --namespace mosaic-prod > /dev/null
+
+      - name: helm template (staging values)
+        run: |
+          helm template mosaic-life infra/helm/mosaic-life --namespace mosaic-staging \
+            --values infra/helm/mosaic-life/values.yaml \
+            --values infra/helm/mosaic-life/values-staging.yaml > /dev/null
+
+      - name: helm template (preview values)
+        run: |
+          helm template mosaic-life infra/helm/mosaic-life --namespace mosaic-preview \
+            --values infra/helm/mosaic-life/values.yaml \
+            --values infra/helm/mosaic-life/values-preview.yaml > /dev/null
+
   # Status check - all must pass
   ci-status:
     name: CI Status Check
@@ -291,6 +317,7 @@ jobs:
       - backend-lint
       - backend-test
       - security-scan
+      - helm-template
     if: always()
     steps:
       - name: Check CI status
