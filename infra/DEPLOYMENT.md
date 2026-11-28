@@ -1,565 +1,74 @@
 # Mosaic Life - AWS Deployment Guide
 
-This guide covers deploying Mosaic Life to AWS EKS with full infrastructure provisioning.
+Mosaic Life runs on **ECS Fargate** with one small RDS PostgreSQL instance (moved from EKS on 2026-11-28; see [ADR 0002](../docs/adr/0002-lean-ecs-runtime-with-eks-return-path.md)). This guide covers how code and infrastructure reach production. Day-to-day operations (alarms, ECS Exec, one-off tasks, restores, staging up/down) are in [LEAN-RUNTIME.md](LEAN-RUNTIME.md). Going back to Kubernetes is in [EKS-RETURN.md](EKS-RETURN.md).
 
 ## Architecture Overview
 
-- **Domain**: mosaiclife.me with subdomains (frontend, backend, graph, chat)
-- **Certificate**: ACM wildcard certificate with SANs
-- **Auth**: Cognito User Pool with social logins (Google, GitHub)
-- **Storage**: S3 for media and backups
-- **Networking**: VPC with public/private subnets, VPC endpoints
-- **Container Registry**: ECR for Docker images
-- **Kubernetes**: EKS with AWS Load Balancer Controller
-- **Events**: SNS/SQS for domain events
+- **Domain**: `mosaiclife.me` (apex, `frontend.`, `api.`, `backend.`), staging at `stage.` and `stage-api.`. DNS is CDK-managed Route53 alias records (`manageDns` context). `docs.mosaiclife.me` is not deployed.
+- **Edge**: one shared ALB `mosaic-lean-alb` with host/path rules; `/api` on the web hosts routes straight to core-api; HSTS via the listener attribute; ACM certificate.
+- **Compute**: ECS cluster `mosaic`; services `mosaic-{prod,staging}-core-api` (FARGATE, 0.5 vCPU / 1 GB) and `mosaic-{prod,staging}-web` (FARGATE_SPOT). Tasks run in public subnets with public IPs (no NAT gateway) and read-only root filesystems.
+- **Database**: RDS PostgreSQL 16 `mosaic-lean-db` (`MosaicRdsStack`) with databases `core` and `core_staging`. App credentials in Secrets Manager `mosaic/{prod,staging}/rds/credentials`.
+- **AI**: direct Amazon Bedrock calls from core-api (alias catalog `services/core-api/app/config/bedrock_models.yaml`).
+- **Auth**: Google OAuth in production (no Cognito).
+- **Storage / registry**: S3 for media, ECR for images.
+- **Config**: non-secret env in `infra/config/runtime-env/{prod,staging}.yaml`; image tag per environment in SSM `/mosaiclife/{env}/image-tag`.
 
 ## Prerequisites
 
-### Required Tools
-- AWS CLI v2
-- kubectl
-- helm v3
-- eksctl
-- just (command runner)
-- docker
-- node.js 18+ (for CDK)
-- CDK CLI: `npm install -g aws-cdk`
+- AWS CLI v2 with credentials for the Mosaic account, plus the `session-manager-plugin` for ECS Exec
+- `gh` CLI, Node.js (for CDK), `just`
+- The foundation (VPC, S3 endpoint, `github-actions-ecs-deploy` role) from [mosaic-stories/infrastructure](https://github.com/mosaic-stories/infrastructure) deployed first
 
-### AWS Configuration
-```bash
-# Configure AWS CLI
-aws configure
+## Application releases
 
-# Export AWS account ID
-export AWS_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-export AWS_REGION=us-east-1
-export ENVIRONMENT=prod
-```
+Releases are automatic. `.github/workflows/build-push.yml` builds and pushes images to ECR, then the `deploy-ecs` job runs `.github/scripts/ecs-deploy.sh`:
 
-## Step 1: Deploy AWS Infrastructure (CDK)
+1. Registers task definitions with the new image.
+2. Runs the `migrate` one-off task (Alembic); a failure stops the release before any service changes.
+3. Updates core-api, then web, and waits for stability.
+4. Verifies the PRIMARY deployment and writes the SSM image tag.
 
-### 1.1 Install CDK Dependencies
+| Push to | Deploys | Gate |
+|---------|---------|------|
+| `develop` | staging (also scales it to 1 with a 2 h auto-stop) | `DEPLOY_TARGET_STAGING=ecs` |
+| `main` | production | `DEPLOY_TARGET_PROD=ecs` |
+
+If either repo variable is not `ecs`, the legacy GitOps tag-bump path runs instead. Check with `gh variable list`. Rollback behaviour and redeploying an earlier tag are in [LEAN-RUNTIME.md](LEAN-RUNTIME.md#release-flow).
+
+## Infrastructure changes (CDK)
+
+All stacks are in `infra/cdk`. Context in `infra/cdk/cdk.json` selects the runtime: `leanRuntime: true`, `manageDns: "prod,staging"`, `dbCopy: false`, `legacyData: false`, `eksRoles: false` (`graph` unset, so Neptune is off).
+
 ```bash
 cd infra/cdk
-npm install
+npm ci
+npx cdk synth -q
+npx cdk diff --all        # read-only; review before merging
 ```
 
-### 1.2 Configure Social Login Providers
+`.github/workflows/cdk-deploy.yml` runs `cdk deploy --all` on pushes to `main`/`develop` that touch `infra/cdk/**`, so infrastructure changes are deployed by merging. Editing only `infra/config/runtime-env/*.yaml` does not match the path filter: run the workflow manually (`workflow_dispatch`). Context flags are not sticky; any manual deploy must pass the full set that `cdk.json` already carries. Stack order, flags and preconditions are in [LEAN-RUNTIME.md](LEAN-RUNTIME.md#stacks-context-flags-deploy-order).
 
-#### Google OAuth
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create OAuth 2.0 credentials
-3. Add authorized redirect URIs:
-   - `https://mosaic-prod-{AWS_ACCOUNT}.auth.us-east-1.amazoncognito.com/oauth2/idpresponse`
-4. Export credentials:
-```bash
-export GOOGLE_CLIENT_ID="your-google-client-id"
-export GOOGLE_CLIENT_SECRET="your-google-client-secret"
-```
-
-#### GitHub OAuth
-1. Go to GitHub Settings > Developer Settings > OAuth Apps
-2. Create new OAuth App
-3. Set callback URL: `https://mosaic-prod-{AWS_ACCOUNT}.auth.us-east-1.amazoncognito.com/oauth2/idpresponse`
-4. Export credentials:
-```bash
-export GITHUB_CLIENT_ID="your-github-client-id"
-export GITHUB_CLIENT_SECRET="your-github-client-secret"
-```
-
-### 1.3 Deploy Infrastructure
-```bash
-# From project root
-just infra-deploy
-
-# Or manually
-cd infra/cdk
-npm run build
-npx cdk deploy
-```
-
-This creates:
-- VPC with public/private subnets
-- Route53 hosted zone (if not exists)
-- ACM certificate with SANs
-- Cognito User Pool with social providers
-- S3 buckets (media, backups)
-- ECR repositories
-- SNS/SQS for events
-- VPC endpoints
-- IAM roles for IRSA
-
-### 1.4 Note CDK Outputs
-Save the following outputs from CDK:
-- VPC ID
-- Certificate ARN
-- User Pool ID & Client ID
-- User Pool Domain
-- ECR Repository URIs
-- Hosted Zone ID
-
-## Step 2: Create EKS Cluster
-
-### 2.1 Create Cluster with eksctl
-```bash
-# Get VPC ID from CDK output
-export VPC_ID=$(aws cloudformation describe-stacks \
-  --stack-name MosaicLifeStack \
-  --query 'Stacks[0].Outputs[?OutputKey==`VpcId`].OutputValue' \
-  --output text)
-
-# Get subnet IDs
-export PRIVATE_SUBNETS=$(aws ec2 describe-subnets \
-  --filters "Name=vpc-id,Values=$VPC_ID" "Name=tag:kubernetes.io/role/internal-elb,Values=1" \
-  --query 'Subnets[*].SubnetId' \
-  --output text | tr '\t' ',')
-
-export PUBLIC_SUBNETS=$(aws ec2 describe-subnets \
-  --filters "Name=vpc-id,Values=$VPC_ID" "Name=tag:kubernetes.io/role/elb,Values=1" \
-  --query 'Subnets[*].SubnetId' \
-  --output text | tr '\t' ',')
-```
-
-### 2.2 Create cluster config
-```bash
-cat > eks-cluster.yaml <<EOF
-apiVersion: eksctl.io/v1alpha5
-kind: ClusterConfig
-
-metadata:
-  name: mosaic-life
-  region: ${AWS_REGION}
-  version: "1.29"
-  tags:
-    Project: MosaicPlatform
-    Environment: ${ENVIRONMENT}
-
-vpc:
-  id: ${VPC_ID}
-  subnets:
-    private:
-$(echo $PRIVATE_SUBNETS | tr ',' '\n' | awk '{print "      - " $1}')
-    public:
-$(echo $PUBLIC_SUBNETS | tr ',' '\n' | awk '{print "      - " $1}')
-
-managedNodeGroups:
-  - name: workers
-    instanceType: t3.large
-    minSize: 3
-    maxSize: 10
-    desiredCapacity: 3
-    privateNetworking: true
-    volumeSize: 100
-    volumeType: gp3
-    tags:
-      Project: MosaicPlatform
-      Environment: ${ENVIRONMENT}
-    iam:
-      withAddonPolicies:
-        imageBuilder: true
-        autoScaler: true
-        externalDNS: true
-        certManager: true
-        albIngress: true
-        ebs: true
-
-iam:
-  withOIDC: true
-  serviceAccounts:
-    - metadata:
-        name: aws-load-balancer-controller
-        namespace: kube-system
-      wellKnownPolicies:
-        awsLoadBalancerController: true
-    - metadata:
-        name: external-secrets
-        namespace: kube-system
-      attachPolicyARNs:
-        - "arn:aws:iam::aws:policy/SecretsManagerReadWrite"
-
-cloudWatch:
-  clusterLogging:
-    enableTypes: ["api", "audit", "authenticator", "controllerManager", "scheduler"]
-EOF
-```
-
-### 2.3 Create Cluster
-```bash
-eksctl create cluster -f eks-cluster.yaml
-```
-
-This takes 15-20 minutes.
-
-### 2.4 Verify Cluster
-```bash
-kubectl get nodes
-kubectl get pods -A
-```
-
-## Step 3: Install AWS Load Balancer Controller
+## Verifying a deployment
 
 ```bash
-# Add EKS chart repo
-helm repo add eks https://aws.github.io/eks-charts
-helm repo update
-
-# Get cluster VPC ID
-export CLUSTER_VPC=$(aws eks describe-cluster \
-  --name mosaic-life \
-  --query 'cluster.resourcesVpcConfig.vpcId' \
-  --output text)
-
-# Install AWS Load Balancer Controller
-helm upgrade --install aws-load-balancer-controller eks/aws-load-balancer-controller \
-  -n kube-system \
-  --set clusterName=mosaic-life \
-  --set serviceAccount.create=false \
-  --set serviceAccount.name=aws-load-balancer-controller \
-  --set region=${AWS_REGION} \
-  --set vpcId=${CLUSTER_VPC}
-
-# Verify
-kubectl get deployment -n kube-system aws-load-balancer-controller
+aws ecs describe-services --cluster mosaic \
+  --services mosaic-prod-core-api mosaic-prod-web \
+  --query 'services[].{name:serviceName,running:runningCount,desired:desiredCount,rollout:deployments[?status==`PRIMARY`]|[0].rolloutState}'
+curl -fsS https://api.mosaiclife.me/healthz
+curl -fsSI https://mosaiclife.me | head -5
+aws logs tail /mosaic/prod/core-api --since 15m
 ```
 
-## Step 4: Install External Secrets Operator
+Then check the `mosaic-prod` CloudWatch dashboard and that no `mosaic-prod-*` alarm is in ALARM.
 
-```bash
-helm repo add external-secrets https://charts.external-secrets.io
-helm repo update
+## Monitoring and operations
 
-helm install external-secrets \
-  external-secrets/external-secrets \
-  -n kube-system \
-  --set installCRDs=true \
-  --set serviceAccount.create=false \
-  --set serviceAccount.name=external-secrets
+CloudWatch Logs (30-day prod, 7-day staging), dashboard `mosaic-prod`, nine prod alarms to SNS topic `mosaic-prod-alerts`, and saved Logs Insights queries. There is no Prometheus, Grafana or Jaeger in production. Shell access is via ECS Exec; ad-hoc scripts via `aws ecs run-task`. See [LEAN-RUNTIME.md](LEAN-RUNTIME.md#operating).
 
-# Create SecretStore
-cat <<EOF | kubectl apply -f -
-apiVersion: external-secrets.io/v1beta1
-kind: SecretStore
-metadata:
-  name: aws-secrets-manager
-  namespace: mosaiclife
-spec:
-  provider:
-    aws:
-      service: SecretsManager
-      region: ${AWS_REGION}
-      auth:
-        jwt:
-          serviceAccountRef:
-            name: core-api
-EOF
-```
+## Cost
 
-## Step 5: Build and Push Docker Images
+Previously about $780/month; target about $75-90/month. The measured figure is to be recorded after the 7-day window (OpenSpec task 14.3) in the ADR.
 
-### 5.1 Login to ECR
-```bash
-just ecr-login
-```
+## Legacy (EKS) - see EKS-RETURN.md
 
-### 5.2 Build and Push Images
-```bash
-# Build with version tag
-export VERSION=$(git rev-parse --short HEAD)
-just release $VERSION
-
-# Or use latest
-just release latest
-```
-
-## Step 6: Deploy Application with Helm
-
-### 6.1 Get Certificate ARN
-```bash
-export CERT_ARN=$(aws cloudformation describe-stacks \
-  --stack-name MosaicLifeStack \
-  --query 'Stacks[0].Outputs[?OutputKey==`CertificateArn`].OutputValue' \
-  --output text)
-```
-
-### 6.2 Get OIDC Provider ID
-```bash
-export OIDC_PROVIDER=$(aws eks describe-cluster \
-  --name mosaic-life \
-  --query 'cluster.identity.oidc.issuer' \
-  --output text | sed 's/https:\/\///')
-
-export OIDC_ID=$(echo $OIDC_PROVIDER | rev | cut -d'/' -f1 | rev)
-```
-
-### 6.3 Update CDK Stack with OIDC Provider
-```bash
-# Update the IRSA role in CDK stack with actual OIDC provider
-# Edit infra/cdk/lib/mosaic-life-stack.ts and replace CLUSTER_ID with $OIDC_ID
-# Then redeploy
-cd infra/cdk
-npm run build
-npx cdk deploy
-```
-
-### 6.4 Get Service Account Role ARN
-```bash
-export CORE_API_ROLE_ARN=$(aws iam get-role \
-  --role-name mosaic-prod-core-api-role \
-  --query 'Role.Arn' \
-  --output text)
-```
-
-### 6.5 Deploy with Helm
-```bash
-export VERSION=$(git rev-parse --short HEAD)
-
-helm upgrade --install mosaic-life infra/helm/mosaic-life \
-  --namespace mosaiclife \
-  --create-namespace \
-  --set global.registry=${AWS_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com \
-  --set global.imageTag=${VERSION} \
-  --set global.domain=mosaiclife.me \
-  --set global.environment=prod \
-  --set global.aws.region=${AWS_REGION} \
-  --set global.aws.accountId=${AWS_ACCOUNT} \
-  --set global.aws.certificateArn=${CERT_ARN} \
-  --set coreApi.serviceAccount.annotations."eks\.amazonaws\.com/role-arn"=${CORE_API_ROLE_ARN} \
-  --wait \
-  --timeout 10m
-
-# Or use just command
-just helm-deploy $VERSION
-```
-
-## Step 7: Configure DNS
-
-### 7.1 Get ALB DNS Name
-```bash
-kubectl get ingress -n mosaiclife
-
-# Get ALB hostname
-export ALB_DNS=$(kubectl get ingress web -n mosaiclife \
-  -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-
-echo "ALB DNS: $ALB_DNS"
-```
-
-### 7.2 Create Route53 Records
-```bash
-export HOSTED_ZONE_ID=$(aws cloudformation describe-stacks \
-  --stack-name MosaicLifeStack \
-  --query 'Stacks[0].Outputs[?OutputKey==`HostedZoneId`].OutputValue' \
-  --output text)
-
-# Get ALB Hosted Zone ID
-export ALB_ZONE_ID=$(aws elbv2 describe-load-balancers \
-  --query "LoadBalancers[?DNSName=='${ALB_DNS}'].CanonicalHostedZoneId" \
-  --output text)
-
-# Create alias records
-aws route53 change-resource-record-sets \
-  --hosted-zone-id $HOSTED_ZONE_ID \
-  --change-batch file://<(cat <<EOF
-{
-  "Changes": [
-    {
-      "Action": "UPSERT",
-      "ResourceRecordSet": {
-        "Name": "mosaiclife.me",
-        "Type": "A",
-        "AliasTarget": {
-          "HostedZoneId": "${ALB_ZONE_ID}",
-          "DNSName": "${ALB_DNS}",
-          "EvaluateTargetHealth": true
-        }
-      }
-    },
-    {
-      "Action": "UPSERT",
-      "ResourceRecordSet": {
-        "Name": "frontend.mosaiclife.me",
-        "Type": "A",
-        "AliasTarget": {
-          "HostedZoneId": "${ALB_ZONE_ID}",
-          "DNSName": "${ALB_DNS}",
-          "EvaluateTargetHealth": true
-        }
-      }
-    },
-    {
-      "Action": "UPSERT",
-      "ResourceRecordSet": {
-        "Name": "backend.mosaiclife.me",
-        "Type": "A",
-        "AliasTarget": {
-          "HostedZoneId": "${ALB_ZONE_ID}",
-          "DNSName": "${ALB_DNS}",
-          "EvaluateTargetHealth": true
-        }
-      }
-    }
-  ]
-}
-EOF
-)
-```
-
-## Step 8: Sync Cognito Configuration
-
-```bash
-# Sync Cognito config to Kubernetes secrets
-just sync-secrets
-
-# Or manually
-COGNITO_CONFIG=$(aws secretsmanager get-secret-value \
-  --secret-id mosaic/prod/cognito-config \
-  --query SecretString \
-  --output text)
-
-kubectl create secret generic cognito-config \
-  --namespace mosaiclife \
-  --from-literal=config="$COGNITO_CONFIG" \
-  --dry-run=client -o yaml | kubectl apply -f -
-```
-
-## Step 9: Verify Deployment
-
-```bash
-# Check pods
-kubectl get pods -n mosaiclife
-
-# Check ingress
-kubectl get ingress -n mosaiclife
-
-# Check HPA
-kubectl get hpa -n mosaiclife
-
-# View logs
-just logs core-api
-just logs web
-
-# Get service URLs
-just urls
-```
-
-## Step 10: Update Domain Nameservers
-
-If you created a new hosted zone, update your domain registrar with the nameservers:
-
-```bash
-aws route53 get-hosted-zone \
-  --id $HOSTED_ZONE_ID \
-  --query 'DelegationSet.NameServers' \
-  --output table
-```
-
-Update these at your domain registrar (GoDaddy, Namecheap, etc.)
-
-## Testing
-
-```bash
-# Test frontend
-curl https://mosaiclife.me
-curl https://frontend.mosaiclife.me
-
-# Test backend
-curl https://backend.mosaiclife.me/healthz
-
-# Test with browser
-open https://mosaiclife.me
-```
-
-## Monitoring
-
-```bash
-# Watch pods
-kubectl get pods -n mosaiclife -w
-
-# View logs
-kubectl logs -f -n mosaiclife -l app=core-api
-kubectl logs -f -n mosaiclife -l app=web
-
-# Describe ingress
-kubectl describe ingress -n mosaiclife
-
-# Get events
-kubectl get events -n mosaiclife --sort-by='.lastTimestamp'
-```
-
-## Updating Deployment
-
-```bash
-# Build new version
-export NEW_VERSION=$(git rev-parse --short HEAD)
-just release $NEW_VERSION
-
-# Deploy new version
-just helm-deploy $NEW_VERSION
-
-# Rollback if needed
-helm rollback mosaic-life -n mosaiclife
-```
-
-## Cleanup
-
-```bash
-# Delete Helm release
-helm uninstall mosaic-life -n mosaiclife
-
-# Delete cluster
-eksctl delete cluster --name mosaic-life
-
-# Delete CDK stack
-just infra-destroy
-```
-
-## Troubleshooting
-
-### Pods not starting
-```bash
-kubectl describe pod -n mosaiclife <pod-name>
-kubectl logs -n mosaiclife <pod-name>
-```
-
-### ALB not created
-```bash
-kubectl logs -n kube-system -l app.kubernetes.io/name=aws-load-balancer-controller
-kubectl describe ingress -n mosaiclife
-```
-
-### Certificate issues
-```bash
-aws acm describe-certificate --certificate-arn $CERT_ARN
-```
-
-### IRSA issues
-```bash
-kubectl describe sa core-api -n mosaiclife
-```
-
-## Security Considerations
-
-1. **Secrets Management**: All sensitive config stored in AWS Secrets Manager
-2. **IRSA**: Pod-level IAM roles via service accounts
-3. **Network Policies**: Restrict pod-to-pod communication
-4. **Pod Security**: Non-root containers, read-only root filesystem
-5. **WAF**: Configure WAF rules on ALB (optional, set ARN in values)
-6. **MFA**: Enable for Cognito users
-7. **CloudTrail**: All API calls logged
-8. **VPC Flow Logs**: Enable for network monitoring
-
-## Cost Optimization
-
-1. **Spot Instances**: Consider mixed node groups (on-demand + spot)
-2. **S3 Lifecycle**: Media transitions to IA/Glacier
-3. **EBS Snapshots**: Automated with lifecycle policies
-4. **Reserved Instances**: For predictable workloads
-5. **VPC Endpoints**: Reduce NAT gateway costs
-6. **HPA**: Scale down during low traffic
-
-## Additional Resources
-
-- [AWS Load Balancer Controller Docs](https://kubernetes-sigs.github.io/aws-load-balancer-controller/)
-- [eksctl Documentation](https://eksctl.io/)
-- [Cognito User Pools](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-identity-pools.html)
-- [External Secrets Operator](https://external-secrets.io/)
+The previous EKS deployment (eksctl cluster, AWS Load Balancer Controller, External Secrets, Helm releases via ArgoCD and the `mosaic-stories/gitops` repo, Aurora, Neptune, LiteLLM, Cognito) was retired on 2026-11-28. The Helm charts under `infra/helm/` and the gitops repo are kept dormant. The manual EKS bootstrap steps that used to be here are gone; use [EKS-RETURN.md](EKS-RETURN.md) for the supported way back.
