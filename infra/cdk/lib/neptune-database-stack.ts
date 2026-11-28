@@ -4,6 +4,7 @@ import * as neptune from '@aws-cdk/aws-neptune-alpha';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
+import { requireEksOidcId } from './eks-oidc';
 
 export interface NeptuneDatabaseStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
@@ -131,7 +132,7 @@ export class NeptuneDatabaseStack extends cdk.Stack {
     // ============================================================
     // Both environments share the same cluster endpoint.
     // The env_prefix field tells the GraphAdapter which label prefix to use.
-    const clusterId = 'D491975E1999961E7BBAAE1A77332FBA';
+    const clusterId = requireEksOidcId(this);
 
     for (const environment of environments) {
       const envTitle = environment.charAt(0).toUpperCase() + environment.slice(1);
