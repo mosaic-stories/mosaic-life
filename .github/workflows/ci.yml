@@ -9,7 +9,7 @@ on:
 
 env:
   NODE_VERSION: '22.22.1'
-  PYTHON_VERSION: '3.12.3'
+  PYTHON_VERSION: '3.12'
   PNPM_VERSION: '9'
 
 jobs:
