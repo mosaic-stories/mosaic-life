@@ -208,6 +208,7 @@ export class EcsEnvStack extends cdk.Stack {
       streamPrefix: 'core-api',
       environment: coreEnv,
       secrets,
+      command: ['uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '8080'],
       port: true,
       mounts: { tmp: '/tmp' },
     });
