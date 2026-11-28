@@ -292,9 +292,16 @@ export class EcsEnvStack extends cdk.Stack {
         conditions,
         action: elbv2.ListenerAction.forward([group]),
       });
-    const appHosts = elbv2.ListenerCondition.hostHeaders([...routing.appHosts]);
-    rule('CoreApiAppPathsRule', 0, [appHosts, elbv2.ListenerCondition.pathPatterns(CORE_API_PATHS)], this.coreApiTargetGroup);
+    for (const [index, path] of CORE_API_PATHS.entries()) {
+      rule(
+        `CoreApiAppPathRule${index}`,
+        index,
+        [elbv2.ListenerCondition.hostHeaders([...routing.appHosts]), elbv2.ListenerCondition.pathPatterns([path])],
+        this.coreApiTargetGroup,
+      );
+    }
     rule('CoreApiHostsRule', 10, [elbv2.ListenerCondition.hostHeaders([...routing.apiHosts])], this.coreApiTargetGroup);
+    const appHosts = elbv2.ListenerCondition.hostHeaders([...routing.appHosts]);
     rule('WebHostsRule', 90, [appHosts], this.webTargetGroup);
   }
 }
