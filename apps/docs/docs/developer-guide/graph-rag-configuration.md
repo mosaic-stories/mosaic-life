@@ -2,11 +2,14 @@
 
 This page covers environment variables, Neptune setup, persona tuning, and operational tasks for the graph-augmented RAG system. For architecture details, see [Graph-Augmented RAG Architecture](graph-augmented-rag.md).
 
+!!! warning "Current status"
+    Graph augmentation is **disabled in production and staging** (`GRAPH_AUGMENTATION_ENABLED: "false"` in `infra/config/runtime-env/`). Neptune was retired in November 2026 when the platform moved to ECS Fargate, so the Neptune sections below describe the retired setup and a possible future graph backend. The local TinkerPop Gremlin server in Docker Compose remains available for development.
+
 ## Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GRAPH_AUGMENTATION_ENABLED` | `true` | Master toggle. Set to `false` to disable all graph features and fall back to embedding-only RAG. |
+| `GRAPH_AUGMENTATION_ENABLED` | `true` (code default; `false` in prod/staging) | Master toggle. Set to `false` to disable all graph features and fall back to embedding-only RAG. |
 | `NEPTUNE_HOST` | *(none)* | Neptune cluster endpoint. When unset, the system uses a local TinkerPop Gremlin Server. |
 | `NEPTUNE_PORT` | `8182` | Neptune/Gremlin Server port. |
 | `NEPTUNE_REGION` | `us-east-1` | AWS region for Neptune IAM authentication. |
@@ -45,18 +48,20 @@ curl -X POST http://localhost:18182/gremlin \
 
 No special configuration is needed for local development. When `NEPTUNE_HOST` is unset, the factory automatically creates a `LocalGraphAdapter` pointing to `localhost:18182` with `env_prefix=local`.
 
-## Production Neptune Setup
+## Production Neptune Setup (retired)
+
+No Neptune cluster exists any more. The following is kept as a reference for re-enabling a graph backend (CDK `-c graph=neptune` re-adds the Neptune IAM and stack import; see `infra/LEAN-RUNTIME.md`).
 
 ### Cluster Requirements
 
 - AWS Neptune with openCypher support
 - IAM authentication enabled
-- VPC peering or PrivateLink to EKS cluster
-- The `neptune-connection` Kubernetes secret must contain: `host`, `port`, `region`, `iam_auth`, `env_prefix`
+- Network access from the ECS tasks (VPC and security groups)
+- Task environment must provide `NEPTUNE_HOST`, `NEPTUNE_PORT`, `NEPTUNE_REGION`, `NEPTUNE_IAM_AUTH` and `NEPTUNE_ENV_PREFIX` (set in `infra/config/runtime-env/{env}.yaml`)
 
 ### IAM Authentication
 
-In production, set `NEPTUNE_IAM_AUTH=true`. The `NeptuneGraphAdapter` signs requests using SigV4 with the pod's IAM role credentials (via IRSA). The service account needs the `neptune-db:*` permission on the cluster resource.
+In production, set `NEPTUNE_IAM_AUTH=true`. The `NeptuneGraphAdapter` signs requests using SigV4 with the ECS task role credentials. The task role needs the `neptune-db:*` permission on the cluster resource.
 
 ### Environment Prefix Isolation
 
@@ -131,17 +136,20 @@ uv run python scripts/backfill_entities.py
 
 The script processes stories sequentially with a 0.5-second delay between each to avoid Bedrock throttling.
 
-### Running in Production (Kubernetes Job)
+### Running in Production (ECS one-off task)
 
-Enable the backfill job in Helm values:
+Only relevant if graph augmentation is re-enabled. Run the script as a one-off task that reuses the core-api task definition (pattern in `infra/LEAN-RUNTIME.md`, "One-off script"):
 
-```yaml
-# infra/helm/mosaic-life/values.yaml
-entityBackfill:
-  enabled: true
+```bash
+ENV=prod
+NETCFG=$(aws ecs describe-services --cluster mosaic --services mosaic-$ENV-core-api \
+  --query 'services[0].networkConfiguration' --output json)
+aws ecs run-task --cluster mosaic --launch-type FARGATE --task-definition mosaic-$ENV-core-api \
+  --network-configuration "$NETCFG" \
+  --overrides '{"containerOverrides":[{"name":"core-api","command":["python","scripts/backfill_entities.py","--limit","50"]}]}'
 ```
 
-The job runs as a Helm post-install/post-upgrade hook. It uses the same container image as the core API service. Set `enabled: false` after the initial backfill completes.
+Output goes to the `/mosaic/$ENV/core-api` log group. The Helm `entityBackfill` hook only applies to the dormant EKS charts.
 
 ## Circuit Breaker Behavior
 
@@ -186,7 +194,7 @@ This is a clean toggle — the system behaves exactly as it did before graph aug
 # Local
 curl http://localhost:18182
 
-# Production — from a pod in the same VPC
+# Retired production Neptune — from a host in the same VPC
 curl https://<neptune-host>:8182/status
 ```
 
@@ -218,7 +226,7 @@ curl https://<neptune-host>:8182/status
 
 **Symptom:** `core_api_graph_context_circuit_state{state="1"}` persists after Neptune is confirmed healthy.
 
-**Resolution:** The circuit breaker automatically transitions to half-open after 30 seconds. If Neptune is healthy but the circuit remains open, the half-open trial request may be failing. Check Neptune logs for the specific query that fails. Restarting the core API pod resets the circuit breaker.
+**Resolution:** The circuit breaker automatically transitions to half-open after 30 seconds. If Neptune is healthy but the circuit remains open, the half-open trial request may be failing. Check Neptune logs for the specific query that fails. Restarting the core API task resets the circuit breaker.
 
 ### Debug Mode
 

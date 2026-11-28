@@ -1,5 +1,7 @@
 # AWS Cognito Setup Guide
 
+> **Historical.** Production authenticates with Google OAuth and local/offline development uses Keycloak (`AUTH_PROVIDER`); Cognito is not deployed. The Helm/ArgoCD steps below describe the retired EKS runtime. Current deployment: [infra/DEPLOYMENT.md](../../infra/DEPLOYMENT.md).
+
 This guide explains how to configure AWS Cognito authentication for Mosaic Life, including social login providers (Google, GitHub).
 
 ## Table of Contents

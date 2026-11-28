@@ -26,10 +26,10 @@ When someone passes away, the memories scattered across family and friends begin
 | **Frontend** | React 18, TypeScript (strict), Vite, TanStack Query, Zustand, Tailwind CSS, Radix UI |
 | **Backend** | Python, FastAPI, Pydantic v2, SQLAlchemy 2.x |
 | **Database** | PostgreSQL 16 + pgvector |
-| **Graph DB** | Neptune (TinkerPop Gremlin) |
-| **AI** | LiteLLM proxy (AWS Bedrock models) |
-| **Infrastructure** | Docker Compose (local), Kubernetes + ArgoCD (production), AWS EKS |
-| **Observability** | OpenTelemetry, Jaeger, Prometheus |
+| **Graph DB** | Local TinkerPop Gremlin server for dev only (Neptune retired; graph augmentation disabled in prod) |
+| **AI** | Amazon Bedrock called directly by core-api (alias catalog); optional LiteLLM proxy for local dev |
+| **Infrastructure** | Docker Compose (local), AWS ECS Fargate + RDS PostgreSQL (staging/production), AWS CDK |
+| **Observability** | OpenTelemetry, Jaeger, Prometheus (local); CloudWatch logs, dashboards and alarms (production) |
 | **CI/CD** | GitHub Actions |
 
 ## Getting Started
@@ -185,7 +185,7 @@ Expected output: `v22.22.1`
 │   └── core-api/         # FastAPI backend
 ├── infra/
 │   ├── compose/          # Docker Compose for local dev
-│   ├── helm/             # Kubernetes Helm charts
+│   ├── helm/             # Kubernetes Helm charts (dormant; EKS return path)
 │   └── cdk/              # AWS CDK infrastructure
 ├── docs/                 # Architecture & developer docs
 ├── packages/

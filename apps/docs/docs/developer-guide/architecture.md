@@ -30,10 +30,10 @@ Mosaic Life uses a simplified MVP architecture designed for rapid development.
 - PostgreSQL 16
 
 ### Infrastructure
-- AWS EKS (Kubernetes)
-- ArgoCD (GitOps)
-- Helm (packaging)
+- AWS ECS Fargate + RDS PostgreSQL (staging and production)
+- AWS CDK (infrastructure as code)
 - GitHub Actions (CI/CD)
+- Helm charts and ArgoCD manifests are kept dormant for an EKS return
 
 ## Key Patterns
 
