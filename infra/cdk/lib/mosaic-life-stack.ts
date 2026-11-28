@@ -13,6 +13,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 import { AIChatGuardrail } from './guardrail-construct';
 import { grantCoreApiPermissions } from './constructs/core-api-permissions';
+import { requireEksOidcId } from './eks-oidc';
 
 export interface MosaicLifeStackProps extends cdk.StackProps {
   config: {
@@ -513,7 +514,7 @@ export class MosaicLifeStack extends cdk.Stack {
     // Kept while the EKS runtime is live; `-c eksRoles=false` drops it (defaults to true).
     // ============================================================
     if (eksRoles) {
-      const clusterId = 'D491975E1999961E7BBAAE1A77332FBA';
+      const clusterId = requireEksOidcId(this);
       const oidcProviderArn = `arn:aws:iam::${this.account}:oidc-provider/oidc.eks.${this.region}.amazonaws.com/id/${clusterId}`;
       const oidcProviderUrl = `oidc.eks.${this.region}.amazonaws.com/id/${clusterId}`;
 

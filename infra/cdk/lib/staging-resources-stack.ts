@@ -9,6 +9,7 @@ import * as sns_subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import { Construct } from 'constructs';
 import { AIChatGuardrail } from './guardrail-construct';
 import { grantCoreApiPermissions } from './constructs/core-api-permissions';
+import { requireEksOidcId } from './eks-oidc';
 
 export interface StagingResourcesStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
@@ -175,7 +176,7 @@ export class StagingResourcesStack extends cdk.Stack {
     // Kept while the EKS runtime is live; `-c eksRoles=false` drops it (defaults to true).
     // ============================================================
     if (eksRoles) {
-      const clusterId = 'D491975E1999961E7BBAAE1A77332FBA';
+      const clusterId = requireEksOidcId(this);
       const oidcProvider = `arn:aws:iam::${this.account}:oidc-provider/oidc.eks.${this.region}.amazonaws.com/id/${clusterId}`;
 
       const coreApiRole = new iam.Role(this, 'StagingCoreApiRole', {
