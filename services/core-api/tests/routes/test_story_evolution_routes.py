@@ -1,9 +1,14 @@
 """Tests for the retained story evolution session API."""
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.story import Story
+from app.models.story_evolution import StoryEvolutionSession
 from app.models.user import User
 from tests.conftest import create_auth_headers_for_user
 
@@ -68,6 +73,36 @@ class TestRetainedEvolutionRoutes:
             headers=auth_headers,
         )
         assert create_response.status_code == 201
+
+        response = await client.get(
+            f"/api/stories/{test_story.id}/evolution/active",
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        assert response.json()["phase"] == "elicitation"
+
+    @pytest.mark.asyncio
+    async def test_get_active_session_normalizes_legacy_review_phase(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        auth_headers: dict[str, str],
+        test_story: Story,
+    ) -> None:
+        create_response = await client.post(
+            f"/api/stories/{test_story.id}/evolution",
+            json={"persona_id": "biographer"},
+            headers=auth_headers,
+        )
+        assert create_response.status_code == 201
+
+        session_id = uuid.UUID(create_response.json()["id"])
+        result = await db_session.execute(
+            select(StoryEvolutionSession).where(StoryEvolutionSession.id == session_id)
+        )
+        session = result.scalar_one()
+        session.phase = "review"
+        await db_session.commit()
 
         response = await client.get(
             f"/api/stories/{test_story.id}/evolution/active",

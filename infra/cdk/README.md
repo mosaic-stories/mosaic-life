@@ -22,6 +22,27 @@ aws configure
 
 ## Configuration
 
+### CDK Context Cleanup Effects
+
+The default context in `cdk.json` is an intentional ECS cutover state:
+
+- `eksRoles=false` removes the Core API IRSA roles after the EKS runtime is retired.
+- `dbCopy=false` removes the temporary Aurora-to-RDS copy cluster, task definitions,
+  roles, and copy log group after migration tooling is no longer needed.
+- `legacyData=false` omits legacy Aurora and LiteLLM stacks from synthesis. It does
+  not delete existing stacks by itself; those resources must be destroyed separately
+  only after the migration owner takes any required snapshots and verifies ECS/RDS.
+
+This PR may trigger `cdk-deploy.yml` because it changes `infra/cdk/**`. Merging will
+run `cdk deploy --all` with the repository context. Before merge:
+
+1. Preview with `npx cdk diff --all` and confirm the diff contains only the expected
+   role/task/log-group removals or legacy-stack omissions.
+2. Confirm ECS and RDS health, and verify the production/staging sites after deploy.
+3. Retain this PR or its predecessor as the rollback change: restoring
+   `eksRoles=true`, `dbCopy=true`, or `legacyData=true` reintroduces those resources,
+   subject to the same CDK snapshot/deletion protections and runtime prerequisites.
+
 ### Environment Variables
 
 ```bash

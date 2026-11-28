@@ -38,3 +38,19 @@ class TestEvolutionSessionResponse:
         )
         assert resp.phase == "elicitation"
         assert resp.draft_version_id is None
+
+    def test_normalizes_legacy_review_phase(self) -> None:
+        now = datetime.now(tz=timezone.utc)
+        resp = EvolutionSessionResponse(
+            id=uuid.uuid4(),
+            story_id=uuid.uuid4(),
+            base_version_number=1,
+            conversation_id=uuid.uuid4(),
+            persona_id="biographer",
+            draft_version_id=None,
+            phase="review",  # type: ignore[arg-type]
+            created_by=uuid.uuid4(),
+            created_at=now,
+            updated_at=now,
+        )
+        assert resp.phase == "elicitation"

@@ -66,6 +66,14 @@ class EvolutionSessionResponse(BaseModel):
 
     model_config = {"from_attributes": True}
 
+    @field_validator("phase", mode="before")
+    @classmethod
+    def normalize_legacy_phase(cls, value: object) -> object:
+        """Map phases from the removed workflow to the retained elicitation phase."""
+        if value in {"summary", "style_selection", "drafting", "review"}:
+            return "elicitation"
+        return value
+
 
 class DiscardSessionResponse(EvolutionSessionResponse):
     """Response for discard operations, including whether the story was deleted."""
