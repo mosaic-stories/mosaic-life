@@ -1,6 +1,6 @@
 # Spec 03: Navigation & IA — Honest Surfaces
 
-**Status:** SEED — awaiting owner second pass
+**Status:** PARTLY APPROVED — owner decisions for Q1, Q2 and Q5 recorded 2026-11-29; mock-surface gating planned as OpenSpec change [`remove-mock-surfaces`](../../../../openspec/changes/remove-mock-surfaces/proposal.md). Q3 and Q4 still await the owner.
 **Priority:** P0 for mock-surface gating; P1 for the rest
 **Evidence:** [`../00-review-summary.md`](../00-review-summary.md) §C · screenshots `03-community.jpg`, `15-my-conversations.jpg`, `12-my-legacies.jpg`
 **Depends on:** nothing (independent of specs 01/02)
@@ -53,15 +53,15 @@ For a product asking families to trust it with memories, a fake button is worse 
 ## Open questions (owner second pass)
 
 1. **Community disposition.** Remove entirely (delete code), hide behind a flag, or replace the page with an honest "coming soon" waitlist card kept out of primary nav?
-   → Decision:
+   → Decision: Remove entirely and delete the code (2026-11-29).
 2. **Explore scope.** Which tabs ship: Legacies only? Legacies + People? All four (requires backend endpoints for public stories/media)?
-   → Decision:
+   → Decision: None for the MVP. The Explore section is removed; the public home page keeps its Explore Legacies grid (2026-11-29).
 3. **AI conversations placement.** (a) Own sidebar item "AI Conversations", (b) folded into each legacy/story context with no global list, or (c) keep a global list but under Stories?
    → Decision:
 4. **In-app footer.** One-line version or none?
    → Decision:
 5. **Explore for signed-out visitors.** Explore routes are currently public. Keep public (good for SEO/discovery) or gate behind auth?
-   → Decision:
+   → Decision: Moot while the Explore section is removed (2026-11-29).
 
 ## Acceptance criteria
 
