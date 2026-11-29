@@ -3,6 +3,7 @@
 from .activity import UserActivity
 from .ai import AIConversation, AIMessage
 from .ai_rate_limit import AIRateLimitEvent
+from .app_state import AppRegistration, AppState
 from .connection import Connection, ConnectionRequest
 from .associations import (
     ConversationLegacy,
@@ -35,11 +36,14 @@ from .story_version import StoryVersion
 from .support_request import SupportRequest
 from .user import User
 from .user_session import UserSession
+from .world import WorldChange, WorldHead
 
 __all__ = [
     "AIConversation",
     "AIMessage",
     "AIRateLimitEvent",
+    "AppRegistration",
+    "AppState",
     "Connection",
     "ConnectionRequest",
     "ContextFact",
@@ -80,4 +84,6 @@ __all__ = [
     "UserActivity",
     "UserFavorite",
     "UserSession",
+    "WorldChange",
+    "WorldHead",
 ]

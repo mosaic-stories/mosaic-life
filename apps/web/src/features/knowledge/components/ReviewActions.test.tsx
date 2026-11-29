@@ -6,11 +6,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
 import KnowledgeSection from './KnowledgeSection';
-import { makeClaim, makeList, makeNode } from '@/features/knowledge/testing';
-import type { Claim, KnowledgeNode, ReviewAction } from '@/features/knowledge/api/knowledge';
+import type { ReviewAction, WorldClaim } from '@/sdk/world';
+import { mswPath, worldPaths } from '@/sdk/world/testing';
+import { makeClaim, makeEntity, makeWorld, USERS, type Entity } from '@/features/knowledge/testing';
 
-const LIST = '/api/world/v1/legacies/:legacyId/nodes';
-const REVIEW = '/api/world/v1/legacies/:legacyId/claims/:claimId/:action';
+const SNAPSHOT = mswPath(worldPaths.snapshot);
+const REVIEW = mswPath(worldPaths.confirm).replace(/confirm$/, ':action');
 
 function renderSection() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -23,44 +24,50 @@ function renderSection() {
   );
 }
 
-function aunt(): KnowledgeNode {
-  return makeNode({ claims: [makeClaim({ id: 'c-rosa' })] });
+function aunt(): Entity {
+  return makeEntity({}, [{ id: 'c-rosa' }]);
 }
-function mill(): KnowledgeNode {
-  return makeNode({
-    id: 'node-2',
-    type: 'place',
-    name: 'Mill Street',
-    claims: [
-      makeClaim({
-        id: 'c-mill',
-        evidence: [{ story_id: 'story-3', title: 'The Old Mill', role: 'mentions' }],
-      }),
-    ],
-  });
+function mill(): Entity {
+  return makeEntity({ id: 'node-2', type: 'place', name: 'Mill Street' }, [
+    { id: 'c-mill', evidence: [{ story_id: 'story-3', role: 'mentions' }] },
+  ]);
 }
 
-/** A small stateful stand-in for the World API review endpoints. */
-function fakeApi(nodes: KnowledgeNode[], { canReview = true } = {}) {
-  const state = new Map(nodes.map((n) => [n.id, structuredClone(n)]));
+/** The server's answer to a review: the claim and who confirmed it. */
+function reviewed(claim: WorldClaim) {
+  return {
+    ...claim,
+    confirmed_by: (claim.confirmed_by ?? []).map((id) => ({
+      user_id: id,
+      name: USERS.find((u) => u.id === id)?.name ?? id,
+    })),
+  };
+}
+
+/**
+ * A small stateful stand-in for the World API: the snapshot and the review
+ * endpoints. Like the server, it shows disputed claims to reviewers only.
+ */
+function fakeApi(entities: Entity[], { canReview = true, users = USERS } = {}) {
+  const state = structuredClone(entities);
   const requests: Array<{ claimId: string; action: string }> = [];
   const listUrls: string[] = [];
 
-  const findClaim = (claimId: string): Claim | undefined =>
-    [...state.values()].flatMap((n) => n.claims).find((c) => c.id === claimId);
+  const findClaim = (claimId: string): WorldClaim | undefined =>
+    state.flatMap((e) => e.claims).find((c) => c.id === claimId);
 
   server.use(
-    http.get(LIST, ({ request }) => {
+    http.get(SNAPSHOT, ({ request }) => {
       listUrls.push(request.url);
-      const status = new URL(request.url).searchParams.get('status');
-      const items = [...state.values()].filter((n) => {
-        const disputed = n.claims[0]?.status === 'disputed';
-        return status === 'disputed' ? disputed : !disputed;
-      });
-      return HttpResponse.json(makeList(items, { can_review: canReview }));
+      const include = new URL(request.url).searchParams.get('include') === 'disputed';
+      const shown = canReview && include;
+      const visible = state
+        .map((e) => ({ ...e, claims: e.claims.filter((c) => shown || c.status !== 'disputed') }))
+        .filter((e) => e.claims.some((c) => c.predicate === 'is_a'));
+      return HttpResponse.json(makeWorld(visible, { canReview, users }));
     }),
     http.post(REVIEW, ({ params }) => {
-      const claimId = String(params.claimId);
+      const claimId = String(params.claim_id);
       const action = String(params.action) as ReviewAction;
       requests.push({ claimId, action });
       const claim = findClaim(claimId);
@@ -68,7 +75,7 @@ function fakeApi(nodes: KnowledgeNode[], { canReview = true } = {}) {
       if (action === 'confirm') {
         claim.status = 'confirmed';
         claim.my_mark = 'confirm';
-        claim.confirmed_by = [{ user_id: 'u1', name: 'Maya Lee' }];
+        claim.confirmed_by = ['u1'];
       } else if (action === 'dispute') {
         claim.status = 'disputed';
         claim.my_mark = 'dispute';
@@ -78,7 +85,7 @@ function fakeApi(nodes: KnowledgeNode[], { canReview = true } = {}) {
         claim.my_mark = null;
         delete claim.confirmed_by;
       }
-      return HttpResponse.json(claim);
+      return HttpResponse.json(reviewed(claim));
     }),
   );
   return { requests, listUrls };
@@ -108,6 +115,15 @@ describe('review actions', () => {
     );
   });
 
+  it('names the member who confirmed even when the snapshot did not list them yet', async () => {
+    fakeApi([aunt()], { users: [] });
+    renderSection();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Looks right: Aunt Rosa' }));
+    await waitFor(() =>
+      expect(within(card('Aunt Rosa')).getByText(/Confirmed by Maya Lee/)).toBeInTheDocument(),
+    );
+  });
+
   it('updates optimistically, before the request finishes', async () => {
     fakeApi([aunt()]);
     let release!: () => void;
@@ -118,7 +134,7 @@ describe('review actions', () => {
       http.post(REVIEW, async () => {
         await gate;
         return HttpResponse.json(
-          makeClaim({ id: 'c-rosa', status: 'confirmed', my_mark: 'confirm' }),
+          reviewed(makeClaim({ id: 'c-rosa', status: 'confirmed', my_mark: 'confirm' })),
         );
       }),
     );
@@ -137,7 +153,9 @@ describe('review actions', () => {
       http.post(REVIEW, () =>
         fail
           ? HttpResponse.json({ detail: 'boom' }, { status: 500 })
-          : HttpResponse.json(makeClaim({ id: 'c-rosa', status: 'confirmed', my_mark: 'confirm' })),
+          : HttpResponse.json(
+              reviewed(makeClaim({ id: 'c-rosa', status: 'confirmed', my_mark: 'confirm' })),
+            ),
       ),
     );
     renderSection();
@@ -186,9 +204,7 @@ describe('review actions', () => {
   });
 
   it('undo restores the previous mark when there was one', async () => {
-    const marked = makeNode({
-      claims: [makeClaim({ id: 'c-rosa', status: 'confirmed', my_mark: 'confirm' })],
-    });
+    const marked = makeEntity({}, [{ id: 'c-rosa', status: 'confirmed', my_mark: 'confirm' }]);
     const api = fakeApi([marked]);
     renderSection();
     const user = userEvent.setup();
@@ -232,9 +248,7 @@ describe('review actions', () => {
 
   it('shows details already marked not right in the group for reviewers', async () => {
     fakeApi([
-      makeNode({
-        claims: [makeClaim({ id: 'c-rosa', status: 'disputed', my_mark: 'dispute' })],
-      }),
+      makeEntity({}, [{ id: 'c-rosa', status: 'disputed', my_mark: 'dispute' }]),
     ]);
     renderSection();
     const group = await screen.findByText('Marked as not right');
@@ -248,15 +262,7 @@ describe('review actions', () => {
 
 describe('read-only view', () => {
   it('shows details without review controls when the API says the member cannot review', async () => {
-    const confirmed = makeNode({
-      claims: [
-        makeClaim({
-          id: 'c-rosa',
-          status: 'confirmed',
-          confirmed_by: [{ user_id: 'u1', name: 'Maya Lee' }],
-        }),
-      ],
-    });
+    const confirmed = makeEntity({}, [{ id: 'c-rosa', status: 'confirmed', confirmed_by: ['u1'] }]);
     const api = fakeApi([confirmed], { canReview: false });
     renderSection();
 
@@ -267,9 +273,9 @@ describe('read-only view', () => {
     expect(api.listUrls.some((url) => url.includes('status=disputed'))).toBe(false);
   });
 
-  it('hides controls on a detail the API marks as not reviewable', async () => {
-    const node = { ...aunt(), can_review: false };
-    fakeApi([node]);
+  it('hides controls on a suggested detail when the viewer cannot review', async () => {
+    // The snapshot carries one review flag for the viewer, not one per detail.
+    fakeApi([aunt()], { canReview: false });
     renderSection();
     await screen.findByText('Aunt Rosa');
     expect(screen.queryByRole('button', { name: /Looks right/ })).not.toBeInTheDocument();
@@ -312,12 +318,9 @@ describe('keyboard and labels', () => {
     fakeApi([
       aunt(),
       mill(),
-      makeNode({
-        id: 'node-9',
-        name: 'Old Barn',
-        type: 'place',
-        claims: [makeClaim({ id: 'c-barn', status: 'disputed', my_mark: 'dispute' })],
-      }),
+      makeEntity({ id: 'node-9', name: 'Old Barn', type: 'place' }, [
+        { id: 'c-barn', status: 'disputed', my_mark: 'dispute' },
+      ]),
     ]);
     const { container } = renderSection();
     const user = userEvent.setup();

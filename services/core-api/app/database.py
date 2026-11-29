@@ -131,3 +131,10 @@ async def get_db_for_background() -> AsyncGenerator[AsyncSession, None]:
             yield session
         finally:
             await session.close()
+
+
+# Every session, request-scoped or background, records noted world changes at
+# commit. The hook listens on the sync Session class under AsyncSession.
+from .services.world_changes import install_hooks as _install_world_change_hooks  # noqa: E402
+
+_install_world_change_hooks()

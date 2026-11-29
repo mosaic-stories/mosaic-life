@@ -1,0 +1,2252 @@
+{
+  "components": {
+    "schemas": {
+      "AppStateDocument": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "shared",
+              "me"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope",
+          "key",
+          "version",
+          "updated_at",
+          "value"
+        ],
+        "title": "AppStateDocument",
+        "type": "object"
+      },
+      "AppStateList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppStateMeta"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AppStateList",
+        "type": "object"
+      },
+      "AppStateMeta": {
+        "description": "A document without its value.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "shared",
+              "me"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope",
+          "key",
+          "version",
+          "updated_at"
+        ],
+        "title": "AppStateMeta",
+        "type": "object"
+      },
+      "AppStateWrite": {
+        "description": "The document to store. ``value`` is any JSON the server never interprets.",
+        "properties": {
+          "value": {
+            "description": "Any JSON value, at most 64 KiB serialized",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "AppStateWrite",
+        "type": "object"
+      },
+      "ClaimResponse": {
+        "description": "One fact about an entity, with provenance, status and readable evidence.",
+        "properties": {
+          "confirmed_by": {
+            "description": "Members whose confirm marks stand; empty unless `confirmed`.",
+            "items": {
+              "$ref": "#/components/schemas/MemberRef"
+            },
+            "title": "Confirmed By",
+            "type": "array"
+          },
+          "evidence": {
+            "description": "Only stories the caller can read; never empty in a response.",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceStory"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "my_mark": {
+            "anyOf": [
+              {
+                "enum": [
+                  "confirm",
+                  "dispute"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own mark on this claim, if any.",
+            "title": "My Mark"
+          },
+          "object_node": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObjectNodeRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "object_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Value"
+          },
+          "predicate": {
+            "description": "`is_a` (the entity exists), `family_of`, `worked_with`, `friends_with` or `knew`.",
+            "title": "Predicate",
+            "type": "string"
+          },
+          "qualifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Context text, e.g. `mother's brother`.",
+            "title": "Qualifier"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ClaimSource"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "confirmed",
+              "disputed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "predicate",
+          "status",
+          "source",
+          "evidence"
+        ],
+        "title": "ClaimResponse",
+        "type": "object"
+      },
+      "ClaimSource": {
+        "description": "What asserted a claim, and when.",
+        "properties": {
+          "asserted_at": {
+            "format": "date-time",
+            "title": "Asserted At",
+            "type": "string"
+          },
+          "asserted_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemberRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The member who asserted it, for `member` claims."
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Extraction confidence from 0 to 1, where one exists.",
+            "title": "Confidence"
+          },
+          "kind": {
+            "description": "`extraction` (suggested from stories), `member` or `app`.",
+            "enum": [
+              "extraction",
+              "member",
+              "app"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model that extracted the claim, if any.",
+            "title": "Model Id"
+          }
+        },
+        "required": [
+          "kind",
+          "asserted_at"
+        ],
+        "title": "ClaimSource",
+        "type": "object"
+      },
+      "EvidenceStory": {
+        "description": "A story the caller can read that supports a claim.",
+        "properties": {
+          "role": {
+            "enum": [
+              "about",
+              "mentions",
+              "set_at",
+              "references"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "story_id": {
+            "format": "uuid",
+            "title": "Story Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "story_id",
+          "title",
+          "role"
+        ],
+        "title": "EvidenceStory",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "MemberRef": {
+        "description": "A member, by display name.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "MemberRef",
+        "type": "object"
+      },
+      "NodeListResponse": {
+        "description": "A page of entities.",
+        "properties": {
+          "can_review": {
+            "title": "Can Review",
+            "type": "boolean"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NodeResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to fetch the next page.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "has_more",
+          "can_review"
+        ],
+        "title": "NodeListResponse",
+        "type": "object"
+      },
+      "NodeResponse": {
+        "description": "An entity with the claims the caller may see.",
+        "properties": {
+          "can_review": {
+            "description": "Whether the caller may confirm or dispute claims (advocate+).",
+            "title": "Can Review",
+            "type": "boolean"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimResponse"
+            },
+            "title": "Claims",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "legacy_id": {
+            "format": "uuid",
+            "title": "Legacy Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "person",
+              "place",
+              "event",
+              "object"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "legacy_id",
+          "type",
+          "name",
+          "claims",
+          "can_review"
+        ],
+        "title": "NodeResponse",
+        "type": "object"
+      },
+      "ObjectNodeRef": {
+        "description": "The entity a claim points at (for example the legacy's subject).",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "person",
+              "place",
+              "event",
+              "object"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name"
+        ],
+        "title": "ObjectNodeRef",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "WorldClaim": {
+        "description": "One fact about an entity. Either an edge (`object_node_id`) or a value.",
+        "properties": {
+          "confirmed_by": {
+            "description": "Members whose confirm marks stand (confirmed claims only).",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Confirmed By",
+            "type": "array"
+          },
+          "evidence": {
+            "description": "Only stories the caller can read; never empty.",
+            "items": {
+              "$ref": "#/components/schemas/WorldEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "my_mark": {
+            "anyOf": [
+              {
+                "enum": [
+                  "confirm",
+                  "dispute"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Mark"
+          },
+          "object_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Node Id"
+          },
+          "object_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Value"
+          },
+          "predicate": {
+            "title": "Predicate",
+            "type": "string"
+          },
+          "qualifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qualifier"
+          },
+          "source": {
+            "$ref": "#/components/schemas/WorldClaimSource"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "confirmed",
+              "disputed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject_node_id": {
+            "format": "uuid",
+            "title": "Subject Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject_node_id",
+          "predicate",
+          "status",
+          "source",
+          "evidence"
+        ],
+        "title": "WorldClaim",
+        "type": "object"
+      },
+      "WorldClaimSource": {
+        "description": "What asserted a claim, and when.",
+        "properties": {
+          "asserted_at": {
+            "format": "date-time",
+            "title": "Asserted At",
+            "type": "string"
+          },
+          "asserted_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Asserting member; resolves in `users`.",
+            "title": "Asserted By"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "kind": {
+            "enum": [
+              "extraction",
+              "member",
+              "app"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          }
+        },
+        "required": [
+          "kind",
+          "asserted_at"
+        ],
+        "title": "WorldClaimSource",
+        "type": "object"
+      },
+      "WorldEvidence": {
+        "properties": {
+          "role": {
+            "enum": [
+              "about",
+              "mentions",
+              "set_at",
+              "references"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "story_id": {
+            "description": "A story the caller can read; in `stories`.",
+            "format": "uuid",
+            "title": "Story Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "story_id",
+          "role"
+        ],
+        "title": "WorldEvidence",
+        "type": "object"
+      },
+      "WorldLegacy": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "subject_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The legacy's own entity. Null until a visible claim refers to it.",
+            "title": "Subject Node Id"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "WorldLegacy",
+        "type": "object"
+      },
+      "WorldNode": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "person",
+              "place",
+              "event",
+              "object"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name",
+          "created_at"
+        ],
+        "title": "WorldNode",
+        "type": "object"
+      },
+      "WorldPresent": {
+        "description": "Identifiers of everything the caller can currently see (delta only).",
+        "properties": {
+          "claims": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Claims",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "stories": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Stories",
+            "type": "array"
+          },
+          "users": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes",
+          "claims",
+          "stories",
+          "users"
+        ],
+        "title": "WorldPresent",
+        "type": "object"
+      },
+      "WorldSnapshot": {
+        "description": "The snapshot response.",
+        "properties": {
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/WorldClaim"
+            },
+            "title": "Claims",
+            "type": "array"
+          },
+          "cursor": {
+            "description": "The caller's position; opaque, send back as-is.",
+            "title": "Cursor",
+            "type": "string"
+          },
+          "legacy": {
+            "$ref": "#/components/schemas/WorldLegacy"
+          },
+          "mode": {
+            "description": "`full`: replace local state. `delta`: apply changes to it.",
+            "enum": [
+              "full",
+              "delta"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/WorldNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "present": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorldPresent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Delta only: identifiers currently visible to the caller. Null on a full snapshot."
+          },
+          "stories": {
+            "items": {
+              "$ref": "#/components/schemas/WorldStory"
+            },
+            "title": "Stories",
+            "type": "array"
+          },
+          "users": {
+            "description": "Every user any item above refers to, by id and name.",
+            "items": {
+              "$ref": "#/components/schemas/WorldUser"
+            },
+            "title": "Users",
+            "type": "array"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/WorldViewer"
+          }
+        },
+        "required": [
+          "legacy",
+          "viewer",
+          "nodes",
+          "claims",
+          "stories",
+          "users",
+          "mode",
+          "cursor"
+        ],
+        "title": "WorldSnapshot",
+        "type": "object"
+      },
+      "WorldStory": {
+        "properties": {
+          "author_id": {
+            "format": "uuid",
+            "title": "Author Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "private",
+              "personal"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "author_id",
+          "visibility",
+          "status",
+          "created_at"
+        ],
+        "title": "WorldStory",
+        "type": "object"
+      },
+      "WorldUser": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "WorldUser",
+        "type": "object"
+      },
+      "WorldViewer": {
+        "properties": {
+          "can_review": {
+            "description": "Whether the caller may confirm or dispute claims (advocate+).",
+            "title": "Can Review",
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "creator",
+              "admin",
+              "advocate",
+              "admirer"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "can_review"
+        ],
+        "title": "WorldViewer",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "The World API: what Mosaic Life knows about a legacy. Every operation is experimental.",
+    "summary": "Experimental: the contract may change until it is declared stable.",
+    "title": "Mosaic Life World API",
+    "version": "0.1.0",
+    "x-experimental": true
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/world/v1/legacies/{legacy_id}/apps/{app_id}/state/": {
+      "get": {
+        "description": "**Experimental.** Every shared document and the caller's own private documents, each with scope, key, version and time. No values.",
+        "operationId": "listAppState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStateList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member"
+          },
+          "404": {
+            "description": "App not registered, or no document under the key"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List an app's documents for a legacy (experimental)",
+        "tags": [
+          "world-app-state",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/apps/{app_id}/state/me/{key}": {
+      "delete": {
+        "description": "**Experimental.**",
+        "operationId": "deleteMyState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member"
+          },
+          "404": {
+            "description": "App not registered, or no document under the key"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove the caller's private document (experimental)",
+        "tags": [
+          "world-app-state",
+          "experimental"
+        ],
+        "x-experimental": true
+      },
+      "get": {
+        "description": "**Experimental.** Returns the document; its version is the ETag.",
+        "operationId": "getMyState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStateDocument"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member"
+          },
+          "404": {
+            "description": "App not registered, or no document under the key"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read the caller's private document (experimental)",
+        "tags": [
+          "world-app-state",
+          "experimental"
+        ],
+        "x-experimental": true
+      },
+      "put": {
+        "description": "**Experimental.** Any member may write their own private documents. Preconditions work as on the shared route.",
+        "operationId": "putMyState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-none-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppStateWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStateMeta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStateMeta"
+                }
+              }
+            },
+            "description": "Document created"
+          },
+          "400": {
+            "description": "Malformed If-Match or If-None-Match"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role below advocate writing shared"
+          },
+          "404": {
+            "description": "App not registered, or no document under the key"
+          },
+          "409": {
+            "description": "The app already holds 100 documents for this owner"
+          },
+          "412": {
+            "description": "If-Match or If-None-Match precondition failed"
+          },
+          "413": {
+            "description": "Value larger than 64 KiB"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create or replace the caller's private document (experimental)",
+        "tags": [
+          "world-app-state",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/apps/{app_id}/state/shared/{key}": {
+      "delete": {
+        "description": "**Experimental.** Requires role `advocate` or above.",
+        "operationId": "deleteSharedState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role below advocate"
+          },
+          "404": {
+            "description": "App not registered, or no document under the key"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove a shared document (experimental)",
+        "tags": [
+          "world-app-state",
+          "experimental"
+        ],
+        "x-experimental": true
+      },
+      "get": {
+        "description": "**Experimental.** Returns the document; its version is the ETag.",
+        "operationId": "getSharedState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStateDocument"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member"
+          },
+          "404": {
+            "description": "App not registered, or no document under the key"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a shared document (experimental)",
+        "tags": [
+          "world-app-state",
+          "experimental"
+        ],
+        "x-experimental": true
+      },
+      "put": {
+        "description": "**Experimental.** Requires role `advocate` or above. `If-Match: \"<version>\"` refuses a stale write (412); `If-None-Match: *` creates only (412 when the key exists). 201 on create, 200 on replace; the new version is the ETag.",
+        "operationId": "putSharedState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-none-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppStateWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStateMeta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStateMeta"
+                }
+              }
+            },
+            "description": "Document created"
+          },
+          "400": {
+            "description": "Malformed If-Match or If-None-Match"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role below advocate writing shared"
+          },
+          "404": {
+            "description": "App not registered, or no document under the key"
+          },
+          "409": {
+            "description": "The app already holds 100 documents for this owner"
+          },
+          "412": {
+            "description": "If-Match or If-None-Match precondition failed"
+          },
+          "413": {
+            "description": "Value larger than 64 KiB"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create or replace a shared document (experimental)",
+        "tags": [
+          "world-app-state",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/confirm": {
+      "post": {
+        "description": "**Experimental.** Stores the caller's `confirm` mark (replacing any earlier mark of theirs) and returns the claim. Requires role `advocate` or above. Idempotent.",
+        "operationId": "confirmClaim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "claim_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Claim Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role that cannot review"
+          },
+          "404": {
+            "description": "No such claim, or one the caller cannot see"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark a gathered detail as right (experimental)",
+        "tags": [
+          "world-knowledge",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/dispute": {
+      "post": {
+        "description": "**Experimental.** Stores the caller's `dispute` mark (replacing any earlier mark of theirs) and returns the claim, now with status `disputed`. Requires role `advocate` or above. Idempotent.",
+        "operationId": "disputeClaim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "claim_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Claim Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role that cannot review"
+          },
+          "404": {
+            "description": "No such claim, or one the caller cannot see"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark a gathered detail as not right (experimental)",
+        "tags": [
+          "world-knowledge",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/withdraw": {
+      "post": {
+        "description": "**Experimental.** Removes the caller's mark, if any, and returns the claim with its status recalculated. Requires role `advocate` or above. Idempotent: withdrawing when there is no mark succeeds unchanged.",
+        "operationId": "withdrawClaimMark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "claim_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Claim Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role that cannot review"
+          },
+          "404": {
+            "description": "No such claim, or one the caller cannot see"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Withdraw the caller's mark from a detail (experimental)",
+        "tags": [
+          "world-knowledge",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/events": {
+      "get": {
+        "description": "**Experimental.** A Server-Sent Events stream telling a member that what they can see of one legacy changed. Sends a keep-alive comment every 25 seconds and ends after at most 10 minutes with a hint to reconnect; reconnect with `Last-Event-ID` to resume. Members only. Answers 429 when the caller or the service has too many streams open and 503 when streams are turned off.",
+        "operationId": "streamEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`disputed` makes the stream follow the view of a snapshot requested with `include=disputed` (honored for `advocate` and above).",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "disputed",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`disputed` makes the stream follow the view of a snapshot requested with `include=disputed` (honored for `advocate` and above).",
+              "title": "Include"
+            }
+          },
+          {
+            "description": "The `id` of the last event received, sent by `EventSource` when it reconnects.",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `id` of the last event received, sent by `EventSource` when it reconnects.",
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "An event stream. Each event's `id` is the position to send back as `Last-Event-ID` when reconnecting."
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "The caller or the service has too many open streams."
+          },
+          "503": {
+            "description": "Event streams are turned off."
+          }
+        },
+        "summary": "Stream a legacy's changes (experimental)",
+        "tags": [
+          "world-events",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/nodes": {
+      "get": {
+        "description": "**Experimental.** People, places, events and objects gathered from the legacy's stories, each with its claims, provenance and the evidence stories the caller can read. Members only; members below `advocate` receive confirmed claims only. Disputed claims are omitted unless `status=disputed` is requested. Cursor-paginated, ordered by name.",
+        "operationId": "listNodes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only entities of this kind",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "person",
+                    "place",
+                    "event",
+                    "object"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only entities of this kind",
+              "title": "Type"
+            }
+          },
+          {
+            "description": "Only claims with this status (default: proposed and confirmed)",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "proposed",
+                    "confirmed",
+                    "disputed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only claims with this status (default: proposed and confirmed)",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "`next_cursor` from the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` from the previous page",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List the details gathered about a legacy (experimental)",
+        "tags": [
+          "world-knowledge",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/nodes/{node_id}": {
+      "get": {
+        "description": "**Experimental.** One entity in the same shape as the list items. An entity the caller cannot see answers exactly like one that does not exist (404). Reviewers receive claims of every status unless `status` narrows it.",
+        "operationId": "getNode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only claims with this status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "proposed",
+                    "confirmed",
+                    "disputed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only claims with this status",
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get one gathered detail (experimental)",
+        "tags": [
+          "world-knowledge",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/world": {
+      "get": {
+        "description": "**Experimental.** Everything the caller may see of one legacy in a single response: entities, claims (edges are claims whose object is an entity), story summaries and the users they refer to, plus the legacy header, the caller's role and a cursor. Items refer to each other by identifier and every reference resolves inside the response. Members only; members below `advocate` receive confirmed claims only. Disputed claims are left out unless `include=disputed` is passed by a reviewer. Not paged. The response carries a weak `ETag` (digest of the caller's view) and `Cache-Control: private, no-cache`; `If-None-Match` with the current tag answers 304 with no body, with or without `since`. With `since`, the response is a delta (`mode: delta`): the current form of each visible item the change log names after the cursor (plus what those items refer to), and `present`, the identifiers of everything visible now; drop any held item missing from `present`. The ETag on a delta is still the digest of the full view. A cursor that cannot be honored (unreadable, another user's or legacy's, older than the log, issued for a different `include`, or older than a change to the caller's own membership) is answered with `mode: full`, not an error.",
+        "operationId": "getWorld",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`disputed` adds disputed claims. Honored for `advocate` and above; ignored for other members.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "disputed",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`disputed` adds disputed claims. Honored for `advocate` and above; ignored for other members.",
+              "title": "Include"
+            }
+          },
+          {
+            "description": "A `cursor` from an earlier response. Answers with the items that changed since (`mode: delta`) plus `present`, or with a full snapshot (`mode: full`) when the cursor cannot be honored.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A `cursor` from an earlier response. Answers with the items that changed since (`mode: delta`) plus `present`, or with a full snapshot (`mode: full`) when the cursor cannot be honored.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "The `ETag` of the view the caller holds. A match answers 304 with no body, with or without `since`.",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `ETag` of the view the caller holds. A match answers 304 with no body, with or without `since`.",
+              "title": "If-None-Match"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Weak tag of the caller's full view. Send it back as `If-None-Match`; it changes only when something the caller can see changes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The caller's view still matches `If-None-Match`; no body.",
+            "headers": {
+              "ETag": {
+                "description": "Weak tag of the caller's full view. Send it back as `If-None-Match`; it changes only when something the caller can see changes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a legacy's world (experimental)",
+        "tags": [
+          "world-snapshot",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    }
+  }
+}

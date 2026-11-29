@@ -1,6 +1,6 @@
 ## Why
 
-The [Platform Direction Brief](../../../docs/design/2026-10-platform-direction/brief.md) makes knowledge about a person the product, but production holds none: Neptune was deleted ([ADR 0002](../../../docs/adr/0002-lean-ecs-runtime-with-eks-return-path.md)) and entity extraction is gated on a graph flag that is off. [ADR 0003](../../../docs/adr/0003-postgres-knowledge-store.md) decides that PostgreSQL is the knowledge store and that the web app is the first app built on it. This change is the first slice: it creates the knowledge layer, fills it from stories, and gives members a place in the web app to see what was gathered and correct it.
+The [Platform Direction Brief](../../../../docs/design/2026-10-platform-direction/brief.md) makes knowledge about a person the product, but production holds none: Neptune was deleted ([ADR 0002](../../../../docs/adr/0002-lean-ecs-runtime-with-eks-return-path.md)) and entity extraction is gated on a graph flag that is off. [ADR 0003](../../../../docs/adr/0003-postgres-knowledge-store.md) decides that PostgreSQL is the knowledge store and that the web app is the first app built on it. This change is the first slice: it creates the knowledge layer, fills it from stories, and gives members a place in the web app to see what was gathered and correct it.
 
 ## What Changes
 

@@ -13,15 +13,19 @@ from app.models.knowledge_graph import KgClaim, KgClaimEvidence, KgClaimVote, Kg
 from app.models.legacy import Legacy
 from app.models.story import Story
 from app.models.user import User
+from app.models.world import WorldChange
 from app.observability.metrics import KNOWLEDGE_CLAIMS_UPSERTED, KNOWLEDGE_VOTES
 from app.services import knowledge as k
 from app.services import story as story_service
+from app.services.world_changes import note_change
 from app.services.knowledge import (
     ClaimNotFound,
     EntityMention,
     RelationshipMention,
     StoryKnowledge,
 )
+
+pytestmark = pytest.mark.usefixtures("knowledge_tripwire")
 
 
 def _rose(**kwargs: object) -> EntityMention:
@@ -354,6 +358,7 @@ class TestReplaceStoryKnowledge:
                 name_key="test legacy",
             )
         )
+        note_change(db_session, test_legacy.id, "node.created", "node")
         await db_session.commit()
 
         await _replace(db_session, test_story, test_legacy)
@@ -757,3 +762,322 @@ class TestObservability:
         assert voted.claim_id == str(claim_id)  # type: ignore[attr-defined]
         assert voted.user_id == str(test_user.id)  # type: ignore[attr-defined]
         assert voted.legacy_id == str(test_legacy.id)  # type: ignore[attr-defined]
+
+
+def _springfield() -> EntityMention:
+    return EntityMention("place", "Springfield", role="set_at", confidence=0.8)
+
+
+class TestWorldChangeLog:
+    """Every knowledge write notes what it changed (world-api-foundation D2)."""
+
+    async def _claim_changes(
+        self, db: AsyncSession, after: int
+    ) -> list[tuple[str, str, UUID | None]]:
+        return [r for r in await self._since(db, after) if r[1] == "claim"]
+
+    async def _since(
+        self, db: AsyncSession, after: int
+    ) -> list[tuple[str, str, UUID | None]]:
+        rows = await db.execute(
+            select(WorldChange.kind, WorldChange.ref_type, WorldChange.ref_id)
+            .where(WorldChange.id > after)
+            .order_by(WorldChange.id)
+        )
+        return [(kind, ref_type, ref_id) for kind, ref_type, ref_id in rows.all()]
+
+    async def _mark(self, db: AsyncSession) -> int:
+        return (
+            await db.execute(select(func.coalesce(func.max(WorldChange.id), 0)))
+        ).scalar_one()
+
+    async def _story_2(self, db: AsyncSession, story: Story) -> Story:
+        other = Story(
+            author_id=story.author_id,
+            title="Second",
+            content="More about Aunt Rose",
+            visibility="private",
+        )
+        db.add(other)
+        await db.commit()
+        return other
+
+    @pytest.mark.asyncio
+    async def test_first_extraction_notes_what_it_creates(
+        self, db_session: AsyncSession, test_legacy: Legacy, test_story: Story
+    ) -> None:
+        mark = await self._mark(db_session)
+        await _replace(db_session, test_story, test_legacy, _rose())
+
+        log = await self._since(db_session, mark)
+        kinds = sorted(kind for kind, _, _ in log)
+        # subject + Aunt Rose; is_a and family_of claims
+        assert kinds == ["claim.proposed"] * 2 + ["node.created"] * 2
+        node_ids = set((await db_session.execute(select(KgNode.id))).scalars())
+        claim_ids = set((await db_session.execute(select(KgClaim.id))).scalars())
+        assert {r for kind, t, r in log if t == "node"} == node_ids
+        assert {r for kind, t, r in log if t == "claim"} == claim_ids
+
+    @pytest.mark.asyncio
+    async def test_second_story_notes_only_the_claim_whose_evidence_grew(
+        self,
+        db_session: AsyncSession,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        other = await self._story_2(db_session, test_story)
+        await _replace(db_session, test_story, test_legacy, _rose(relationship=None))
+        await _replace(
+            db_session,
+            test_story,
+            test_legacy,
+            _rose(relationship=None),
+            _springfield(),
+        )
+        claims = (await db_session.execute(select(KgClaim))).scalars().all()
+        by_name = {}
+        for c in claims:
+            node = await db_session.get(KgNode, c.subject_node_id)
+            assert node is not None
+            by_name[node.name] = c.id
+        mark = await self._mark(db_session)
+
+        await _replace(db_session, other, test_legacy, _rose(relationship=None))
+
+        assert await self._since(db_session, mark) == [
+            ("claim.updated", "claim", by_name["Aunt Rose"])
+        ]
+
+    @pytest.mark.asyncio
+    async def test_replaying_the_same_story_notes_nothing(
+        self, db_session: AsyncSession, test_legacy: Legacy, test_story: Story
+    ) -> None:
+        await _replace(db_session, test_story, test_legacy, _rose())
+        mark = await self._mark(db_session)
+
+        await _replace(db_session, test_story, test_legacy, _rose())
+
+        assert await self._since(db_session, mark) == []
+
+    @pytest.mark.asyncio
+    async def test_changed_qualifier_and_confidence_note_the_claim(
+        self, db_session: AsyncSession, test_legacy: Legacy, test_story: Story
+    ) -> None:
+        await _replace(
+            db_session,
+            test_story,
+            test_legacy,
+            _rose(relationship=RelationshipMention("family_of", None)),
+        )
+        family_id = (await _claim(db_session, "family_of")).id
+        mark = await self._mark(db_session)
+
+        await _replace(db_session, test_story, test_legacy, _rose(confidence=0.95))
+
+        is_a_id = (await _claim(db_session, "is_a")).id
+        assert sorted(await self._since(db_session, mark)) == sorted(
+            [
+                ("claim.updated", "claim", family_id),
+                ("claim.updated", "claim", is_a_id),
+            ]
+        )
+
+    @pytest.mark.asyncio
+    async def test_orphan_sweep_notes_removed_and_surviving_claims(
+        self,
+        db_session: AsyncSession,
+        test_legacy: Legacy,
+        test_story: Story,
+        test_user: User,
+    ) -> None:
+        other = await self._story_2(db_session, test_story)
+        await _replace(db_session, test_story, test_legacy, _rose(), _springfield())
+        await _replace(db_session, other, test_legacy, _rose(relationship=None))
+        rose_id = (
+            await db_session.execute(
+                select(KgClaim.id)
+                .join(KgNode, KgNode.id == KgClaim.subject_node_id)
+                .where(KgNode.name == "Aunt Rose", KgClaim.predicate == "is_a")
+            )
+        ).scalar_one()
+        family_id = (await _claim(db_session, "family_of")).id
+        spring = (
+            await db_session.execute(select(KgNode).where(KgNode.name == "Springfield"))
+        ).scalar_one()
+        spring_id = spring.id
+        spring_claim_id = (
+            await db_session.execute(
+                select(KgClaim.id).where(KgClaim.subject_node_id == spring_id)
+            )
+        ).scalar_one()
+        # The family claim carries a mark, so it survives without evidence.
+        await k.confirm_claim(db_session, family_id, test_user.id)
+        mark = await self._mark(db_session)
+
+        # The story now names nobody.
+        await _replace(db_session, test_story, test_legacy)
+
+        log = await self._since(db_session, mark)
+        assert sorted(log) == sorted(
+            [
+                ("claim.updated", "claim", rose_id),  # still evidenced by `other`
+                ("claim.updated", "claim", family_id),  # kept for its mark
+                ("claim.removed", "claim", spring_claim_id),
+                ("node.removed", "node", spring_id),
+            ]
+        )
+
+    @pytest.mark.asyncio
+    async def test_remove_story_knowledge_notes_losses(
+        self, db_session: AsyncSession, test_legacy: Legacy, test_story: Story
+    ) -> None:
+        other = await self._story_2(db_session, test_story)
+        await _replace(db_session, test_story, test_legacy, _rose(), _springfield())
+        await _replace(db_session, other, test_legacy, _rose(relationship=None))
+        rose_id = (
+            await db_session.execute(
+                select(KgClaim.id)
+                .join(KgNode, KgNode.id == KgClaim.subject_node_id)
+                .where(KgNode.name == "Aunt Rose", KgClaim.predicate == "is_a")
+            )
+        ).scalar_one()
+        family_id = (await _claim(db_session, "family_of")).id
+        spring_id = (
+            await db_session.execute(
+                select(KgNode.id).where(KgNode.name == "Springfield")
+            )
+        ).scalar_one()
+        spring_claim_id = (
+            await db_session.execute(
+                select(KgClaim.id).where(KgClaim.subject_node_id == spring_id)
+            )
+        ).scalar_one()
+        mark = await self._mark(db_session)
+
+        await k.remove_story_knowledge(db_session, test_story.id)
+        await db_session.commit()
+
+        assert sorted(await self._since(db_session, mark)) == sorted(
+            [
+                ("claim.updated", "claim", rose_id),
+                ("claim.removed", "claim", family_id),
+                ("claim.removed", "claim", spring_claim_id),
+                ("node.removed", "node", spring_id),
+            ]
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "marks",
+        list(itertools.product((None, "confirm", "dispute"), repeat=3)),
+        ids=lambda marks: "-".join(m or "none" for m in marks),
+    )
+    async def test_vote_notes_kind_matching_the_resulting_status(
+        self,
+        db_session: AsyncSession,
+        test_legacy: Legacy,
+        test_story: Story,
+        test_user: User,
+        test_user_2: User,
+        user_3: User,
+        marks: tuple[str | None, str | None, str | None],
+    ) -> None:
+        claim_id = await _make_claim(db_session, test_legacy, test_story)
+        kinds = {
+            "confirmed": "claim.confirmed",
+            "disputed": "claim.disputed",
+            "proposed": "claim.updated",
+        }
+
+        for user, mark in zip((test_user, test_user_2, user_3), marks, strict=True):
+            if mark is None:
+                continue
+            before = await self._mark(db_session)
+            claim = await k.set_claim_vote(
+                db_session, claim_id=claim_id, user_id=user.id, vote=mark
+            )
+            assert await self._claim_changes(db_session, before) == [
+                (kinds[claim.status], "claim", claim_id)
+            ]
+
+    @pytest.mark.asyncio
+    async def test_withdrawals_and_repeat_marks(
+        self,
+        db_session: AsyncSession,
+        test_legacy: Legacy,
+        test_story: Story,
+        test_user: User,
+        test_user_2: User,
+    ) -> None:
+        claim_id = await _make_claim(db_session, test_legacy, test_story)
+        await k.confirm_claim(db_session, claim_id, test_user.id)
+        await k.dispute_claim(db_session, claim_id, test_user_2.id)
+
+        # Withdrawing the only dispute lands on confirmed.
+        before = await self._mark(db_session)
+        await k.withdraw_claim_vote(db_session, claim_id, test_user_2.id)
+        assert await self._claim_changes(db_session, before) == [
+            ("claim.confirmed", "claim", claim_id)
+        ]
+        # Withdrawing the last mark lands on proposed: a plain change.
+        before = await self._mark(db_session)
+        await k.withdraw_claim_vote(db_session, claim_id, test_user.id)
+        assert await self._claim_changes(db_session, before) == [
+            ("claim.updated", "claim", claim_id)
+        ]
+        # A repeat withdrawal or mark changes nothing and notes nothing.
+        before = await self._mark(db_session)
+        await k.withdraw_claim_vote(db_session, claim_id, test_user.id)
+        assert await self._claim_changes(db_session, before) == []
+
+    @pytest.mark.asyncio
+    async def test_disputing_an_identity_claim_notes_the_entitys_other_claims(
+        self,
+        db_session: AsyncSession,
+        test_legacy: Legacy,
+        test_story: Story,
+        test_user: User,
+    ) -> None:
+        """The entity leaves (and later rejoins) views with all its claims."""
+        await _replace(db_session, test_story, test_legacy, _rose())
+        identity = await _claim(db_session, "is_a")
+        family = await _claim(db_session, "family_of")
+
+        before = await self._mark(db_session)
+        await k.dispute_claim(db_session, identity.id, test_user.id)
+        noted = await self._since(db_session, before)
+        assert ("claim.disputed", "claim", identity.id) in noted
+        assert ("claim.updated", "claim", family.id) in noted
+        assert ("node.updated", "node", identity.subject_node_id) in noted
+        assert ("node.updated", "node", family.object_node_id) in noted
+
+        before = await self._mark(db_session)
+        await k.withdraw_claim_vote(db_session, identity.id, test_user.id)
+        assert ("claim.updated", "claim", family.id) in await self._since(
+            db_session, before
+        )
+
+        # A confirm (proposed -> confirmed) does not change who is visible.
+        before = await self._mark(db_session)
+        await k.confirm_claim(db_session, identity.id, test_user.id)
+        assert await self._since(db_session, before) == [
+            ("claim.confirmed", "claim", identity.id)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_story_evidence_helper_finds_claims_and_nodes(
+        self, db_session: AsyncSession, test_legacy: Legacy, test_story: Story
+    ) -> None:
+        await _replace(db_session, test_story, test_legacy, _rose())
+
+        refs = await k.story_evidenced_refs(db_session, test_story.id)
+        claims, nodes = refs[test_legacy.id]
+        assert claims == set((await db_session.execute(select(KgClaim.id))).scalars())
+        assert nodes == set((await db_session.execute(select(KgNode.id))).scalars())
+
+        mark = await self._mark(db_session)
+        await k.note_story_evidence_changed(db_session, test_story.id)
+        await db_session.commit()
+        log = await self._since(db_session, mark)
+        assert {kind for kind, _, _ in log} == {"claim.updated", "node.updated"}
+        assert len(log) == len(claims) + len(nodes)

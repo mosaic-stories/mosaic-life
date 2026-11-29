@@ -24,6 +24,7 @@ from ..schemas.story_version import (
 )
 from .change_summary import fallback_summary, generate_change_summary
 from .ingestion import index_story_chunks
+from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.story_version")
@@ -313,6 +314,29 @@ async def bulk_delete_versions(
     return len(versions)
 
 
+async def story_legacy_ids(db: AsyncSession, story_id: UUID) -> list[UUID]:
+    """The legacies a story is associated with."""
+    result = await db.execute(
+        select(StoryLegacy.legacy_id).where(StoryLegacy.story_id == story_id)
+    )
+    return list(result.scalars().all())
+
+
+async def _note_story_updated_if_changed(
+    db: AsyncSession, story: Story, title: str, content: str
+) -> None:
+    """Note ``story.updated`` in each of the story's legacies if its text changed.
+
+    Notes live on the session until the caller commits, so the route's commit
+    carries them. Content is not in the snapshot, but a version boundary that
+    changes it is worth a client's refresh (design D2).
+    """
+    if story.title == title and story.content == content:
+        return
+    for legacy_id in sorted(await story_legacy_ids(db, story.id), key=str):
+        note_change(db, legacy_id, "story.updated", "story", story.id)
+
+
 async def restore_version(
     db: AsyncSession,
     story_id: UUID,
@@ -352,6 +376,7 @@ async def restore_version(
     story_result = await db.execute(select(Story).where(Story.id == story_id))
     story = story_result.scalar_one()
 
+    previous_title, previous_content = story.title, story.content
     story.title = source.title
     story.content = source.content
 
@@ -363,6 +388,7 @@ async def restore_version(
         background_tasks=background_tasks,
         source_version=version_number,
     )
+    await _note_story_updated_if_changed(db, story, previous_title, previous_content)
 
     return StoryVersionDetail.model_validate(version)
 
@@ -390,6 +416,7 @@ async def approve_draft(
     story_result = await db.execute(select(Story).where(Story.id == story_id))
     story = story_result.scalar_one()
 
+    previous_title, previous_content = story.title, story.content
     await promote_draft_at_boundary(
         db=db,
         story=story,
@@ -398,6 +425,7 @@ async def approve_draft(
         user_id=user_id,
         background_tasks=background_tasks,
     )
+    await _note_story_updated_if_changed(db, story, previous_title, previous_content)
 
     return StoryVersionDetail.model_validate(draft)
 

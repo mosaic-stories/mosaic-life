@@ -1,6 +1,6 @@
 ## Context
 
-See proposal.md for motivation and [ADR 0003](../../../docs/adr/0003-postgres-knowledge-store.md) for the architecture decision. The state this design starts from:
+See proposal.md for motivation and [ADR 0003](../../../../docs/adr/0003-postgres-knowledge-store.md) for the architecture decision. The state this design starts from:
 
 - `app/services/ingestion.py` runs entity extraction as step 6 of `index_story_chunks`, only when `GRAPH_AUGMENTATION_ENABLED` is true, and writes the result through `_sync_entities_to_graph` to a `GraphAdapter`. The flag is false in staging and production, so nothing is extracted.
 - The extractor (`app/services/entity_extraction.py`) returns people (name, relationship context, confidence), places, events and objects. Entities under confidence 0.7 are dropped.

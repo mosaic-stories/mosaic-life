@@ -5,11 +5,15 @@ import os
 import tempfile
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta, timezone
+from typing import Any
+from uuid import UUID
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import object_session
+from sqlalchemy.orm.util import identity_key
 
 # Set up test environment BEFORE importing app modules that use get_settings
 _test_media_dir = tempfile.mkdtemp(prefix="mosaic_test_media_")
@@ -24,6 +28,12 @@ from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.ai import AIConversation  # noqa: E402
 from app.models.associations import MediaLegacy, StoryLegacy  # noqa: E402
+from app.models.knowledge_graph import (  # noqa: E402
+    KgClaim,
+    KgClaimEvidence,
+    KgClaimVote,
+    KgNode,
+)
 from app.models.legacy import Legacy, LegacyMember  # noqa: E402
 from app.models.person import Person  # noqa: E402
 from app.models.media import Media  # noqa: E402
@@ -33,6 +43,7 @@ from app.models.story_version import StoryVersion  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.change_summary import fallback_summary  # noqa: E402
 from tests.kg_support import World, kg_edges_view_sql, seed_world  # noqa: E402
+from tests.world_tripwire import WorldTripwire, track_story_models  # noqa: E402
 
 # Clear the lru_cache on get_settings to pick up test env vars
 get_settings.cache_clear()
@@ -108,6 +119,71 @@ async def db_session(db_engine) -> AsyncGenerator[AsyncSession, None]:
     async with async_session() as session:
         yield session
         await session.rollback()
+
+
+@pytest.fixture
+def world_tripwire():
+    """Opt-in tripwire: fail when a commit touches a tracked model unnoted.
+
+    Call ``world_tripwire.track(Model, resolver)`` to enable it per model; see
+    ``tests/world_tripwire.py``.
+    """
+    tripwire = WorldTripwire()
+    tripwire.install()
+    try:
+        yield tripwire
+    finally:
+        tripwire.uninstall()
+    assert not tripwire.violations, tripwire.violations
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_call(item: pytest.Item) -> None:
+    """Arm a tripwire that was installed disarmed, once fixture setup is done."""
+    tripwire = getattr(item, "_world_tripwire_to_arm", None)
+    if tripwire is not None:
+        tripwire.armed = True
+
+
+@pytest.fixture
+def story_tripwire(
+    world_tripwire: WorldTripwire, request: pytest.FixtureRequest
+) -> WorldTripwire:
+    """Track ``Story`` and ``StoryLegacy``: a commit that changes a story's title,
+    visibility, status or legacies, or adds or removes one, must note a change.
+
+    Fixtures seed stories directly, so the wire is armed only when the test body
+    starts; seed inline inside ``with story_tripwire.paused():``. Use with
+    ``pytestmark = pytest.mark.usefixtures("story_tripwire")``.
+    """
+    world_tripwire.armed = False
+    request.node._world_tripwire_to_arm = world_tripwire  # type: ignore[attr-defined]
+    track_story_models(world_tripwire)
+    return world_tripwire
+
+
+@pytest.fixture
+def knowledge_tripwire(world_tripwire: WorldTripwire) -> WorldTripwire:
+    """Track the ``kg_*`` models: a commit that touches them must note a change.
+
+    ``KgNode`` and ``KgClaim`` carry ``legacy_id``. Evidence rows and marks
+    reach it through their claim, read from the session's identity map (never
+    the database, which a listener cannot await); every write path loads the
+    claim first. Use with ``pytestmark = pytest.mark.usefixtures(...)``.
+    """
+
+    def via_claim(instance: Any) -> list[UUID | None]:
+        session = object_session(instance)
+        if session is None:
+            return []
+        claim = session.identity_map.get(identity_key(KgClaim, instance.claim_id))
+        return [claim.legacy_id if claim is not None else None]
+
+    world_tripwire.track(KgNode)
+    world_tripwire.track(KgClaim)
+    world_tripwire.track(KgClaimEvidence, via_claim)
+    world_tripwire.track(KgClaimVote, via_claim)
+    return world_tripwire
 
 
 @pytest_asyncio.fixture

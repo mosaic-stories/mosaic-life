@@ -11,6 +11,7 @@ from app.models.invitation import Invitation
 from app.models.legacy import Legacy, LegacyMember
 from app.models.user import User
 from app.schemas.invitation import InvitationCreate
+from app.services.legacy import note_member_changed
 from app.services.invitation import (
     accept_invitation,
     create_invitation,
@@ -18,6 +19,7 @@ from app.services.invitation import (
     list_pending_invitations,
     revoke_invitation,
 )
+from tests.legacy_tripwire import legacy_tripwire  # noqa: F401
 
 
 class TestCreateInvitation:
@@ -69,6 +71,7 @@ class TestCreateInvitation:
         )
         member = result.scalar_one()
         member.role = "advocate"
+        note_member_changed(db_session, test_legacy.id, test_user.id)
         await db_session.commit()
 
         with pytest.raises(HTTPException) as exc:

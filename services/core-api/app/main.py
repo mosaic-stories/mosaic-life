@@ -36,7 +36,10 @@ from .routes.story_evolution import router as story_evolution_router
 from .routes.legacy_link import router as legacy_link_router
 from .routes.rewrite import router as rewrite_router
 from .routes.graph_context import router as graph_context_router
+from .routes.world_app_state import router as world_app_state_router
+from .routes.world_events import router as world_events_router
 from .routes.world_knowledge import router as world_knowledge_router
+from .routes.world_snapshot import router as world_snapshot_router
 from .routes.story_context import router as story_context_router
 from .routes.story_response import router as story_response_router
 from .routes.story_reaction import router as story_reaction_router
@@ -188,6 +191,9 @@ app.include_router(legacy_link_router)
 app.include_router(rewrite_router)
 app.include_router(graph_context_router)
 app.include_router(world_knowledge_router)
+app.include_router(world_app_state_router)
+app.include_router(world_snapshot_router)
+app.include_router(world_events_router)
 app.include_router(story_context_router)
 app.include_router(story_response_router)
 app.include_router(story_reaction_router)

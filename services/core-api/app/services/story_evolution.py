@@ -24,7 +24,9 @@ from app.services.story_access import require_story_write_access
 from app.services.story_version import (
     mint_version_at_boundary,
     promote_draft_at_boundary,
+    story_legacy_ids,
 )
+from app.services.world_changes import note_story_fanout
 
 if TYPE_CHECKING:
     from app.adapters.ai import LLMProvider, AgentMemory
@@ -539,7 +541,11 @@ async def discard_active_session(
 
     story_deleted = False
     if story is not None and story.status == "draft":
-        # Draft stories are deleted entirely — they were never published
+        # Draft stories are deleted entirely — they were never published.
+        # Note the removal while the story's evidence still exists.
+        await note_story_fanout(
+            db, story.id, await story_legacy_ids(db, story.id), "story.removed"
+        )
         await remove_story_knowledge(db, story.id)
         await db.delete(story)
         story_deleted = True
@@ -627,6 +633,11 @@ async def accept_session(
     # Update visibility if provided
     if visibility is not None:
         story_obj.visibility = visibility
+
+    # Publishing (or applying a draft) changes what the story's evidence shows.
+    await note_story_fanout(
+        db, story_id, await story_legacy_ids(db, story_id), "story.updated"
+    )
 
     # Complete session
     session.phase = "completed"

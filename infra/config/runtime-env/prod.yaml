@@ -28,6 +28,8 @@ coreApi:
     AI_EMBEDDING_PROVIDER: bedrock
     GRAPH_AUGMENTATION_ENABLED: "true"
     KNOWLEDGE_EXTRACTION_ENABLED: "true"
+    # World API event stream stays off until the web app consumes it.
+    WORLD_EVENTS_ENABLED: "false"
     RUN_MIGRATIONS_ON_START: "false"
 
 web:

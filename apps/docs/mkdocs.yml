@@ -115,6 +115,7 @@ nav:
     - Architecture: developer-guide/architecture.md
     - Graph-Augmented RAG: developer-guide/graph-augmented-rag.md
     - Graph RAG Configuration: developer-guide/graph-rag-configuration.md
+    - World API: developer-guide/world-api.md
     - Contributing: developer-guide/contributing.md
   - API Reference:
     - Overview: api/overview.md
