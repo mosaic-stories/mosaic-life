@@ -87,7 +87,7 @@ async def backfill_entities(
         f"Backfill complete: {result.selected} selected, {result.succeeded} succeeded, "
         f"{result.failed} failed, {result.skipped} skipped"
     )
-    return 0
+    return 1 if result.failed else 0
 
 
 def main() -> None:

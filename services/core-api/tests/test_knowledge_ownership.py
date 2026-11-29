@@ -166,6 +166,35 @@ class TestDataExport:
 
 class TestAccountDeletion:
     @pytest.mark.asyncio
+    async def test_authored_story_cleanup_preserves_other_members_marks(
+        self,
+        enforce_foreign_keys: None,
+        db_session: AsyncSession,
+        test_legacy: Legacy,
+        test_story: Story,
+        test_user: User,
+        test_user_2: User,
+    ) -> None:
+        # Keep the legacy alive while deleting its story's author.
+        test_story.author_id = test_user_2.id
+        await db_session.commit()
+        await _seed(db_session, test_story, test_legacy)
+        family = await _claim(db_session, "family_of")
+        family_id = family.id
+        identity = await _claim(db_session, "is_a")
+        await k.confirm_claim(db_session, identity.id, test_user_2.id)
+        await k.dispute_claim(db_session, family_id, test_user.id)
+
+        await _delete_account(db_session, test_user_2.id)
+
+        claims = (await db_session.execute(select(KgClaim))).scalars().all()
+        assert [(c.id, c.status) for c in claims] == [(family_id, "disputed")]
+        assert await _count(db_session, KgClaimEvidence) == 0
+        assert await _count(db_session, KgClaimVote) == 1
+        nodes = (await db_session.execute(select(KgNode))).scalars().all()
+        assert {n.name for n in nodes} == {"Aunt Rose", test_legacy.name}
+
+    @pytest.mark.asyncio
     async def test_deleting_only_confirmer_returns_claim_to_proposed(
         self,
         enforce_foreign_keys: None,

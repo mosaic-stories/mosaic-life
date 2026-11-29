@@ -171,6 +171,37 @@ function card(page: Page, name: string) {
 }
 
 test.describe('People & Places review', () => {
+  test('a reviewer reaches marked details beyond a filtered first page', async ({ page }) => {
+    const marked = makeFakeNode('later', 'person', 'Later detail', {
+      status: 'disputed', my_mark: 'dispute',
+    });
+    const api = await mockApp(page, 'advocate', [marked]);
+    await page.route('**/api/world/v1/legacies/*/nodes**', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const disputed = params.get('status') === 'disputed';
+      const more = disputed && !params.has('cursor');
+      // A disputed relationship can be returned even though its identity is
+      // not disputed, so the first page contains no visible marked cards.
+      return json(route, {
+        items: disputed ? (more
+          ? [makeFakeNode('filtered', 'person', 'Filtered detail')]
+          : [marked]) : [],
+        has_more: more,
+        next_cursor: more ? 'later-page' : null,
+        can_review: true,
+      });
+    });
+    await page.goto(`/legacy/${LEGACY_ID}?tab=details`);
+    const group = page.locator('details').filter({ hasText: 'Marked as not right' });
+    await group.getByText('Marked as not right').click();
+    await expect(group.getByTestId('detail-card')).toHaveCount(0);
+    await group.getByRole('button', { name: 'Show more marked details' }).click();
+    await expect(card(page, 'Later detail')).toBeVisible();
+    await expect(group.getByRole('button', { name: 'Show more marked details' })).toHaveCount(0);
+    await group.getByRole('button', { name: 'Withdraw mark: Later detail' }).click();
+    await expect.poll(() => api.requests).toEqual(['withdraw claim-later']);
+  });
+
   test('a member marks a detail as right, another as not right, and undoes one', async ({ page }) => {
     const api = await mockApp(page, 'advocate', [
       makeFakeNode('1', 'person', 'Aunt Rosa'),

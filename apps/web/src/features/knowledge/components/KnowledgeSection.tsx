@@ -122,7 +122,7 @@ export default function KnowledgeSection({
           );
         })}
 
-      {query.isSuccess && canReview && notRightNodes.length > 0 && (
+      {query.isSuccess && canReview && (notRightNodes.length > 0 || notRight.hasNextPage) && (
         <details className="group rounded-lg border border-neutral-200 p-4">
           <summary className="cursor-pointer text-sm font-semibold text-neutral-600">
             Marked as not right
@@ -138,6 +138,15 @@ export default function KnowledgeSection({
                 }
               />
             ))}
+            {notRight.hasNextPage && (
+              <Button
+                variant="outline"
+                onClick={() => void notRight.fetchNextPage()}
+                disabled={notRight.isFetchingNextPage}
+              >
+                {notRight.isFetchingNextPage ? 'Loading…' : 'Show more marked details'}
+              </Button>
+            )}
           </div>
         </details>
       )}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.knowledge_graph import KnowledgeGraph, PostgresKnowledgeGraph
 from app.models.user import User
+from app.models.knowledge_graph import KgNode
 from app.schemas.retrieval import ChunkResult
 from app.services.circuit_breaker import CircuitBreaker
 from app.services.graph_context import (
@@ -96,7 +98,9 @@ def _make_graph_adapter() -> AsyncMock:
 
 
 def _make_db_session() -> AsyncMock:
-    return AsyncMock()
+    db = AsyncMock()
+    db.scalar.return_value = uuid4()
+    return db
 
 
 def _make_circuit_breaker(state: str = "closed") -> MagicMock:
@@ -377,7 +381,7 @@ class TestAssembleContextGraphTraversal:
                 user_id=user_id,
                 persona_type="companion",
                 db=db,
-                person_id="person-123",
+                person_id=str(uuid4()),
             )
 
         mock_traverse.assert_called_once()
@@ -1295,6 +1299,36 @@ async def _assemble(
 
 
 class TestAssembleContextContract:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("explicit", [False, True])
+    async def test_shared_person_uses_requested_legacy(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+        explicit: bool,
+    ) -> None:
+        # An older subject node with the same person id must not win resolution.
+        db_session.add(
+            KgNode(
+                legacy_id=kg_world.other_legacy.id,
+                type="person",
+                name="Other subject",
+                name_key="other subject",
+                person_id=kg_world.legacy.person_id,
+                created_at=datetime(2000, 1, 1, tzinfo=timezone.utc),
+            )
+        )
+        await db_session.commit()
+        options = {"person_id": str(kg_world.legacy.person_id)} if explicit else {}
+        assembled = await _assemble(
+            knowledge_graph, db_session, kg_world, kg_world.member, **options
+        )
+        assert {r.story_id for r in assembled.graph_results} == {
+            str(kg_world.chicago_story.id),
+            str(kg_world.springfield_story.id),
+        }
+
     @pytest.mark.asyncio
     async def test_member_gets_readable_stories_the_graph_found(
         self,

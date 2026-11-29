@@ -37,6 +37,21 @@ def run_backfill() -> AsyncMock:
 
 class TestBackfillEntities:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("failed", [0, 1, 3])
+    async def test_exit_code_reports_batch_failures(
+        self,
+        run_backfill: AsyncMock,
+        failed: int,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        run_backfill.return_value = BackfillResult(
+            selected=3, succeeded=3 - failed, failed=failed
+        )
+        with patch.object(script, "get_settings", return_value=_settings()):
+            assert await script.backfill_entities() == (1 if failed else 0)
+        assert f"{failed} failed" in capsys.readouterr().out
+
+    @pytest.mark.asyncio
     async def test_dry_run_prints_story_count_and_passes_options(
         self, run_backfill: AsyncMock, capsys: pytest.CaptureFixture[str]
     ) -> None:

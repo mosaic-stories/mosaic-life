@@ -57,6 +57,32 @@ const keepsake = makeNode({ id: 'node-3', type: 'object', name: 'Pocket watch' }
 const event = makeNode({ id: 'node-4', type: 'event', name: 'Harvest Fair' });
 
 describe('KnowledgeSection', () => {
+  it.each([false, true])('paginates marked details even when the first page is filtered (%s)', async (filtered) => {
+    const marked = makeNode({
+      id: 'marked-node',
+      name: 'Marked detail',
+      claims: [makeClaim({ status: 'disputed', my_mark: 'dispute' })],
+    });
+    server.use(
+      http.get('/api/world/v1/legacies/:legacyId/nodes', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get('status') !== 'disputed') {
+          return HttpResponse.json(makeList([person], { can_review: true }));
+        }
+        return HttpResponse.json(params.get('cursor')
+          ? makeList([marked], { can_review: true })
+          : makeList(filtered ? [person] : [makeNode({ ...marked, id: 'first', name: 'First marked detail' })],
+            { can_review: true, has_more: true, next_cursor: 'next-marked' }));
+      }),
+    );
+    renderSection();
+    await userEvent.setup().click(await screen.findByText('Marked as not right'));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show more marked details' }));
+    expect(await screen.findByText('Marked detail')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Marked detail/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more marked details' })).not.toBeInTheDocument();
+  });
+
   it('groups details as People, Places, Events and Keepsakes', async () => {
     useNodes(makeList([keepsake, place, event, person]));
     renderSection();

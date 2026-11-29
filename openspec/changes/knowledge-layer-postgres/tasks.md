@@ -109,6 +109,15 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## Workflow follow-up
 
+### PR #177 Copilot review fixes (2026-11-29)
+
+- [x] Resolve AI traversal's subject node within the requested legacy for both inferred and explicit person IDs; regression seeds an older node for the same person in another legacy.
+- [x] Paginate the "Marked as not right" group and keep it reachable when the current page's identity claims are filtered out; component and browser regressions cover reaching the later page and withdrawing a mark.
+- [x] Remove authored stories' knowledge during account deletion after deleting the user's marks; PostgreSQL regression confirms unmarked orphans disappear while another member's marked claim survives.
+- [x] Return a nonzero backfill exit code for partial or complete batch failures; cover success, partial failure and complete failure.
+- [x] Validation: `just validate-all`, 247 related backend tests, 33 knowledge frontend tests, `openspec validate knowledge-layer-postgres`, and `git diff --check` passed.
+- [x] Compose verification: 45 graph-context and ownership tests passed inside core-api against isolated PostgreSQL database `mosaic_pr177_review`; Playwright against the Compose frontend at port 5173 passed all four People & Places flows (API responses mocked), including filtered-first-page pagination and withdrawal. This does not replace the outstanding staging/production rollout checks above.
+
 - Archive the change with `/opsx:archive` after merge so the two new specs land in `openspec/specs/`.
 - The final Neptune snapshots lapse on the schedule in issue #173; nothing here depends on them.
 - Next change in the sequence from ADR 0003: World API foundation (snapshot with incremental sync, app state, change log and SSE, generated SDK).

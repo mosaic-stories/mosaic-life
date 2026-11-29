@@ -21,6 +21,7 @@ from ..observability.metrics import (
     GRAPH_CONTEXT_RESULTS,
 )
 from ..models.legacy import Legacy
+from ..models.knowledge_graph import KgNode
 from ..schemas.retrieval import ChunkResult
 from ..services.retrieval import retrieve_context
 from .circuit_breaker import CircuitBreaker
@@ -201,12 +202,28 @@ class GraphContextService:
                     person_id = person_id or await self._subject_person_id(
                         db, legacy_id
                     )
+                    # A person may be the subject of multiple legacies. Give
+                    # traversal the entity id belonging to this legacy.
+                    subject_id = UUID(person_id)
+                    node_id = await db.scalar(
+                        select(KgNode.id)
+                        .where(
+                            KgNode.legacy_id == legacy_id,
+                            (KgNode.person_id == subject_id)
+                            | (KgNode.id == subject_id),
+                            KgNode.merged_into_id.is_(None),
+                        )
+                        .order_by(KgNode.created_at, KgNode.id)
+                        .limit(1)
+                    )
+                    if not isinstance(node_id, UUID):
+                        raise ValueError("No knowledge subject in the requested legacy")
                     traversal_config = self._get_traversal_config(persona_type)
                     graph_results = await asyncio.wait_for(
                         self._graph_traversal.traverse(
                             self._graph_adapter,
                             intent,
-                            person_id,
+                            str(node_id),
                             str(legacy_id),
                             traversal_config,
                         ),

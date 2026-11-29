@@ -35,7 +35,7 @@ from ..schemas.session import SessionListResponse, SessionResponse
 from ..schemas.stats import UserStatsResponse
 from .activity import clear_user_activity
 from .email import send_data_export_email
-from .knowledge import ClaimNotFound, recalculate_claim_status
+from .knowledge import ClaimNotFound, recalculate_claim_status, remove_story_knowledge
 
 logger = logging.getLogger(__name__)
 
@@ -472,6 +472,14 @@ async def delete_user_account(
             .where(KgClaim.asserted_by_user_id == user_id)
             .values(asserted_by_user_id=None)
         )
+
+        story_ids = (
+            (await db.execute(select(Story.id).where(Story.author_id == user_id)))
+            .scalars()
+            .all()
+        )
+        for story_id in story_ids:
+            await remove_story_knowledge(db, story_id)
 
         await db.delete(user)
         await db.flush()
