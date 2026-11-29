@@ -9,12 +9,12 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 2. Knowledge write service (PR 2)
 
-- [ ] 2.1 Create `app/services/knowledge.py` with name normalization and `claim_key` helpers; verify unit tests show names differing only by case or spacing produce the same key
-- [ ] 2.2 Implement the per-story replace operation (D6): ensure the legacy's subject entity exists, upsert entities and claims by key, replace that story's evidence rows, apply the orphan rule from D4, stamp `knowledge_extracted_at`, all in one transaction; verify with tests that a second story naming the same person adds evidence and no entity
-- [ ] 2.3 Implement confirm, dispute and withdraw with status recalculation in the same transaction (D4); verify with a table-driven test covering every combination of standing marks
-- [ ] 2.4 Add the spans, metrics and log events named in design.md Observability; verify a test asserts the counters increment
-- [ ] 2.5 Add lifecycle tests: running the replace twice changes nothing; an upsert never alters the status of a claim that has marks; an orphaned claim without marks is deleted and one with marks is kept
-- [ ] 2.6 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 2.1 Create `app/services/knowledge.py` with name normalization and `claim_key` helpers; verify unit tests show names differing only by case or spacing produce the same key
+- [x] 2.2 Implement the per-story replace operation (D6): ensure the legacy's subject entity exists, upsert entities and claims by key, replace that story's evidence rows, apply the orphan rule from D4, stamp `knowledge_extracted_at`, all in one transaction; verify with tests that a second story naming the same person adds evidence and no entity
+- [x] 2.3 Implement confirm, dispute and withdraw with status recalculation in the same transaction (D4); verify with a table-driven test covering every combination of standing marks
+- [x] 2.4 Add the spans, metrics and log events named in design.md Observability; verify a test asserts the counters increment
+- [x] 2.5 Add lifecycle tests: running the replace twice changes nothing; an upsert never alters the status of a claim that has marks; an orphaned claim without marks is deleted and one with marks is kept
+- [x] 2.6 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 3. Extraction writes claims (PR 3)
 
