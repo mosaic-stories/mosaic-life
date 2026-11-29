@@ -53,6 +53,10 @@ function crowd(prefix: string, count: number, claim: Partial<WorldClaim> = {}) {
   });
 }
 
+// Paging is client-side, so these tests render more than a page (50) of cards;
+// that takes several seconds on CI runners.
+const PAGING_TIMEOUT_MS = 20_000;
+
 describe('KnowledgeSection', () => {
   it.each([false, true])('pages marked details on the client even when the first page is filtered (%s)', async (filtered) => {
     const marked = makeEntity({ id: 'marked-node', name: 'Marked detail' }, [
@@ -70,7 +74,7 @@ describe('KnowledgeSection', () => {
     expect(await screen.findByText('Marked detail')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Marked detail/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show more marked details' })).not.toBeInTheDocument();
-  });
+  }, PAGING_TIMEOUT_MS);
 
   it('groups details as People, Places, Events and Keepsakes', async () => {
     useNodes(makeWorld([keepsake, place, event, person]));
@@ -162,7 +166,7 @@ describe('KnowledgeSection', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument(),
     );
-  });
+  }, PAGING_TIMEOUT_MS);
 
   it('renders an actions slot for each detail when provided', async () => {
     useNodes(makeWorld([person]));
