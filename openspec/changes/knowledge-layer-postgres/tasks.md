@@ -51,18 +51,18 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 7. Read API (PR 7)
 
-- [ ] 7.1 Add Pydantic schemas for entity, claim, provenance, evidence and the caller's own mark (D5); verify schema unit tests
-- [ ] 7.2 Implement the list and detail queries with membership check, the confirmed-only rule for members below `advocate` (per Q3), evidence visibility through `visible_stories_criteria` (D3), and cursor pagination; verify query tests against seeded rows
-- [ ] 7.3 Add `GET /nodes` and `GET /nodes/{node_id}` under the namespace chosen in Q4, tagged experimental in OpenAPI, and register the router; verify the endpoints appear in the generated OpenAPI document
-- [ ] 7.4 Add the visibility test matrix from the `legacy-knowledge` spec: claim from a `personal` story, mixed evidence, another author's draft, `admirer` sees confirmed only, non-member refused; verify every scenario passes
-- [ ] 7.5 Regenerate the published OpenAPI document with `just docs-generate-openapi`; verify the new paths are present
-- [ ] 7.6 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 7.1 Add Pydantic schemas for entity, claim, provenance, evidence and the caller's own mark (D5); verify schema unit tests
+- [x] 7.2 Implement the list and detail queries with membership check, the confirmed-only rule for members below `advocate` (per Q3), evidence visibility through `visible_stories_criteria` (D3), and cursor pagination; verify query tests against seeded rows
+- [x] 7.3 Add `GET /nodes` and `GET /nodes/{node_id}` under the namespace chosen in Q4, tagged experimental in OpenAPI, and register the router; verify the endpoints appear in the generated OpenAPI document
+- [x] 7.4 Add the visibility test matrix from the `legacy-knowledge` spec: claim from a `personal` story, mixed evidence, another author's draft, `admirer` sees confirmed only, non-member refused; verify every scenario passes
+- [x] 7.5 Regenerate the published OpenAPI document with `just docs-generate-openapi`; verify the new paths are present
+- [x] 7.6 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 8. Review API (PR 8)
 
-- [ ] 8.1 Add `POST /claims/{claim_id}/confirm`, `/dispute` and `/withdraw` with the role rule from Q2, returning the claim after the mark is applied; verify repeated identical requests leave one mark
-- [ ] 8.2 Add tests from the `legacy-knowledge` spec: confirm, change a mark, withdraw, `admirer` refused, and a claim the caller cannot see answers as not found; verify every scenario passes
-- [ ] 8.3 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 8.1 Add `POST /claims/{claim_id}/confirm`, `/dispute` and `/withdraw` with the role rule from Q2, returning the claim after the mark is applied; verify repeated identical requests leave one mark
+- [x] 8.2 Add tests from the `legacy-knowledge` spec: confirm, change a mark, withdraw, `admirer` refused, and a claim the caller cannot see answers as not found; verify every scenario passes
+- [x] 8.3 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 9. Ownership: export and deletion (PR 9)
 
