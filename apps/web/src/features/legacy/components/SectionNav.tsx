@@ -1,7 +1,7 @@
-import { BookOpen, Image, Link2, Sparkles, Users, MessageSquare } from 'lucide-react';
+import { BookOpen, Image, Link2, Sparkles, Users, MessageSquare, MapPin } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
-export type SectionId = 'stories' | 'media' | 'links' | 'ai';
+export type SectionId = 'stories' | 'media' | 'links' | 'details' | 'ai';
 
 interface TabDef {
   id: SectionId;
@@ -13,6 +13,7 @@ const tabs: TabDef[] = [
   { id: 'stories', label: 'Stories', icon: BookOpen },
   { id: 'media', label: 'Media Gallery', icon: Image },
   { id: 'links', label: 'Linked Legacies', icon: Link2 },
+  { id: 'details', label: 'People & Places', icon: MapPin },
   { id: 'ai', label: 'AI Chat', icon: Sparkles },
 ];
 
@@ -20,6 +21,8 @@ export interface SectionNavProps {
   activeSection: SectionId;
   onSectionChange: (section: SectionId) => void;
   showAIChat?: boolean;
+  /** Members only: the gathered People & Places section. */
+  showDetails?: boolean;
   storyCount?: number;
   memberCount?: number;
   creatorName?: string | null;
@@ -32,6 +35,7 @@ export default function SectionNav({
   activeSection,
   onSectionChange,
   showAIChat = true,
+  showDetails = false,
   storyCount,
   memberCount,
   creatorName,
@@ -39,7 +43,9 @@ export default function SectionNav({
   creatorIsCurrentUser,
   onMembersClick,
 }: SectionNavProps) {
-  const visibleTabs = showAIChat ? tabs : tabs.filter((tab) => tab.id !== 'ai');
+  const visibleTabs = tabs.filter(
+    (tab) => (tab.id !== 'ai' || showAIChat) && (tab.id !== 'details' || showDetails),
+  );
 
   return (
     <nav className="bg-white border-b sticky top-0 z-30">

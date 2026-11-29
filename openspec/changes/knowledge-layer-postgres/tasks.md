@@ -80,21 +80,21 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 11. Web: gathered details section (PR 11)
 
-- [ ] 11.1 Create `apps/web/src/features/knowledge/` with a typed API client for the read endpoints and TanStack Query hooks keyed by legacy and filters; verify hook tests with mocked responses
-- [ ] 11.2 Add the new tab (id `details`, label per Q5) to `SectionNav.tsx`, shown only to members, and render the section in `LegacyProfile.tsx` including `?tab=details`; verify the existing `LegacyProfile` and `SectionNav` tests still pass and a new test covers the tab
-- [ ] 11.3 Build the section: details grouped as People, Places, Events and Keepsakes; each with name, relationship note, provenance label and links to its source stories; loading, error and empty states using the copy table in design.md; verify component tests for grouping, labels and the empty state
-- [ ] 11.4 Delete the unused `features/evolve-workspace/hooks/useGraphContext.ts` and `api/graphContext.ts`; verify the typecheck passes and the Evolve Workspace tests are unaffected
-- [ ] 11.5 Add a test asserting the rendered section contains none of the words `claim`, `dispute` or `entity`, and no progress meter or score; verify it passes
-- [ ] 11.6 Gate: `just validate-frontend` and `npm run test` pass
+- [x] 11.1 Create `apps/web/src/features/knowledge/` with a typed API client for the read endpoints and TanStack Query hooks keyed by legacy and filters; verify hook tests with mocked responses
+- [x] 11.2 Add the new tab (id `details`, label per Q5) to `SectionNav.tsx`, shown only to members, and render the section in `LegacyProfile.tsx` including `?tab=details`; verify the existing `LegacyProfile` and `SectionNav` tests still pass and a new test covers the tab
+- [x] 11.3 Build the section: details grouped as People, Places, Events and Keepsakes; each with name, relationship note, provenance label and links to its source stories; loading, error and empty states using the copy table in design.md; verify component tests for grouping, labels and the empty state
+- [x] 11.4 Delete the unused `features/evolve-workspace/hooks/useGraphContext.ts` and `api/graphContext.ts`; verify the typecheck passes and the Evolve Workspace tests are unaffected
+- [x] 11.5 Add a test asserting the rendered section contains none of the words `claim`, `dispute` or `entity`, and no progress meter or score; verify it passes
+- [x] 11.6 Gate: `just validate-frontend` and `npm run test` pass
 
 ## 12. Web: review actions (PR 12)
 
-- [ ] 12.1 Add the review mutations with optimistic update, rollback on failure with a retry message, and undo; verify tests for success, failure and undo
-- [ ] 12.2 Add the collapsed "Marked as not right" group with a control to withdraw the mark; verify a test that a detail moves there and back
-- [ ] 12.3 Hide review controls when the API reports the member cannot review; verify a test for the read-only view
-- [ ] 12.4 Make every control keyboard-operable with a label naming the detail it applies to; verify with Testing Library role and name queries
-- [ ] 12.5 Add a Playwright test: a member marks a detail as right, marks another as not right, undoes one; an `admirer` sees confirmed details and no controls; verify `npm run test:e2e` passes
-- [ ] 12.6 Gate: `just validate-frontend` and `npm run test` pass
+- [x] 12.1 Add the review mutations with optimistic update, rollback on failure with a retry message, and undo; verify tests for success, failure and undo
+- [x] 12.2 Add the collapsed "Marked as not right" group with a control to withdraw the mark; verify a test that a detail moves there and back
+- [x] 12.3 Hide review controls when the API reports the member cannot review; verify a test for the read-only view
+- [x] 12.4 Make every control keyboard-operable with a label naming the detail it applies to; verify with Testing Library role and name queries
+- [x] 12.5 Add a Playwright test: a member marks a detail as right, marks another as not right, undoes one; an `admirer` sees confirmed details and no controls; verify `npm run test:e2e` passes
+- [x] 12.6 Gate: `just validate-frontend` and `npm run test` pass
 
 ## 13. Rollout and verification in the running stack
 

@@ -85,8 +85,12 @@ vi.mock('./ProfileHeader', () => ({
 }));
 
 vi.mock('./SectionNav', () => ({
-  default: (props: { showAIChat?: boolean }) => (
-    <div data-testid="section-nav" data-show-ai-chat={String(props.showAIChat)} />
+  default: (props: { showAIChat?: boolean; showDetails?: boolean }) => (
+    <div
+      data-testid="section-nav"
+      data-show-ai-chat={String(props.showAIChat)}
+      data-show-details={String(props.showDetails)}
+    />
   ),
 }));
 
@@ -106,6 +110,10 @@ vi.mock('./MediaSection', () => ({
 
 vi.mock('./AISection', () => ({
   default: () => <div data-testid="ai-section" />,
+}));
+
+vi.mock('@/features/knowledge/components/KnowledgeSection', () => ({
+  default: () => <div data-testid="details-section" />,
 }));
 
 vi.mock('./DeleteLegacyDialog', () => ({
@@ -197,6 +205,37 @@ describe('LegacyProfile', () => {
     expect(screen.getByTestId('section-nav')).toHaveAttribute('data-show-ai-chat', 'false');
     expect(screen.getByTestId('stories-section')).toBeInTheDocument();
     expect(screen.queryByTestId('ai-section')).not.toBeInTheDocument();
+  });
+
+  it('renders the People & Places section for members via ?tab=details', () => {
+    mocks.searchParams = new URLSearchParams('tab=details');
+
+    render(<LegacyProfile legacyId="legacy-1" />);
+
+    expect(screen.getByTestId('section-nav')).toHaveAttribute('data-show-details', 'true');
+    expect(screen.getByTestId('details-section')).toBeInTheDocument();
+    expect(screen.queryByTestId('stories-section')).not.toBeInTheDocument();
+  });
+
+  it('hides People & Places for non-members even when the URL requests it', () => {
+    mocks.searchParams = new URLSearchParams('tab=details');
+    mocks.authUser = {
+      id: 'viewer-1',
+      name: 'Viewer',
+      email: 'viewer@example.com',
+      avatar_url: null,
+    };
+    mocks.legacy = {
+      ...mocks.legacy,
+      created_by: 'creator-1',
+      members: [],
+    };
+
+    render(<LegacyProfile legacyId="legacy-1" />);
+
+    expect(screen.getByTestId('section-nav')).toHaveAttribute('data-show-details', 'false');
+    expect(screen.getByTestId('stories-section')).toBeInTheDocument();
+    expect(screen.queryByTestId('details-section')).not.toBeInTheDocument();
   });
 
   it('renders profile header and sidebar', () => {

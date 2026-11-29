@@ -19,6 +19,7 @@ import type { SectionId } from './SectionNav';
 import StoriesSection from './StoriesSection';
 import MediaSection from './MediaSection';
 import AISection from './AISection';
+import KnowledgeSection from '@/features/knowledge/components/KnowledgeSection';
 import DeleteLegacyDialog from './DeleteLegacyDialog';
 import LegacyLinkPanel from '@/features/legacy-link/components/LegacyLinkPanel';
 import LegacySidebar from './LegacySidebar';
@@ -33,9 +34,11 @@ interface LegacyProfileProps {
 function resolveActiveSection(
   requestedSection: SectionId | null,
   canAccessAI: boolean,
+  canViewDetails: boolean,
 ): SectionId {
   if (!requestedSection) return 'stories';
   if (requestedSection === 'ai' && !canAccessAI) return 'stories';
+  if (requestedSection === 'details' && !canViewDetails) return 'stories';
   return requestedSection;
 }
 
@@ -51,7 +54,7 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
   const promptSeedMode: PromptSeedMode = searchParams.get('seed') === 'story_prompt'
     ? 'story_prompt'
     : undefined;
-  const [activeSection, setActiveSection] = useState<SectionId>(() => resolveActiveSection(tabParam, false));
+  const [activeSection, setActiveSection] = useState<SectionId>(() => resolveActiveSection(tabParam, false, false));
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showMemberDrawer, setShowMemberDrawer] = useState(false);
   const [showAccessRequestDialog, setShowAccessRequestDialog] = useState(false);
@@ -77,14 +80,15 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
   const currentUserRole = currentUserMember?.role || 'admirer';
   const isMember = !!currentUserMember;
   const canAccessAI = isMember;
+  const canViewDetails = isMember;
   const canManageLegacy = currentUserRole === 'creator';
   const canInviteMembers = isMember && currentUserRole !== 'admirer';
   const canRequestAccess = !!authUser && !isMember && legacy?.visibility === 'public';
   const _memberProfileQuery = useMemberProfile(legacyId, { enabled: isMember });
 
   useEffect(() => {
-    setActiveSection(resolveActiveSection(tabParam, canAccessAI));
-  }, [tabParam, canAccessAI]);
+    setActiveSection(resolveActiveSection(tabParam, canAccessAI, canViewDetails));
+  }, [tabParam, canAccessAI, canViewDetails]);
 
   const handleAddStory = useCallback(() => {
     navigate(`/legacy/${legacyId}/story/new`);
@@ -201,6 +205,7 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
         activeSection={activeSection}
         onSectionChange={setActiveSection}
         showAIChat={canAccessAI}
+        showDetails={canViewDetails}
         storyCount={storyCount}
         memberCount={memberCount}
         creatorName={legacy.creator_name}
@@ -238,6 +243,14 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
               backgroundImageId={legacy.background_image_id}
               isAuthenticated={!!user}
               canUploadMedia={isMember}
+            />
+          )}
+
+          {activeSection === 'details' && canViewDetails && (
+            <KnowledgeSection
+              legacyId={legacyId}
+              canAddStory={isMember}
+              onAddStory={handleAddStory}
             />
           )}
 
