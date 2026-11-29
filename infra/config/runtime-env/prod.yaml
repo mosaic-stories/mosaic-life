@@ -26,8 +26,8 @@ coreApi:
     # Lean overrides
     AI_LLM_PROVIDER: bedrock
     AI_EMBEDDING_PROVIDER: bedrock
-    GRAPH_AUGMENTATION_ENABLED: "false"
-    KNOWLEDGE_EXTRACTION_ENABLED: "false"
+    GRAPH_AUGMENTATION_ENABLED: "true"
+    KNOWLEDGE_EXTRACTION_ENABLED: "true"
     RUN_MIGRATIONS_ON_START: "false"
 
 web:
