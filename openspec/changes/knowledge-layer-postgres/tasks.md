@@ -2,10 +2,10 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 1. Schema and models (PR 1)
 
-- [ ] 1.1 Add SQLAlchemy models `KgNode`, `KgClaim`, `KgClaimEvidence`, `KgClaimVote` (design D1) in `app/models/knowledge_graph.py`, add `Story.knowledge_extracted_at`, and register the models in `app/models/__init__.py`; verify `just typecheck-backend` passes
-- [ ] 1.2 Write the Alembic revision: four tables with check constraints, foreign keys with the cascades in D1, the partial unique index on `(legacy_id, type, name_key)`, indexes on `legacy_id`, `subject_node_id`, `object_node_id` and `story_id`, the `stories.knowledge_extracted_at` column, and the `kg_edges` view; verify `alembic upgrade head`, `downgrade -1`, `upgrade head` round-trips cleanly on the compose database
-- [ ] 1.3 Add database tests: a duplicate `name_key` in one legacy is rejected, an invalid status is rejected, a second mark by the same member on one claim is rejected, and deleting a legacy or a story removes the dependent rows; verify the tests pass
-- [ ] 1.4 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 1.1 Add SQLAlchemy models `KgNode`, `KgClaim`, `KgClaimEvidence`, `KgClaimVote` (design D1) in `app/models/knowledge_graph.py`, add `Story.knowledge_extracted_at`, and register the models in `app/models/__init__.py`; verify `just typecheck-backend` passes
+- [x] 1.2 Write the Alembic revision: four tables with check constraints, foreign keys with the cascades in D1, the partial unique index on `(legacy_id, type, name_key)`, indexes on `legacy_id`, `subject_node_id`, `object_node_id` and `story_id`, the `stories.knowledge_extracted_at` column, and the `kg_edges` view; verify `alembic upgrade head`, `downgrade -1`, `upgrade head` round-trips cleanly on the compose database
+- [x] 1.3 Add database tests: a duplicate `name_key` in one legacy is rejected, an invalid status is rejected, a second mark by the same member on one claim is rejected, and deleting a legacy or a story removes the dependent rows; verify the tests pass
+- [x] 1.4 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 2. Knowledge write service (PR 2)
 
