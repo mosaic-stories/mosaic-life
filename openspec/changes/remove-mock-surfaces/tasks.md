@@ -4,11 +4,11 @@
 
 ## 2. Remove Community (one PR; about 30 lines changed, 950 deleted)
 
-- [ ] 2.1 Delete `apps/web/src/features/community/`, the `community` route and its lazy import in `routes/index.tsx`, and the Community entry in `lib/navigation.ts`. Update `lib/navigation.test.ts` and `components/navigation/BottomTabBar.test.tsx` for two sections, and add a router test that `/community` resolves to home for a signed-in member and for a visitor. Verify with those Vitest files.
-- [ ] 2.2 Remove the Community section from How It Works: `pages/HowItWorks/CommunitySection.tsx`, its use in `index.tsx`, and `CommunityGuideline`, `ExampleCommunity` and `exampleCommunities` in `howItWorksData.ts`. Remove the Digital Twin as well: its `personaDetails` entry, and the "Use The Digital Twin" row and the closing tip's mention in `AIPersonasSection.tsx` (reword the tip so it still reads as a sentence). Add a page test asserting no community section, member counts or "Digital Twin" text render. Verify with that test.
-- [ ] 2.3 Remove the Community and Explore Legacies links from `components/Footer.tsx` and add a footer test asserting both are absent. Verify with that test.
-- [ ] 2.4 Drop `/community` from the sitemap page list and the robots `Allow` lines in `services/core-api/app/routes/seo.py`, and change `tests/routes/test_seo.py` to assert it is absent from both. Verify with `uv run pytest tests/routes/test_seo.py` and `just validate-backend`.
-- [ ] 2.5 Search `apps/web/src` and `services/core-api/app` for remaining references to the removed feature and confirm only ordinary prose uses of the word remain. Verify with `just validate-all` and `npm run test`.
+- [x] 2.1 Delete `apps/web/src/features/community/`, the `community` route and its lazy import in `routes/index.tsx`, and the Community entry in `lib/navigation.ts`. Update `lib/navigation.test.ts` and `components/navigation/BottomTabBar.test.tsx` for two sections, and add a router test that `/community` resolves to home for a signed-in member and for a visitor. Verify with those Vitest files.
+- [x] 2.2 Remove the Community section from How It Works: `pages/HowItWorks/CommunitySection.tsx`, its use in `index.tsx`, and `CommunityGuideline`, `ExampleCommunity` and `exampleCommunities` in `howItWorksData.ts`. Remove the Digital Twin as well: its `personaDetails` entry, and the "Use The Digital Twin" row and the closing tip's mention in `AIPersonasSection.tsx` (reword the tip so it still reads as a sentence). Add a page test asserting no community section, member counts or "Digital Twin" text render. Verify with that test.
+- [x] 2.3 Remove the Community and Explore Legacies links from `components/Footer.tsx` and add a footer test asserting both are absent. Verify with that test.
+- [x] 2.4 Drop `/community` from the sitemap page list and the robots `Allow` lines in `services/core-api/app/routes/seo.py`, and change `tests/routes/test_seo.py` to assert it is absent from both. Verify with `uv run pytest tests/routes/test_seo.py` and `just validate-backend`.
+- [x] 2.5 Search `apps/web/src` and `services/core-api/app` for remaining references to the removed feature and confirm only ordinary prose uses of the word remain. Verify with `just validate-all` and `npm run test`.
 
 ## 3. Remove Explore and Personal, reshape navigation (one PR; about 250 lines changed, 160 deleted)
 
@@ -31,6 +31,16 @@
 ## 6. End-to-end verification
 
 - [ ] 6.1 Drive the running compose stack and record here what was observed. Signed out: `/community` and `/explore/legacies` show the public home page; How It Works and the footer do not mention Community; `/sitemap.xml` and `/robots.txt` do not list `/community`; the home page still lists public legacies. Signed in at desktop width: the header shows one My Mosaic link, the sidebar lists five destinations, the link returns to Overview from a legacy page, and `/community`, `/explore/people` and `/my/personal` land on Overview. Signed in at 375 px: the bottom bar shows five items and each opens its page. With a legacy that has uploaded media: favorite a photo, open it from Overview favorites and from recent activity, and open `/legacy/{id}/gallery` directly; each shows that legacy's real Media section.
+
+## Validation evidence: group 2, 2026-11-29
+
+- `just validate-all`: backend Ruff, format and MyPy passed; frontend ESLint and TypeScript passed.
+- `npm run test` in `apps/web`: 96 files, 577 tests passed. `uv run pytest tests/routes/test_seo.py`: 6 passed.
+- New tests: `routes/retiredRoutes.test.tsx` (`/community` resolves to Overview for a member and to the public home page for a visitor), `pages/HowItWorks/HowItWorks.test.tsx`, `components/Footer.test.tsx`, and `test_robots_txt_omits_community`. `routes/index.tsx` now exports `routes` so the router can be tested with a memory router.
+- Reference sweep: no hits in `services/core-api/app`. In `apps/web/src` the remaining hits are ordinary prose, the new absence assertions, and the unreachable `SearchBar.tsx` / `MyLegacies.tsx` and Explore stubs that groups 3 and 5 delete.
+- Running compose stack, signed out: `http://localhost:5173/community` lands on `/` with the public home page and its Explore Legacies grid; How It Works shows no Community section, member counts or Digital Twin, and lists three personas under "Three Unique Conversation Styles"; the footer's Platform column holds only Create a Legacy and How It Works. After restarting `core-api` (it was serving stale source), `/robots.txt` and `/sitemap.xml` on `localhost:8080` no longer mention `/community`.
+- Not driven in the running app: the signed-in redirect to Overview (covered by the router test; part of task 6.1).
+- Beyond the task text: `AppHeader.test.tsx` had one assertion that expected a Community button; it now asserts its absence. The persona heading count changed from "Four" to "Three".
 
 ## Workflow follow-up
 

@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate, useParams } from 'react-router-dom';
+import type { RouteObject } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 import RootLayout from './RootLayout';
 import ProtectedRoute from './ProtectedRoute';
@@ -14,7 +15,6 @@ const StoriesPage = lazy(() => import('@/pages/StoriesPage'));
 const ConnectionsPage = lazy(() => import('@/pages/ConnectionsPage'));
 const About = lazy(() => import('@/pages/About'));
 const HowItWorks = lazy(() => import('@/pages/HowItWorks'));
-const Community = lazy(() => import('@/features/community/components/Community'));
 const LegacyProfile = lazy(() => import('@/features/legacy/components/LegacyProfile'));
 const StoryReadPage = lazy(() => import('@/features/story/components/StoryReadPage'));
 const StoryEditPage = lazy(() => import('@/features/story/components/StoryEditPage'));
@@ -83,7 +83,7 @@ function WithStoryProps({ Component }: { Component: React.ComponentType<{ legacy
   return <Component legacyId={legacyId || ''} storyId={storyId} />;
 }
 
-export const router = createBrowserRouter([
+export const routes: RouteObject[] = [
   {
     path: '/',
     element: <RootLayout />,
@@ -101,10 +101,6 @@ export const router = createBrowserRouter([
       {
         path: 'how-it-works',
         element: <LazyPage><HowItWorks /></LazyPage>,
-      },
-      {
-        path: 'community',
-        element: <LazyPage><Community /></LazyPage>,
       },
       {
         path: 'terms',
@@ -282,4 +278,6 @@ export const router = createBrowserRouter([
       },
     ],
   },
-]);
+];
+
+export const router = createBrowserRouter(routes);

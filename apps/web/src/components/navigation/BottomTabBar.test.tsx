@@ -4,11 +4,12 @@ import { MemoryRouter } from 'react-router-dom';
 import BottomTabBar from './BottomTabBar';
 
 describe('BottomTabBar', () => {
-  it('renders all 3 section tabs', () => {
+  it('renders both section tabs and no Community tab', () => {
     render(<MemoryRouter><BottomTabBar /></MemoryRouter>);
+    expect(screen.getAllByRole('button')).toHaveLength(2);
     expect(screen.getByRole('button', { name: /my mosaic/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /explore/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /community/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /community/i })).not.toBeInTheDocument();
   });
 
   it('highlights the active section', () => {

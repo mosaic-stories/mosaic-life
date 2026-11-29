@@ -72,7 +72,7 @@ describe('AppHeader navigation', () => {
     renderWithProviders(<AppHeader />);
     expect(screen.getByRole('button', { name: /my mosaic/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /explore/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /community/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /community/i })).not.toBeInTheDocument();
   });
 
   it('does NOT show section switcher when logged out', () => {
