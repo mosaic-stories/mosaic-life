@@ -225,7 +225,7 @@ Apps read the knowledge layer through `/api/world/v1` (snapshot, incremental syn
 
 - **Change log.** `world_heads` and `world_changes` record what changed per legacy. Any write path that can change what a member sees of a legacy (stories, claims, entities, membership, names, app state) must call `note_change` (or `note_story_fanout` for stories) next to the write, before the commit. The test tripwire (`tests/world_tripwire.py`) fails a commit that touches tracked models without it; bulk statements bypass it and need direct tests.
 - **App state** lives in `app_registrations` and `app_state`. It never references or writes `kg_*` tables.
-- `WORLD_EVENTS_ENABLED` turns the SSE endpoint on (503 when off). It is `false` in `infra/config/runtime-env/` for staging and prod until enabled there.
+- `WORLD_EVENTS_ENABLED` turns the SSE endpoint on (503 when off). It is `true` in `infra/config/runtime-env/` for staging and prod; set it to `"false"` to stop streams without a code change.
 - The contract is `contracts/world-v1.openapi.json` and the client types are `apps/web/src/sdk/world/schema.d.ts`. After changing a World route, run `just world-openapi` then `just world-sdk`; CI (`world-contract`) fails on drift. Only `apps/web/src/sdk/world/` may name a `/api/world` path.
 
 ### Documentation Development

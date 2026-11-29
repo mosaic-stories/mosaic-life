@@ -6,6 +6,7 @@ on:
     paths:
       - 'infra/cdk/**'
       - 'infra/config/runtime-env/**'
+      - '.github/workflows/cdk-deploy.yml'
   workflow_dispatch:
     inputs:
       environment:
@@ -27,6 +28,13 @@ jobs:
     permissions:
       id-token: write  # For OIDC
       contents: read
+    # Same group as build-push.yml `deploy-ecs`, so a CDK deploy and a release
+    # to the same environment never overlap. Either order is then correct:
+    # CDK first reads the image tag that is running; a release first records
+    # its new tag in SSM before it releases the group.
+    concurrency:
+      group: ecs-deploy-${{ ((github.event_name == 'workflow_dispatch' && inputs.environment == 'prod') || (github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'prod' || 'staging' }}
+      cancel-in-progress: false
     outputs:
       environment: ${{ steps.env.outputs.environment }}
       guardrail-id: ${{ steps.outputs.outputs.guardrail-id }}
@@ -45,8 +53,17 @@ jobs:
           else
             ENVIRONMENT="staging"
           fi
+          # Each branch deploys only its own environment's stacks. Shared stacks
+          # (RDS, ECS shared, ALB logs) and MosaicLifeStack (VPC, prod resources)
+          # go with prod, so a develop merge never changes prod.
+          if [ "${ENVIRONMENT}" == "prod" ]; then
+            STACKS="MosaicLifeStack MosaicAlbAccessLogsStack MosaicRdsStack MosaicEcsRuntimeStack-shared MosaicEcsRuntimeStack-prod"
+          else
+            STACKS="MosaicStagingResourcesStack MosaicEcsRuntimeStack-staging"
+          fi
           echo "environment=${ENVIRONMENT}" >> $GITHUB_OUTPUT
-          echo "Deploying to: ${ENVIRONMENT}"
+          echo "stacks=${STACKS}" >> $GITHUB_OUTPUT
+          echo "Deploying to: ${ENVIRONMENT} (${STACKS})"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -74,7 +91,7 @@ jobs:
       - name: CDK Deploy
         run: |
           cd infra/cdk
-          npx cdk deploy --all \
+          npx cdk deploy --exclusively ${{ steps.env.outputs.stacks }} \
             -c environment=${{ steps.env.outputs.environment }} \
             --require-approval never \
             --outputs-file cdk-outputs.json
