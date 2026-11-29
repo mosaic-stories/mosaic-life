@@ -98,12 +98,12 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 13. Rollout and verification in the running stack
 
-- [ ] 13.1 In the compose stack, write a story naming a person and a place, then open the new section; record that both details appear, labelled as suggested, with the story as their source
-- [ ] 13.2 As a second member, confirm that details from the first member's `personal` story do not appear and no count reveals them
-- [ ] 13.3 Mark a detail as not right, start an AI conversation about the legacy, and confirm from the trace that the claim did not contribute; save the story again and confirm the detail stays marked
-- [ ] 13.4 Delete the story and confirm its details are gone; request a data export and confirm the `knowledge` section is present
-- [ ] 13.5 Run the backfill locally as a dry run, for real, then again; record the counts and confirm the second run changes nothing
-- [ ] 13.6 Confirm `/readyz` is healthy and all of the above works with only PostgreSQL and object storage running
+- [x] 13.1 In the compose stack, write a story naming a person and a place, then open the new section; record that both details appear, labelled as suggested, with the story as their source
+- [x] 13.2 As a second member, confirm that details from the first member's `personal` story do not appear and no count reveals them
+- [x] 13.3 Mark a detail as not right, start an AI conversation about the legacy, and confirm from the trace that the claim did not contribute; save the story again and confirm the detail stays marked
+- [x] 13.4 Delete the story and confirm its details are gone; request a data export and confirm the `knowledge` section is present
+- [x] 13.5 Run the backfill locally as a dry run, for real, then again; record the counts and confirm the second run changes nothing
+- [x] 13.6 Confirm `/readyz` is healthy and all of the above works with only PostgreSQL and object storage running
 - [ ] 13.7 Staging: set `KNOWLEDGE_EXTRACTION_ENABLED` to true, run the backfill, set `GRAPH_AUGMENTATION_ENABLED` to true, repeat 13.1 and 13.3, and record RDS CPU and freeable memory during the backfill
 - [ ] 13.8 Production, with the owner's go-ahead: enable gathering, run the backfill as a one-off ECS task, have the owner review the result in the web app, then enable `GRAPH_AUGMENTATION_ENABLED` per Q6; record what was observed
 
