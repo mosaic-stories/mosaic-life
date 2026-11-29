@@ -40,6 +40,7 @@ from .story_access import (
     require_story_write_access,
     visible_stories_criteria,
 )
+from .knowledge import remove_story_knowledge
 from .story_version import create_version as create_story_version
 from .story_version import get_draft_version, mint_version_at_boundary
 
@@ -1568,6 +1569,10 @@ async def delete_story(
         )
 
     story_title = story.title
+
+    # Withdraw the story from the knowledge layer first (orphan rule, D4),
+    # then delete it; one transaction so neither happens without the other.
+    await remove_story_knowledge(db, story_id)
 
     # Delete story (associations will cascade)
     await db.delete(story)

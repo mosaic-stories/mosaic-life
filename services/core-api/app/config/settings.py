@@ -166,21 +166,16 @@ class Settings(BaseModel):
     # Internal API token for CronJob endpoints (cleanup, etc.)
     internal_api_token: str | None = os.getenv("INTERNAL_API_TOKEN")
 
-    # Neptune / Graph Database
-    neptune_host: str | None = os.getenv("NEPTUNE_HOST")
-    neptune_port: int = int(os.getenv("NEPTUNE_PORT", "8182"))
-    neptune_region: str = os.getenv("NEPTUNE_REGION", "us-east-1")
-    neptune_iam_auth: bool = _as_bool(os.getenv("NEPTUNE_IAM_AUTH"), False)
-    neptune_env_prefix: str = os.getenv("NEPTUNE_ENV_PREFIX", "local")
+    # Knowledge layer (PostgreSQL kg_* tables)
     graph_augmentation_enabled: bool = _as_bool(
         os.getenv("GRAPH_AUGMENTATION_ENABLED"), True
     )
-
-    # Local graph database (TinkerPop Gremlin Server) — used when NEPTUNE_HOST
-    # is not set.  Inside Docker Compose the service name is "neptune-local"
-    # on port 8182; on the host machine use "localhost:18182".
-    local_graph_host: str = os.getenv("LOCAL_GRAPH_HOST", "localhost")
-    local_graph_port: int = int(os.getenv("LOCAL_GRAPH_PORT", "18182"))
+    # Gather people/places/events/objects from saved stories into the knowledge
+    # layer (kg_* tables). Independent of graph_augmentation_enabled, which
+    # governs whether AI context reads the result.
+    knowledge_extraction_enabled: bool = _as_bool(
+        os.getenv("KNOWLEDGE_EXTRACTION_ENABLED"), True
+    )
 
     # Intent analysis model (lightweight, fast)
     intent_analysis_model_id: str = os.getenv(

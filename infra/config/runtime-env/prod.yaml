@@ -27,6 +27,7 @@ coreApi:
     AI_LLM_PROVIDER: bedrock
     AI_EMBEDDING_PROVIDER: bedrock
     GRAPH_AUGMENTATION_ENABLED: "false"
+    KNOWLEDGE_EXTRACTION_ENABLED: "false"
     RUN_MIGRATIONS_ON_START: "false"
 
 web:

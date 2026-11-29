@@ -19,6 +19,7 @@ from app.models.associations import ConversationLegacy, StoryLegacy
 from app.models.story import Story
 from app.models.story_evolution import StoryEvolutionSession
 from app.models.story_version import StoryVersion
+from app.services.knowledge import remove_story_knowledge
 from app.services.story_access import require_story_write_access
 from app.services.story_version import (
     mint_version_at_boundary,
@@ -539,6 +540,7 @@ async def discard_active_session(
     story_deleted = False
     if story is not None and story.status == "draft":
         # Draft stories are deleted entirely — they were never published
+        await remove_story_knowledge(db, story.id)
         await db.delete(story)
         story_deleted = True
     else:

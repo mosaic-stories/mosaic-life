@@ -18,11 +18,11 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 3. Extraction writes claims (PR 3)
 
-- [ ] 3.1 Add the `KNOWLEDGE_EXTRACTION_ENABLED` setting (default true), add it to `REQUIRED_CORE_API_ENV` in `infra/cdk/lib/config/runtime-env.ts`, and set it to `"false"` in `infra/config/runtime-env/{prod,staging}.yaml`; verify `npx cdk synth` succeeds
-- [ ] 3.2 Change step 6 of `index_story_chunks` in `app/services/ingestion.py` to gate on the new flag and call the replace operation, mapping extraction output to predicates and evidence roles as in D1; delete `_sync_entities_to_graph`; verify an integration test with a stubbed extractor shows the expected entities, claims and evidence
-- [ ] 3.3 Make story deletion apply the orphan rule for the story's legacy after evidence rows cascade; verify a test shows an entity evidenced only by the deleted story is gone and one with other evidence remains
-- [ ] 3.4 Add tests: an extractor failure leaves indexing successful and writes nothing; the flag set to false writes nothing
-- [ ] 3.5 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 3.1 Add the `KNOWLEDGE_EXTRACTION_ENABLED` setting (default true), add it to `REQUIRED_CORE_API_ENV` in `infra/cdk/lib/config/runtime-env.ts`, and set it to `"false"` in `infra/config/runtime-env/{prod,staging}.yaml`; verify `npx cdk synth` succeeds
+- [x] 3.2 Change step 6 of `index_story_chunks` in `app/services/ingestion.py` to gate on the new flag and call the replace operation, mapping extraction output to predicates and evidence roles as in D1; delete `_sync_entities_to_graph`; verify an integration test with a stubbed extractor shows the expected entities, claims and evidence
+- [x] 3.3 Make story deletion apply the orphan rule for the story's legacy after evidence rows cascade; verify a test shows an entity evidenced only by the deleted story is gone and one with other evidence remains
+- [x] 3.4 Add tests: an extractor failure leaves indexing successful and writes nothing; the flag set to false writes nothing
+- [x] 3.5 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 4. Read interface for AI context (PR 4)
 

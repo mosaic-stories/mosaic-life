@@ -11,23 +11,28 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
-from ..models.legacy import Legacy
+from ..models.associations import StoryLegacy
 from ..models.knowledge import KnowledgeAuditLog
 from ..providers.registry import get_provider_registry
 from .chunking import chunk_story
 
-from .graph_sync import (
-    categorize_relationship,
-    classify_story_person_edge,
-    normalize_person_id,
+from .graph_sync import classify_story_person_edge
+from .knowledge import (
+    EntityMention,
+    RelationshipMention,
+    StoryKnowledge,
+    relationship_predicate,
+    replace_story_knowledge,
 )
 
 if TYPE_CHECKING:
-    from ..adapters.graph_adapter import GraphAdapter
     from .entity_extraction import ExtractedEntities
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.ingestion")
+
+# Entities the extractor is less sure of than this are dropped.
+_MIN_ENTITY_CONFIDENCE = 0.7
 
 
 async def index_story_chunks(
@@ -131,50 +136,22 @@ async def index_story_chunks(
             },
         )
 
-        # 6. Best-effort entity extraction for graph database
+        # 6. Best-effort knowledge extraction (people, places, events, objects)
         try:
             settings = get_settings()
-            if settings.graph_augmentation_enabled:
-                registry = get_provider_registry()
-                graph_adapter = registry.get_graph_adapter()
-                if graph_adapter:
-                    legacy_result = await db.execute(
-                        select(Legacy).where(Legacy.id == legacy_id)
-                    )
-                    legacy = legacy_result.scalar_one_or_none()
-                    if legacy is None:
-                        logger.warning(
-                            "ingestion.legacy_missing_for_graph_sync",
-                            extra={
-                                "legacy_id": str(legacy_id),
-                                "story_id": str(story_id),
-                            },
-                        )
-                        return chunk_count
-
-                    from .entity_extraction import EntityExtractionService
-
-                    llm_provider = registry.get_llm_provider()
-                    extraction_service = EntityExtractionService(
-                        llm_provider=llm_provider,
-                        model_id=settings.entity_extraction_model_id,
-                    )
-                    entities = await extraction_service.extract_entities(content)
-                    filtered = entities.filter_by_confidence(0.7)
-
-                    # Sync extracted entities to graph
-                    await _sync_entities_to_graph(
-                        graph_adapter,
-                        story_id,
-                        legacy_id,
-                        filtered,
-                        story_title=story_title,
-                        author_id=author_id,
-                        legacy_person_id=str(legacy.person_id),
-                        legacy_person_name=legacy.name,
-                    )
+            if settings.knowledge_extraction_enabled:
+                await _extract_story_knowledge(
+                    db,
+                    story_id=story_id,
+                    content=content,
+                    fallback_legacy_id=legacy_id,
+                    story_title=story_title,
+                    model_id=settings.entity_extraction_model_id,
+                )
         except Exception as exc:
-            # Entity extraction is best-effort — never block ingestion
+            # Extraction is best-effort: never block or fail indexing, and a
+            # failed run writes nothing (the story is left unstamped so the
+            # backfill picks it up).
             logger.warning(
                 "ingestion.entity_extraction_failed",
                 extra={"story_id": str(story_id), "error": str(exc)},
@@ -220,179 +197,106 @@ async def log_deletion_audit(
     )
 
 
-async def _sync_entities_to_graph(
-    graph_adapter: GraphAdapter,
-    story_id: UUID,
-    legacy_id: UUID,
-    entities: ExtractedEntities,
+async def _extract_story_knowledge(
+    db: AsyncSession,
     *,
-    story_title: str = "",
-    author_id: UUID | None = None,
-    legacy_person_id: str | None = None,
-    legacy_person_name: str | None = None,
+    story_id: UUID,
+    content: str,
+    fallback_legacy_id: UUID,
+    story_title: str,
+    model_id: str,
 ) -> None:
-    """Sync extracted entities to the graph database."""
-    with tracer.start_as_current_span("entity_extraction.sync_graph") as span:
-        span.set_attribute("story_id", str(story_id))
-        sid = str(story_id)
+    """Extract entities once, then record them for every legacy of the story.
 
-        await graph_adapter.clear_story_entity_relationships(sid)
+    Extraction errors propagate (``raise_on_error``) so a provider outage is
+    never mistaken for "this story names nobody", which would erase the
+    story's earlier evidence.
+    """
+    from .entity_extraction import EntityExtractionService
 
-        # Upsert the Story node itself — must exist before creating edges
-        await graph_adapter.upsert_node(
-            "Story",
-            sid,
-            {"legacy_id": str(legacy_id)},
+    llm_provider = get_provider_registry().get_llm_provider()
+    extraction_service = EntityExtractionService(
+        llm_provider=llm_provider, model_id=model_id
+    )
+    entities = await extraction_service.extract_entities(content, raise_on_error=True)
+    knowledge = _to_story_knowledge(
+        entities.filter_by_confidence(_MIN_ENTITY_CONFIDENCE),
+        story_title=story_title,
+        model_id=model_id,
+    )
+
+    legacy_ids = list(
+        (
+            await db.execute(
+                select(StoryLegacy.legacy_id)
+                .where(StoryLegacy.story_id == story_id)
+                .order_by(StoryLegacy.position, StoryLegacy.legacy_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not legacy_ids:
+        legacy_ids = [fallback_legacy_id]
+
+    # Claims are legacy-scoped, so replace once per legacy; each call is its
+    # own transaction and stamps the story, also when nothing was found.
+    for lid in legacy_ids:
+        await replace_story_knowledge(
+            db, story_id=story_id, legacy_id=lid, knowledge=knowledge
         )
 
-        for place in entities.places:
-            place_id = f"place-{place.name.lower().replace(' ', '-')}-{legacy_id}"
-            await graph_adapter.upsert_node(
-                "Place",
-                place_id,
-                {"name": place.name, "type": place.type, "location": place.location},
-            )
-            await graph_adapter.create_relationship(
-                "Story",
-                sid,
-                "TOOK_PLACE_AT",
-                "Place",
-                place_id,
-            )
 
-        for event in entities.events:
-            event_id = f"event-{event.name.lower().replace(' ', '-')}-{legacy_id}"
-            await graph_adapter.upsert_node(
-                "Event",
-                event_id,
-                {"name": event.name, "type": event.type, "date": event.date},
-            )
-            await graph_adapter.create_relationship(
-                "Story",
-                sid,
-                "REFERENCES",
-                "Event",
-                event_id,
-            )
+def _to_story_knowledge(
+    entities: ExtractedEntities, *, story_title: str, model_id: str
+) -> StoryKnowledge:
+    """Map extractor output to knowledge-service mentions (design D1)."""
+    mentions: list[EntityMention] = []
 
-        for obj in entities.objects:
-            obj_id = f"object-{obj.name.lower().replace(' ', '-')}-{legacy_id}"
-            await graph_adapter.upsert_node(
-                "Object",
-                obj_id,
-                {"name": obj.name, "type": obj.type, "description": obj.context},
+    for person in entities.people:
+        edge = classify_story_person_edge(person.name, story_title, person.confidence)
+        context = person.context.strip()
+        mentions.append(
+            EntityMention(
+                type="person",
+                name=person.name,
+                role="about" if edge == "WRITTEN_ABOUT" else "mentions",
+                confidence=person.confidence,
+                relationship=(
+                    RelationshipMention(relationship_predicate(context), context)
+                    if context
+                    else None
+                ),
             )
-            await graph_adapter.create_relationship(
-                "Story",
-                sid,
-                "REFERENCES",
-                "Object",
-                obj_id,
-            )
-
-        # --- Person nodes and Story→Person edges ---
-        lid = str(legacy_id)
-
-        if legacy_person_id:
-            legacy_person_props: dict[str, object] = {
-                "legacy_id": lid,
-                "source": "declared",
-            }
-            if legacy_person_name:
-                legacy_person_props["name"] = legacy_person_name
-            await graph_adapter.upsert_node(
-                "Person",
-                legacy_person_id,
-                legacy_person_props,
-            )
-
-        for person in entities.people:
-            person_id = normalize_person_id(person.name, lid)
-            await graph_adapter.upsert_node(
-                "Person",
-                person_id,
-                {
-                    "name": person.name,
-                    "legacy_id": lid,
-                    "source": "extracted",
-                },
-            )
-
-            edge_type = classify_story_person_edge(
-                person.name, story_title, person.confidence
-            )
-            await graph_adapter.create_relationship(
-                "Story",
-                sid,
-                edge_type,
-                "Person",
-                person_id,
-                properties={"confidence": person.confidence},
-            )
-
-            # Infer Person→Person relationship from extraction context
-            if legacy_person_id and person.context:
-                rel_label = categorize_relationship(person.context)
-                await graph_adapter.replace_relationship(
-                    "Person",
-                    person_id,
-                    ["FAMILY_OF", "WORKED_WITH", "FRIENDS_WITH", "KNEW"],
-                    "Person",
-                    legacy_person_id,
-                    new_rel_type=rel_label,
-                    properties={
-                        "relationship_type": person.context,
-                        "source": "extracted",
-                        "story_id": sid,
-                    },
-                )
-
-        # --- AUTHORED_BY edge ---
-        if author_id:
-            author_node_id = f"user-{author_id}"
-            await graph_adapter.upsert_node(
-                "Person",
-                author_node_id,
-                {"user_id": str(author_id), "is_user": "true", "source": "declared"},
-            )
-            await graph_adapter.create_relationship(
-                "Story",
-                sid,
-                "AUTHORED_BY",
-                "Person",
-                author_node_id,
-            )
-
-        nodes_upserted = (
-            1
-            + len(entities.places)
-            + len(entities.events)
-            + len(entities.objects)
-            + len(entities.people)
-            + (1 if legacy_person_id else 0)
-            + (1 if author_id else 0)
         )
-        inferred_relationship_count = sum(
-            1 for person in entities.people if legacy_person_id and person.context
+    for place in entities.places:
+        mentions.append(
+            EntityMention(
+                type="place",
+                name=place.name,
+                role="set_at",
+                confidence=place.confidence,
+                attrs={"place_type": place.type, "location": place.location},
+            )
         )
-        edges_created = (
-            len(entities.places)
-            + len(entities.events)
-            + len(entities.objects)
-            + len(entities.people)
-            + inferred_relationship_count
-            + (1 if author_id else 0)
+    for event in entities.events:
+        mentions.append(
+            EntityMention(
+                type="event",
+                name=event.name,
+                role="references",
+                confidence=event.confidence,
+                attrs={"event_type": event.type, "date": event.date},
+            )
         )
-        span.set_attribute("nodes_upserted", nodes_upserted)
-        span.set_attribute("edges_created", edges_created)
-
-        logger.info(
-            "ingestion.entities_synced",
-            extra={
-                "story_id": str(story_id),
-                "places": len(entities.places),
-                "events": len(entities.events),
-                "objects": len(entities.objects),
-                "people": len(entities.people),
-            },
+    for obj in entities.objects:
+        mentions.append(
+            EntityMention(
+                type="object",
+                name=obj.name,
+                role="references",
+                confidence=obj.confidence,
+                attrs={"object_type": obj.type, "description": obj.context},
+            )
         )
+    return StoryKnowledge(entities=mentions, model_id=model_id)

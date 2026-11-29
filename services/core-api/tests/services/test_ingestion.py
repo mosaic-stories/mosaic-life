@@ -1,20 +1,22 @@
 """Tests for ingestion service."""
 
-from contextlib import contextmanager
+import json
+from collections.abc import Sequence
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.ai import AIProviderError
 from app.adapters.storytelling import PostgresVectorStoreAdapter
+from app.models.associations import StoryLegacy
+from app.models.knowledge_graph import KgClaim, KgClaimEvidence, KgNode
 from app.models.legacy import Legacy
 from app.models.story import Story
 from app.models.user import User
-from app.services.entity_extraction import ExtractedEntities, ExtractedEntity
 from app.services.ingestion import (
-    _sync_entities_to_graph,
     index_story_chunks,
     log_deletion_audit,
 )
@@ -194,63 +196,6 @@ class TestIndexStoryChunks:
         assert audit_log.user_id == test_user.id
         assert audit_log.chunk_count == 1
 
-    @pytest.mark.asyncio
-    async def test_graph_sync_uses_canonical_legacy_person_id(
-        self,
-        db_session: AsyncSession,
-        test_user: User,
-        test_legacy: Legacy,
-        test_story: Story,
-    ) -> None:
-        graph_adapter = AsyncMock()
-        llm_provider = AsyncMock()
-        llm_provider.stream_generate = Mock(
-            return_value=_async_iter(
-                [
-                    '{"people": [{"name": "Uncle Jim", "context": "uncle", "confidence": 0.9}], '
-                    '"places": [], "events": [], "objects": [], "time_references": []}'
-                ]
-            )
-        )
-
-        with patch("app.services.ingestion.get_settings") as mock_settings:
-            mock_settings.return_value.graph_augmentation_enabled = True
-            mock_settings.return_value.entity_extraction_model_id = "test-model"
-
-            with patch("app.services.ingestion.get_provider_registry") as mock_registry:
-                _mock_ingestion_registry(
-                    mock_registry,
-                    embedding_vectors=[[0.1] * 1024],
-                )
-                mock_registry.return_value.get_graph_adapter.return_value = (
-                    graph_adapter
-                )
-                mock_registry.return_value.get_llm_provider.return_value = llm_provider
-
-                await index_story_chunks(
-                    db=db_session,
-                    story_id=test_story.id,
-                    content="Story about Uncle Jim.",
-                    legacy_id=test_legacy.id,
-                    visibility=test_story.visibility,
-                    author_id=test_user.id,
-                    story_title=test_story.title,
-                )
-
-        legacy = (
-            await db_session.execute(select(Legacy).where(Legacy.id == test_legacy.id))
-        ).scalar_one()
-
-        graph_adapter.upsert_node.assert_any_await(
-            "Person",
-            str(legacy.person_id),
-            {
-                "legacy_id": str(test_legacy.id),
-                "source": "declared",
-                "name": legacy.name,
-            },
-        )
-
 
 class TestLogDeletionAudit:
     """Tests for deletion audit logging."""
@@ -292,190 +237,333 @@ class TestLogDeletionAudit:
         assert audit_log.details.get("deletion_source") == "user_request"
 
 
-class TestSyncEntitiesToGraph:
-    """Tests for graph entity syncing."""
-
-    @pytest.mark.asyncio
-    async def test_sync_entities_to_graph_clears_existing_story_relationships(
-        self,
-    ) -> None:
-        graph_adapter = AsyncMock()
-        story_id = uuid4()
-        entities = ExtractedEntities(
-            people=[],
-            places=[ExtractedEntity(name="Chicago", type="city", location="Illinois")],
-            events=[],
-            objects=[],
-        )
-
-        await _sync_entities_to_graph(
-            graph_adapter=graph_adapter,
-            story_id=story_id,
-            legacy_id=uuid4(),
-            entities=entities,
-        )
-
-        graph_adapter.clear_story_entity_relationships.assert_awaited_once_with(
-            str(story_id)
-        )
-
-    @pytest.mark.asyncio
-    async def test_sync_entities_to_graph_counts_story_node_in_span_attributes(
-        self,
-    ) -> None:
-        """Telemetry should include the upserted Story node in node counts."""
-        graph_adapter = AsyncMock()
-        span = Mock()
-
-        @contextmanager
-        def _span_context():
-            yield span
-
-        entities = ExtractedEntities(
-            people=[],
-            places=[
-                ExtractedEntity(name="Chicago", type="city", location="Illinois"),
-            ],
-            events=[
-                ExtractedEntity(name="Graduation", type="milestone", date="1999"),
-            ],
-            objects=[
-                ExtractedEntity(
-                    name="Watch", type="artifact", context="Gifted on retirement"
-                ),
-            ],
-        )
-
-        with patch(
-            "app.services.ingestion.tracer.start_as_current_span",
-            return_value=_span_context(),
-        ):
-            await _sync_entities_to_graph(
-                graph_adapter=graph_adapter,
-                story_id=uuid4(),
-                legacy_id=uuid4(),
-                entities=entities,
-            )
-
-        span.set_attribute.assert_any_call("nodes_upserted", 4)
-        span.set_attribute.assert_any_call("edges_created", 3)
-
-        span.set_attribute.assert_any_call("nodes_upserted", 4)
-        span.set_attribute.assert_any_call("edges_created", 3)
+_EXTRACTION = {
+    "people": [
+        {"name": "Uncle Jim", "context": "uncle", "confidence": 0.8},
+        {"name": "Sarah", "context": "", "confidence": 0.95},
+        {"name": "Vague Pal", "context": "friend", "confidence": 0.5},
+    ],
+    "places": [
+        {"name": "Chicago", "type": "city", "location": "IL", "confidence": 0.9}
+    ],
+    "events": [
+        {"name": "Graduation", "type": "education", "date": "1999", "confidence": 0.8}
+    ],
+    "objects": [{"name": "Pocket Watch", "type": "heirloom", "confidence": 0.75}],
+    "time_references": [],
+}
 
 
-class TestSyncEntitiesToGraphPersons:
-    """Test person entity sync to graph."""
+def _llm_returning(payload: dict[str, object]) -> AsyncMock:
+    llm = AsyncMock()
+    llm.stream_generate = Mock(
+        side_effect=lambda **_: _async_iter([json.dumps(payload)])
+    )
+    return llm
 
-    @pytest.mark.asyncio
-    async def test_creates_person_nodes_and_edges(self) -> None:
-        """Extracted people create Person nodes and Story→Person edges."""
-        graph = AsyncMock()
-        story_id = uuid4()
-        legacy_id = uuid4()
-        author_id = uuid4()
 
-        entities = ExtractedEntities(
-            people=[
-                ExtractedEntity(name="Uncle Jim", context="uncle", confidence=0.8),
-                ExtractedEntity(name="Sarah", context="friend", confidence=0.95),
-            ],
-        )
+def _failing_llm() -> AsyncMock:
+    async def _boom(**_: object):
+        raise AIProviderError("model unavailable", code="unavailable")
+        yield ""  # pragma: no cover - makes this an async generator
 
-        await _sync_entities_to_graph(
-            graph,
-            story_id,
-            legacy_id,
-            entities,
+    llm = AsyncMock()
+    llm.stream_generate = Mock(side_effect=lambda **_: _boom())
+    return llm
+
+
+async def _index(
+    db: AsyncSession,
+    story: Story,
+    legacy: Legacy,
+    user: User,
+    llm: AsyncMock,
+    *,
+    enabled: bool = True,
+) -> int:
+    with (
+        patch("app.services.ingestion.get_settings") as mock_settings,
+        patch("app.services.ingestion.get_provider_registry") as mock_registry,
+    ):
+        mock_settings.return_value.knowledge_extraction_enabled = enabled
+        mock_settings.return_value.entity_extraction_model_id = "test-model"
+        _mock_ingestion_registry(mock_registry, embedding_vectors=[[0.1] * 1024])
+        mock_registry.return_value.get_llm_provider.return_value = llm
+        return await index_story_chunks(
+            db=db,
+            story_id=story.id,
+            content="Story about Uncle Jim and Sarah in Chicago.",
+            legacy_id=legacy.id,
+            visibility=story.visibility,
+            author_id=user.id,
             story_title="Remembering Sarah",
-            author_id=author_id,
-            legacy_person_id="person-123",
-            legacy_person_name="Grandma Rose",
         )
 
-        # Should upsert Person nodes for both extracted people
-        person_calls = [
-            c for c in graph.upsert_node.call_args_list if c.args[0] == "Person"
-        ]
-        assert len(person_calls) == 4  # legacy subject + 2 extracted + 1 author
 
-        # Should create edges
-        rel_calls = [
-            c
-            for c in graph.create_relationship.call_args_list
-            if c.args[0] == "Story" and c.args[3] == "Person"
-        ]
-        rel_types = [c.args[2] for c in rel_calls]
-        assert "MENTIONS" in rel_types
-        assert "WRITTEN_ABOUT" in rel_types
-        assert "AUTHORED_BY" in rel_types
+async def _count(db: AsyncSession, model: type) -> int:
+    return (await db.execute(select(func.count()).select_from(model))).scalar_one()
+
+
+class TestKnowledgeExtraction:
+    """Step 6 of indexing writes entities, claims and evidence."""
 
     @pytest.mark.asyncio
-    async def test_infers_person_to_person_relationship(self) -> None:
-        """Extraction context 'uncle' creates FAMILY_OF edge."""
-        graph = AsyncMock()
-        story_id = uuid4()
-        legacy_id = uuid4()
-
-        entities = ExtractedEntities(
-            people=[
-                ExtractedEntity(name="Uncle Jim", context="uncle", confidence=0.8),
-            ],
+    async def test_extraction_writes_entities_claims_and_evidence(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        chunks = await _index(
+            db_session, test_story, test_legacy, test_user, _llm_returning(_EXTRACTION)
         )
+        assert chunks == 1
 
-        await _sync_entities_to_graph(
-            graph,
-            story_id,
-            legacy_id,
-            entities,
-            story_title="A story",
-            author_id=uuid4(),
-            legacy_person_id="person-123",
-            legacy_person_name="Grandma Rose",
-        )
+        nodes = {
+            n.name: n for n in (await db_session.execute(select(KgNode))).scalars()
+        }
+        # Subject + Uncle Jim, Sarah, Chicago, Graduation, Pocket Watch.
+        # "Vague Pal" is under the 0.7 confidence floor.
+        assert set(nodes) == {
+            test_legacy.name,
+            "Uncle Jim",
+            "Sarah",
+            "Chicago",
+            "Graduation",
+            "Pocket Watch",
+        }
+        assert nodes["Chicago"].type == "place"
+        assert nodes["Graduation"].type == "event"
+        assert nodes["Pocket Watch"].type == "object"
 
-        graph.replace_relationship.assert_awaited_once_with(
-            "Person",
-            "person-uncle-jim-" + str(legacy_id),
-            ["FAMILY_OF", "WORKED_WITH", "FRIENDS_WITH", "KNEW"],
-            "Person",
-            "person-123",
-            new_rel_type="FAMILY_OF",
-            properties={
-                "relationship_type": "uncle",
-                "source": "extracted",
-                "story_id": str(story_id),
-            },
+        claims = list((await db_session.execute(select(KgClaim))).scalars())
+        by_pred = {(c.subject_node_id, c.predicate): c for c in claims}
+        # Five identity claims plus one relationship claim (Uncle Jim only).
+        assert len(claims) == 6
+        rel = by_pred[(nodes["Uncle Jim"].id, "family_of")]
+        assert rel.object_node_id == nodes[test_legacy.name].id
+        assert rel.qualifier == "uncle"
+        assert rel.status == "proposed"
+        assert rel.model_id == "test-model"
+        assert rel.source_kind == "extraction"
+
+        roles = {
+            nid: by_pred[(nid, "is_a")]
+            for nid in (nodes[n].id for n in ("Uncle Jim", "Sarah", "Chicago"))
+        }
+        evidence = {
+            e.claim_id: e
+            for e in (await db_session.execute(select(KgClaimEvidence))).scalars()
+        }
+        assert {e.story_id for e in evidence.values()} == {test_story.id}
+        # Sarah is in the title and 0.95 confident -> about; Jim -> mentions.
+        assert evidence[by_pred[(nodes["Sarah"].id, "is_a")].id].role == "about"
+        assert evidence[by_pred[(nodes["Uncle Jim"].id, "is_a")].id].role == "mentions"
+        assert evidence[roles[nodes["Chicago"].id].id].role == "set_at"
+        assert (
+            evidence[by_pred[(nodes["Graduation"].id, "is_a")].id].role == "references"
         )
+        assert (
+            evidence[by_pred[(nodes["Pocket Watch"].id, "is_a")].id].role
+            == "references"
+        )
+        assert evidence[by_pred[(nodes["Sarah"].id, "is_a")].id].confidence == 0.95
+
+        await db_session.refresh(test_story)
+        assert test_story.knowledge_extracted_at is not None
 
     @pytest.mark.asyncio
-    async def test_person_relationship_counts_include_inferred_edges(self) -> None:
-        graph = AsyncMock()
-        span = Mock()
+    async def test_reindexing_is_idempotent(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        llm = _llm_returning(_EXTRACTION)
+        await _index(db_session, test_story, test_legacy, test_user, llm)
+        counts = [
+            await _count(db_session, m) for m in (KgNode, KgClaim, KgClaimEvidence)
+        ]
 
-        @contextmanager
-        def _span_context():
-            yield span
+        await _index(db_session, test_story, test_legacy, test_user, llm)
 
-        with patch(
-            "app.services.ingestion.tracer.start_as_current_span",
-            return_value=_span_context(),
-        ):
-            await _sync_entities_to_graph(
-                graph_adapter=graph,
-                story_id=uuid4(),
-                legacy_id=uuid4(),
-                entities=ExtractedEntities(
-                    people=[
-                        ExtractedEntity(
-                            name="Uncle Jim", context="uncle", confidence=0.8
-                        )
-                    ]
-                ),
-                legacy_person_id="person-123",
+        assert counts == [
+            await _count(db_session, m) for m in (KgNode, KgClaim, KgClaimEvidence)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_records_knowledge_for_every_legacy_of_the_story(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_legacy_2: Legacy,
+        test_story: Story,
+    ) -> None:
+        db_session.add(
+            StoryLegacy(
+                story_id=test_story.id,
+                legacy_id=test_legacy_2.id,
+                role="secondary",
+                position=1,
             )
+        )
+        await db_session.commit()
 
-        span.set_attribute.assert_any_call("edges_created", 2)
+        await _index(
+            db_session, test_story, test_legacy, test_user, _llm_returning(_EXTRACTION)
+        )
+
+        legacy_ids: Sequence[object] = (
+            (await db_session.execute(select(KgClaim.legacy_id).distinct()))
+            .scalars()
+            .all()
+        )
+        assert set(legacy_ids) == {test_legacy.id, test_legacy_2.id}
+        # Same person, one entity per legacy.
+        jims = (
+            (await db_session.execute(select(KgNode).where(KgNode.name == "Uncle Jim")))
+            .scalars()
+            .all()
+        )
+        assert {n.legacy_id for n in jims} == {test_legacy.id, test_legacy_2.id}
+
+    @pytest.mark.asyncio
+    async def test_story_naming_nobody_is_stamped_and_clears_old_evidence(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        await _index(
+            db_session, test_story, test_legacy, test_user, _llm_returning(_EXTRACTION)
+        )
+        empty = {k: [] for k in _EXTRACTION}
+
+        await _index(
+            db_session, test_story, test_legacy, test_user, _llm_returning(empty)
+        )
+
+        assert await _count(db_session, KgClaimEvidence) == 0
+        assert await _count(db_session, KgClaim) == 0
+        await db_session.refresh(test_story)
+        assert test_story.knowledge_extracted_at is not None
+
+    @pytest.mark.asyncio
+    async def test_extractor_failure_keeps_indexing_and_writes_nothing(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        chunks = await _index(
+            db_session, test_story, test_legacy, test_user, _failing_llm()
+        )
+
+        assert chunks == 1
+        assert await count_chunks_for_story(db_session, test_story.id) == 1
+        assert await _count(db_session, KgNode) == 0
+        assert await _count(db_session, KgClaim) == 0
+        assert await _count(db_session, KgClaimEvidence) == 0
+        await db_session.refresh(test_story)
+        assert test_story.knowledge_extracted_at is None
+
+    @pytest.mark.asyncio
+    async def test_extractor_failure_does_not_erase_earlier_knowledge(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        await _index(
+            db_session, test_story, test_legacy, test_user, _llm_returning(_EXTRACTION)
+        )
+        before = [
+            await _count(db_session, m) for m in (KgNode, KgClaim, KgClaimEvidence)
+        ]
+
+        await _index(db_session, test_story, test_legacy, test_user, _failing_llm())
+
+        assert before == [
+            await _count(db_session, m) for m in (KgNode, KgClaim, KgClaimEvidence)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_unparseable_extractor_output_writes_nothing(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        llm = AsyncMock()
+        llm.stream_generate = Mock(side_effect=lambda **_: _async_iter(["not json"]))
+
+        chunks = await _index(db_session, test_story, test_legacy, test_user, llm)
+
+        assert chunks == 1
+        assert await _count(db_session, KgClaim) == 0
+        await db_session.refresh(test_story)
+        assert test_story.knowledge_extracted_at is None
+
+    @pytest.mark.asyncio
+    async def test_flag_off_writes_nothing_and_skips_the_model(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        llm = _llm_returning(_EXTRACTION)
+
+        chunks = await _index(
+            db_session, test_story, test_legacy, test_user, llm, enabled=False
+        )
+
+        assert chunks == 1
+        llm.stream_generate.assert_not_called()
+        assert await _count(db_session, KgNode) == 0
+        assert await _count(db_session, KgClaim) == 0
+        assert await _count(db_session, KgClaimEvidence) == 0
+        await db_session.refresh(test_story)
+        assert test_story.knowledge_extracted_at is None
+
+    @pytest.mark.asyncio
+    async def test_graph_augmentation_flag_no_longer_gates_extraction(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        with (
+            patch("app.services.ingestion.get_settings") as mock_settings,
+            patch("app.services.ingestion.get_provider_registry") as mock_registry,
+        ):
+            mock_settings.return_value.graph_augmentation_enabled = False
+            mock_settings.return_value.knowledge_extraction_enabled = True
+            mock_settings.return_value.entity_extraction_model_id = "test-model"
+            _mock_ingestion_registry(mock_registry, embedding_vectors=[[0.1] * 1024])
+            mock_registry.return_value.get_llm_provider.return_value = _llm_returning(
+                _EXTRACTION
+            )
+            await index_story_chunks(
+                db=db_session,
+                story_id=test_story.id,
+                content="Story about Uncle Jim.",
+                legacy_id=test_legacy.id,
+                visibility=test_story.visibility,
+                author_id=test_user.id,
+            )
+            # Ingestion never reaches for a graph adapter any more.
+            mock_registry.return_value.get_graph_adapter.assert_not_called()
+
+        assert await _count(db_session, KgClaim) > 0
 
 
 async def _async_iter(chunks: list[str]):
