@@ -1,5 +1,7 @@
 # Mosaic Life Platform Direction Brief
 
+> **Note (2026-11-28):** This brief is kept as the original statement of intent. Parts of it were overtaken by events: Neptune was deleted ([ADR 0002](../../adr/0002-lean-ecs-runtime-with-eks-return-path.md)) and PostgreSQL is now the knowledge store. See [Corrections to the Brief](../../adr/0003-postgres-knowledge-store.md#corrections-to-the-brief) in ADR 0003 before relying on its graph assumptions.
+
 Oct 20, 2026 · @Joe Hewitt
 
 ## Purpose

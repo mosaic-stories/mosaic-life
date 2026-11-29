@@ -1,4 +1,3 @@
-import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
@@ -19,8 +18,6 @@ export interface CoreApiPermissionsProps {
   backupBucket: s3.IBucket;
   /** Bedrock guardrail ARN for ApplyGuardrail. */
   guardrailArn: string;
-  /** Graph backend; 'neptune' adds the Neptune data-plane statements. */
-  graph?: string;
   /** Allow GetSecretValue on `mosaic/{env}/*`. Default true. */
   includeSecretsRead?: boolean;
   /** Verified SES identity (domain). Default `mosaiclife.me`. */
@@ -31,7 +28,7 @@ const BEDROCK_REGIONS = ['us-east-1', 'us-east-2', 'us-west-2'];
 
 /** Non-S3 policy statements (S3 uses bucket grants so the actions track CDK). */
 export function coreApiStatements(props: CoreApiPermissionsProps): iam.PolicyStatement[] {
-  const { environment, account, region, guardrailArn, graph } = props;
+  const { environment, account, region, guardrailArn } = props;
   const sesIdentity = props.sesIdentity ?? 'mosaiclife.me';
 
   const statements: iam.PolicyStatement[] = [
@@ -79,30 +76,6 @@ export function coreApiStatements(props: CoreApiPermissionsProps): iam.PolicySta
         effect: iam.Effect.ALLOW,
         actions: ['secretsmanager:GetSecretValue'],
         resources: [`arn:aws:secretsmanager:${region}:${account}:secret:mosaic/${environment}/*`],
-      }),
-    );
-  }
-
-  if (graph === 'neptune') {
-    const neptuneArn = cdk.Fn.importValue('mosaic-neptune-data-plane-resource-arn');
-    statements.push(
-      new iam.PolicyStatement({
-        sid: 'AllowNeptuneConnect',
-        effect: iam.Effect.ALLOW,
-        actions: ['neptune-db:connect'],
-        resources: [neptuneArn],
-      }),
-      new iam.PolicyStatement({
-        sid: 'AllowNeptuneOpenCypherQueries',
-        effect: iam.Effect.ALLOW,
-        actions: [
-          'neptune-db:ReadDataViaQuery',
-          'neptune-db:WriteDataViaQuery',
-          'neptune-db:DeleteDataViaQuery',
-          'neptune-db:GetQueryStatus',
-        ],
-        resources: [neptuneArn],
-        conditions: { StringEquals: { 'neptune-db:QueryLanguage': 'OpenCypher' } },
       }),
     );
   }

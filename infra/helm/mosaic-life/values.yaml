@@ -234,33 +234,6 @@ coreApi:
           name: database-credentials
           key: DB_URL
 
-    # Neptune Graph Database
-    - name: NEPTUNE_HOST
-      valueFrom:
-        secretKeyRef:
-          name: neptune-connection
-          key: host
-    - name: NEPTUNE_PORT
-      valueFrom:
-        secretKeyRef:
-          name: neptune-connection
-          key: port
-    - name: NEPTUNE_REGION
-      valueFrom:
-        secretKeyRef:
-          name: neptune-connection
-          key: region
-    - name: NEPTUNE_IAM_AUTH
-      valueFrom:
-        secretKeyRef:
-          name: neptune-connection
-          key: iam_auth
-    - name: NEPTUNE_ENV_PREFIX
-      valueFrom:
-        secretKeyRef:
-          name: neptune-connection
-          key: env_prefix
-
     # LiteLLM AI Proxy
     - name: LITELLM_BASE_URL
       value: "http://litellm.aiservices.svc.cluster.local:4000"
@@ -420,12 +393,10 @@ externalSecrets:
     # Optional: set to AWS Secrets Manager path containing {token: "<shared secret>"}
     secretKey: ""
     property: "token"
-  neptune:
-    secretKey: "mosaic/prod/neptune/connection"
   litellm:
     # Optional: set to AWS Secrets Manager path containing {api_key: "<virtual key>"}
     secretKey: ""
 
-# Entity Backfill Job (one-time graph population)
+# Entity Backfill Job (one-time knowledge-layer population; dormant, see infra/LEAN-RUNTIME.md for the ECS path)
 entityBackfill:
   enabled: false

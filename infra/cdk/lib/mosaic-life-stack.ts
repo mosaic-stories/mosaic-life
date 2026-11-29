@@ -25,7 +25,6 @@ export interface MosaicLifeStackProps extends cdk.StackProps {
     existingEcrRepos?: boolean; // If true, import existing ECR repositories
     existingS3Buckets?: boolean; // If true, import existing S3 buckets
     eksRoles?: boolean; // Create the EKS IRSA core-api role (default true until decommission)
-    graph?: string; // Graph backend; 'neptune' adds Neptune IAM grants (imports Neptune stack export)
     tags: { [key: string]: string };
   };
 }
@@ -42,7 +41,7 @@ export class MosaicLifeStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: MosaicLifeStackProps) {
     super(scope, id, props);
 
-    const { domainName, hostedZoneId, environment, vpcId, existingUserPoolId, existingEcrRepos, existingS3Buckets, graph } = props.config;
+    const { domainName, hostedZoneId, environment, vpcId, existingUserPoolId, existingEcrRepos, existingS3Buckets } = props.config;
     const eksRoles = props.config.eksRoles ?? true;
 
     // ============================================================
@@ -540,7 +539,7 @@ export class MosaicLifeStack extends cdk.Stack {
         description: 'IAM role for core-api service in EKS (includes preview environments)',
       });
 
-      // Shared permissions: S3, Bedrock, guardrail, SES, (Neptune when graph=neptune).
+      // Shared permissions: S3, Bedrock, guardrail, SES.
       // The live prod role has no Secrets Manager wildcard grant, so it is not added here.
       grantCoreApiPermissions(coreApiRole, {
         environment,
@@ -549,7 +548,6 @@ export class MosaicLifeStack extends cdk.Stack {
         mediaBucket: this.mediaBucket,
         backupBucket,
         guardrailArn: aiGuardrail.guardrailArn,
-        graph,
         includeSecretsRead: false,
       });
 

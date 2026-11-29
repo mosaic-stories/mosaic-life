@@ -35,11 +35,12 @@ All stacks are in `infra/cdk` (`bin/mosaic-life.ts`). Foundation (VPC, S3 endpoi
 | `manageDns` | none | Comma list (`staging`, `prod,staging`) of envs whose Route53 aliases CDK owns. |
 | `dbCopy` | `false` | Aurora-to-RDS copy tooling (needs `leanRuntime`). |
 | `eksRoles` | `true` | Keeps the EKS IRSA core-api roles. Set `false` only after EKS is gone. |
-| `graph` | unset | `neptune` re-adds Neptune IAM and the Neptune stack import. |
+
+The former `graph` flag (`-c graph=neptune`) is removed along with the Neptune stack and IAM statements; the knowledge layer lives in PostgreSQL (ADR 0003). Passing it now has no effect.
 
 Flags are not sticky. A deploy that omits one removes what it controlled (CloudFormation deletes DNS records and db-copy tooling dropped from the template). Pass the full set every manual deploy, e.g. `cd infra/cdk && npx cdk deploy MosaicEcsRuntimeStack-prod -c leanRuntime=true -c manageDns=prod,staging`.
 
-**Merges deploy.** `.github/workflows/cdk-deploy.yml` runs `cdk deploy --all` on pushes to `main`/`develop` that touch `infra/cdk/**` (the `environment` context is unused, so every stack deploys every time). While `leanRuntime` is `false` in `cdk.json`, merges ignore the lean stacks. Once cutover step 12.5 sets `leanRuntime: true` and `manageDns: "prod,staging"` there, every such merge deploys them too. `bin/mosaic-life.ts` still instantiates `MosaicAuroraDatabaseStack`, `MosaicNeptuneDatabaseStack` and `MosaicLiteLLMSharedStack` unconditionally, so after those are destroyed (tasks 1.3, 13.1) the next `cdk deploy --all` would recreate them: remove them from `bin` first. Editing only `infra/config/runtime-env/*.yaml` does not match the path filter; run the workflow manually (`workflow_dispatch`) or deploy by hand.
+**Merges deploy.** `.github/workflows/cdk-deploy.yml` runs `cdk deploy --all` on pushes to `main`/`develop` that touch `infra/cdk/**` (the `environment` context is unused, so every stack deploys every time). While `leanRuntime` is `false` in `cdk.json`, merges ignore the lean stacks. Once cutover step 12.5 sets `leanRuntime: true` and `manageDns: "prod,staging"` there, every such merge deploys them too. `bin/mosaic-life.ts` still instantiates `MosaicAuroraDatabaseStack` and `MosaicLiteLLMSharedStack` unless `legacyData` is false, so after those are destroyed (tasks 1.3, 13.1) the next `cdk deploy --all` would recreate them: remove them from `bin` first. Editing only `infra/config/runtime-env/*.yaml` does not match the path filter; run the workflow manually (`workflow_dispatch`) or deploy by hand.
 
 ## Preconditions
 
@@ -104,6 +105,22 @@ aws ecs run-task --cluster mosaic --launch-type FARGATE --task-definition mosaic
 ```
 
 Output goes to `/mosaic/$ENV/core-api` (stream `core-api/core-api/<task-id>`). The task runs once and stops.
+
+**Knowledge backfill** (gather people, places and events from stories saved before gathering existed; change `knowledge-layer-postgres`): the same pattern with `scripts/backfill_entities.py`. Run a dry run first; it prints the story count, writes nothing and calls no model.
+
+```bash
+# Dry run: prints "[DRY RUN] N stories would be processed"
+aws ecs run-task --cluster mosaic --launch-type FARGATE --task-definition mosaic-$ENV-core-api \
+  --network-configuration "$NETCFG" \
+  --overrides '{"containerOverrides":[{"name":"core-api","command":["python","scripts/backfill_entities.py","--dry-run"]}]}'
+
+# For real, in batches (the default pass skips stories already processed, so repeat until it selects 0)
+aws ecs run-task --cluster mosaic --launch-type FARGATE --task-definition mosaic-$ENV-core-api \
+  --network-configuration "$NETCFG" \
+  --overrides '{"containerOverrides":[{"name":"core-api","command":["python","scripts/backfill_entities.py","--limit","100"]}]}'
+```
+
+Options: `--dry-run`, `--limit N`, `--legacy-id UUID` (only stories filed under that legacy), `--all` (also reprocess stories already processed). The real run needs `KNOWLEDGE_EXTRACTION_ENABLED` true in the task's environment, makes one model call per story and processes them one at a time. A story that fails is logged (`knowledge.backfill.story_failed`) and left for the next pass; progress is logged as `knowledge.backfill.progress`. Re-running is safe: it adds no duplicates and never changes review marks.
 
 **Logs Insights**: saved queries `mosaic-{env}/request-by-id` (replace `REQUEST_ID`; it matches `request_id` or `trace_id`, and `trace_id` is the per-request correlation field on every log line) and `mosaic-{env}/errors-last-hour`. Both query `/mosaic/{env}/core-api`. Dashboards `mosaic-prod` and `mosaic-staging` show ALB, ECS, RDS and `Mosaic/{env}` `AppErrorCount`.
 

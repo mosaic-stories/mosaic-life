@@ -7,9 +7,11 @@ context: |
 
   Stack: FastAPI + Pydantic v2 + SQLAlchemy/Alembic on PostgreSQL (services/core-api);
   React 18 + TypeScript strict + Vite + TanStack Query + Zustand + TipTap (apps/web);
-  Neptune (graph, via adapters), S3 media, LiteLLM proxy for AI, Keycloak/Google OIDC auth.
+  PostgreSQL (RDS, pgvector) as the knowledge store (docs/adr/0003-postgres-knowledge-store.md),
+  S3 media, Amazon Bedrock called directly from core-api for AI, Keycloak/Google OIDC auth.
   Local dev runs via docker compose (infra/compose/docker-compose.yml) only; Python via uv only.
-  Deploys: Helm + ArgoCD GitOps to EKS. Conventional Commits; PRs < 400 LOC, squash-merge.
+  Deploys: ECS Fargate + CDK (infra/cdk, release workflow deploy-ecs; see infra/LEAN-RUNTIME.md).
+  Conventional Commits; PRs < 400 LOC, squash-merge.
 
   Canonical docs (do not restate in artifacts; reference them):
   - docs/developer/SPEC-DRIVEN-WORKFLOW.md  (this workflow)
@@ -29,6 +31,6 @@ rules:
   tasks:
     - Size each task so its PR stays under 400 LOC
     - Every task ends with its validation step (just validate-backend / validate-frontend, tests, e2e where user-facing)
-    - Final task is always end-to-end verification: drive the affected flow in the running compose stack and record what was observed
+    - "Final task is always end-to-end verification: drive the affected flow in the running compose stack and record what was observed"
   specs:
     - Write requirements as observable behavior (user- or API-visible), not implementation detail

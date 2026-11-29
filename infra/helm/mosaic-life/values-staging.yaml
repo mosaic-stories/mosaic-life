@@ -37,7 +37,5 @@ coreApi:
 
 # External Secrets - staging overrides
 externalSecrets:
-  neptune:
-    secretKey: "mosaic/staging/neptune/connection"
   internalApi:
     secretKey: "mosaic/staging/internal-api/token"

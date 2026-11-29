@@ -42,12 +42,12 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 6. Remove Neptune from infrastructure definitions (PR 6)
 
-- [ ] 6.1 In `infra/cdk`: delete `lib/neptune-database-stack.ts`; remove the `graph` context flag and props from `bin/mosaic-life.ts`, `lib/mosaic-life-stack.ts`, `lib/staging-resources-stack.ts`, `lib/eks-oidc.ts` and `lib/constructs/core-api-permissions.ts`; remove `@aws-cdk/aws-neptune-alpha`. Keep `NEPTUNE_` in `FORBIDDEN_PREFIXES` and leave the certificate's subject alternative names untouched; verify `npm run build` passes
-- [ ] 6.2 Run `npx cdk diff` with the `cdk.json` context and confirm no resource changes; paste the diff summary into the PR description
-- [ ] 6.3 Delete the dormant `infra/helm/graph-explorer/` chart and remove the Neptune values and external-secret entries from `infra/helm/mosaic-life/`; verify `helm lint infra/helm/mosaic-life` passes
-- [ ] 6.4 Update `infra/LEAN-RUNTIME.md` (context flag table), `infra/EKS-RETURN.md`, `infra/DEPLOYMENT.md` and `docs/AWS.md`; verify no document instructs the reader to deploy or connect to Neptune
-- [ ] 6.5 Refresh the stale `context` block in `openspec/config.yaml` (Neptune, LiteLLM, Helm and EKS) and quote the third `tasks` rule so the CLI reads it as a string; verify `openspec status --change knowledge-layer-postgres` no longer prints the "Rules for 'tasks' must be an array of strings" warning
-- [ ] 6.6 Move the brief to `docs/design/2026-10-platform-direction/brief.md`, add a note at its top pointing to the corrections in ADR 0003, and update the links in ADR 0003 and this change; verify the links resolve
+- [x] 6.1 In `infra/cdk`: delete `lib/neptune-database-stack.ts`; remove the `graph` context flag and props from `bin/mosaic-life.ts`, `lib/mosaic-life-stack.ts`, `lib/staging-resources-stack.ts`, `lib/eks-oidc.ts` and `lib/constructs/core-api-permissions.ts`; remove `@aws-cdk/aws-neptune-alpha`. Keep `NEPTUNE_` in `FORBIDDEN_PREFIXES` and leave the certificate's subject alternative names untouched; verify `npm run build` passes
+- [x] 6.2 Run `npx cdk diff` with the `cdk.json` context and confirm no resource changes; paste the diff summary into the PR description
+- [x] 6.3 Delete the dormant `infra/helm/graph-explorer/` chart and remove the Neptune values and external-secret entries from `infra/helm/mosaic-life/`; verify `helm lint infra/helm/mosaic-life` passes
+- [x] 6.4 Update `infra/LEAN-RUNTIME.md` (context flag table), `infra/EKS-RETURN.md`, `infra/DEPLOYMENT.md` and `docs/AWS.md`; verify no document instructs the reader to deploy or connect to Neptune
+- [x] 6.5 Refresh the stale `context` block in `openspec/config.yaml` (Neptune, LiteLLM, Helm and EKS) and quote the third `tasks` rule so the CLI reads it as a string; verify `openspec status --change knowledge-layer-postgres` no longer prints the "Rules for 'tasks' must be an array of strings" warning
+- [x] 6.6 Move the brief to `docs/design/2026-10-platform-direction/brief.md`, add a note at its top pointing to the corrections in ADR 0003, and update the links in ADR 0003 and this change; verify the links resolve
 
 ## 7. Read API (PR 7)
 
