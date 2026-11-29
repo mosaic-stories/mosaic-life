@@ -144,7 +144,7 @@ class TestPrepareTurnWithGraphContext:
     async def test_graph_context_failure_falls_back_to_vector_store(self) -> None:
         """When assemble_context raises, prepare_turn falls back to vector_store."""
         mock_graph_svc = AsyncMock()
-        mock_graph_svc.assemble_context.side_effect = Exception("Neptune down")
+        mock_graph_svc.assemble_context.side_effect = Exception("graph down")
 
         agent, mock_vector_store, _ = _make_agent(graph_context_service=mock_graph_svc)
         mock_db = _make_db()

@@ -76,13 +76,6 @@ ENTITY_EXTRACTION_ENTITIES = Counter(
     ["type"],
 )
 
-NEPTUNE_QUERY_LATENCY = Histogram(
-    "core_api_neptune_query_latency_seconds",
-    "Neptune graph query latency in seconds",
-    ["query_type"],
-    buckets=GRAPH_LATENCY_BUCKETS,
-)
-
 # --- Authorization metrics ---
 
 AUTHZ_DECISIONS = Counter(
@@ -152,5 +145,32 @@ STORY_SAVE_DURATION = Histogram(
     "core_api_story_save_duration_seconds",
     "Story save-path latency in seconds",
     ["minted"],
+    buckets=GRAPH_LATENCY_BUCKETS,
+)
+
+# --- Knowledge layer metrics ---
+
+KNOWLEDGE_CLAIMS_UPSERTED = Counter(
+    "core_api_knowledge_claims_upserted_total",
+    "Knowledge claims written or re-confirmed by a per-story replace",
+    ["predicate", "source"],
+)
+
+KNOWLEDGE_VOTES = Counter(
+    "core_api_knowledge_votes_total",
+    "Review mark changes on knowledge claims (confirm, dispute, withdraw)",
+    ["vote"],
+)
+
+KNOWLEDGE_BACKFILL_STORIES = Counter(
+    "core_api_knowledge_backfill_stories_total",
+    "Stories processed by the knowledge backfill, by outcome",
+    ["outcome"],
+)
+
+KNOWLEDGE_READ_DURATION = Histogram(
+    "core_api_knowledge_read_duration_seconds",
+    "Knowledge read latency in seconds",
+    ["operation"],
     buckets=GRAPH_LATENCY_BUCKETS,
 )

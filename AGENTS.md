@@ -66,10 +66,10 @@ If a document is missing or outdated, prefer newer decisions captured in CLAUDE.
 - ❌ SNS/SQS event bus (direct database writes)
 - ❌ Module Federation plugins (deferred)
 - ❌ Microservices decomposition (single service)
-- ❌ Neptune / graph database (retired; graph augmentation disabled) and LiteLLM proxy (no longer deployed)
+- ❌ Neptune / separate graph database (retired; the knowledge layer is PostgreSQL, ADR 0003) and LiteLLM proxy (no longer deployed)
 - ❌ EKS / Kubernetes in production (moved to ECS 2026-11-28; see `infra/EKS-RETURN.md`)
 
-**Migration path:** See MVP-SIMPLIFIED-ARCHITECTURE.md for when and how to add OpenSearch, a graph database, EKS, microservices, etc.
+**Migration path:** See MVP-SIMPLIFIED-ARCHITECTURE.md for when and how to add OpenSearch, EKS, microservices, etc.
 
 ---
 
@@ -165,7 +165,7 @@ Run `openspec validate` before requesting review. Requirement sources (design re
 * **Languages & frameworks** per CODING-STANDARDS.md:
 
   * Frontend: React + TS + **Vite**, **React Router**, **TanStack Query**, **Zustand**, **TipTap** editor; **SSE** for streaming.
-  * Backend: **FastAPI**, Pydantic v2, Postgres (SQLAlchemy/Alembic). AI calls go directly to **Amazon Bedrock** via the alias catalog (no LiteLLM, no graph database); future phases may add OpenSearch, SNS/SQS.
+  * Backend: **FastAPI**, Pydantic v2, Postgres (SQLAlchemy/Alembic). AI calls go directly to **Amazon Bedrock** via the alias catalog (no LiteLLM); extracted knowledge (`kg_*` tables) lives in PostgreSQL, no graph database; future phases may add OpenSearch, SNS/SQS.
 * **Auth:** OIDC with BFF-managed httpOnly cookies — Google OAuth in production, Keycloak locally (`AUTH_PROVIDER`).
 * **Plugins:** Deferred to post-MVP. Future: UI via **Module Federation** (Pattern A); backend plugins deploy via **Helm-only** (Pattern 1).
 * **Search:** Postgres full-text search for MVP. Future: **OpenSearch** with k-NN vectors for hybrid search.
@@ -260,7 +260,7 @@ Files: services/search-indexer/*
 ## 12) Known Consistency Decisions (Latest)
 
 * **Spec-driven workflow:** OpenSpec is the backbone for non-trivial changes (docs/developer/SPEC-DRIVEN-WORKFLOW.md). Spec Kit was evaluated and not adopted; its constitution/clarify ideas are folded into our docs and proposal rules. `docs/plans/` is legacy.
-* **Postgres only:** Postgres for primary data and search. Neptune was retired in 2026-11 (graph augmentation disabled); OpenSearch deferred until proven necessary.
+* **Postgres only:** Postgres for primary data and search. Neptune was retired in 2026-11 and the knowledge layer is PostgreSQL (`kg_nodes`, `kg_claims`, `kg_claim_evidence`, `kg_claim_votes`; ADR 0003); OpenSearch deferred until proven necessary.
 * **OIDC dual-provider:** Google OAuth in production, Keycloak for offline-capable local dev (`AUTH_PROVIDER`); no Cognito.
 * **Direct Bedrock** for AI model access in production (LiteLLM is no longer deployed); models are referenced by alias via `bedrock_models.yaml`.
 * **Single-tenant** product. Multi-tenancy may be added later; design APIs to accept a tenant_id without exposing it in UI now.

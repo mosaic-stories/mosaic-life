@@ -17,7 +17,7 @@ When someone passes away, the memories scattered across family and friends begin
 - **AI memory partner** — AI assistants help interview contributors, notice connections between stories, and surface patterns across memories
 - **Privacy-first** — Full control over who can contribute and what gets shared; stories are treated with dignity and respect
 - **Self-hostable** — Fully open-source (GPLv3); run your own instance or join the hosted platform
-- **Graph-connected memories** — Stories link together through people, places, and events to reveal the full picture
+- **Connected memories** — Stories link together through people, places, and events to reveal the full picture
 
 ## Tech Stack
 
@@ -26,7 +26,7 @@ When someone passes away, the memories scattered across family and friends begin
 | **Frontend** | React 18, TypeScript (strict), Vite, TanStack Query, Zustand, Tailwind CSS, Radix UI |
 | **Backend** | Python, FastAPI, Pydantic v2, SQLAlchemy 2.x |
 | **Database** | PostgreSQL 16 + pgvector |
-| **Graph DB** | Local TinkerPop Gremlin server for dev only (Neptune retired; graph augmentation disabled in prod) |
+| **Knowledge layer** | PostgreSQL tables (`kg_nodes`, `kg_claims`, ...) for extracted people, places, events and relationships; no separate graph database |
 | **AI** | Amazon Bedrock called directly by core-api (alias catalog); optional LiteLLM proxy for local dev |
 | **Infrastructure** | Docker Compose (local), AWS ECS Fargate + RDS PostgreSQL (staging/production), AWS CDK |
 | **Observability** | OpenTelemetry, Jaeger, Prometheus (local); CloudWatch logs, dashboards and alarms (production) |

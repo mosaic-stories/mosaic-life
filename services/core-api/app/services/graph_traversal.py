@@ -1,6 +1,6 @@
 """Service for graph-augmented traversal of story and entity connections.
 
-Maps QueryIntent values to targeted GraphAdapter calls, scoring and capping
+Maps QueryIntent values to targeted KnowledgeGraph reads, scoring and capping
 results for downstream RAG retrieval.
 """
 
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from opentelemetry import trace
 
 if TYPE_CHECKING:
-    from ..adapters.graph_adapter import GraphAdapter
+    from ..adapters.knowledge_graph import KnowledgeGraph
     from ..config.personas import TraversalConfig
     from .intent_analyzer import QueryIntent
 
@@ -142,14 +142,14 @@ def _deduplicate_and_cap(
 class GraphTraversalService:
     """Maps QueryIntent to graph traversal calls and returns scored GraphResults.
 
-    All graph adapter calls are wrapped in try/except to ensure graceful
+    All knowledge graph reads are wrapped in try/except to ensure graceful
     degradation: any adapter failure produces an empty result list rather than
     propagating the exception to callers.
     """
 
     async def traverse(
         self,
-        graph_adapter: GraphAdapter,
+        graph_adapter: KnowledgeGraph,
         intent: QueryIntent,
         person_id: str,
         legacy_id: str,
@@ -160,13 +160,13 @@ class GraphTraversalService:
         Parameters
         ----------
         graph_adapter:
-            Adapter providing access to the graph database.
+            Read interface over the gathered knowledge (PostgreSQL).
         intent:
             Classified intent and extracted entities for the current query.
         person_id:
-            Graph node ID for the legacy subject (Person node).
+            Id of the legacy subject (its person id, or its entity id).
         legacy_id:
-            Graph node ID for the legacy (Legacy node).
+            Id of the legacy.
         traversal_config:
             Persona-specific traversal settings (hops, weights, caps, etc.).
 
@@ -244,7 +244,7 @@ class GraphTraversalService:
 
     async def _traverse_relational(
         self,
-        graph_adapter: GraphAdapter,
+        graph_adapter: KnowledgeGraph,
         intent: QueryIntent,
         person_id: str,
         config: TraversalConfig,
@@ -315,7 +315,7 @@ class GraphTraversalService:
 
     async def _traverse_temporal(
         self,
-        graph_adapter: GraphAdapter,
+        graph_adapter: KnowledgeGraph,
         intent: QueryIntent,
         person_id: str,
         config: TraversalConfig,
@@ -350,7 +350,7 @@ class GraphTraversalService:
 
     async def _traverse_spatial(
         self,
-        graph_adapter: GraphAdapter,
+        graph_adapter: KnowledgeGraph,
         intent: QueryIntent,
         person_id: str,
         config: TraversalConfig,
@@ -388,7 +388,7 @@ class GraphTraversalService:
 
     async def _traverse_entity_focused(
         self,
-        graph_adapter: GraphAdapter,
+        graph_adapter: KnowledgeGraph,
         intent: QueryIntent,
         person_id: str,
         config: TraversalConfig,
@@ -414,7 +414,7 @@ class GraphTraversalService:
 
     async def _traverse_cross_legacy(
         self,
-        graph_adapter: GraphAdapter,
+        graph_adapter: KnowledgeGraph,
         intent: QueryIntent,
         legacy_id: str,
         config: TraversalConfig,
@@ -447,7 +447,7 @@ class GraphTraversalService:
 
     async def _traverse_general(
         self,
-        graph_adapter: GraphAdapter,
+        graph_adapter: KnowledgeGraph,
         intent: QueryIntent,
         person_id: str,
         config: TraversalConfig,

@@ -6,7 +6,7 @@ import { Construct } from 'constructs';
  * context key `eksOidcId`.
  *
  * Only call this on code paths that actually create IRSA roles (eksRoles=true,
- * or the legacy Aurora/Neptune/LiteLLM stacks). A new EKS cluster has a new id:
+ * or the legacy Aurora/LiteLLM stacks). A new EKS cluster has a new id:
  * pass `-c eksOidcId=<id>` or add it to cdk.json. See infra/EKS-RETURN.md.
  */
 export function requireEksOidcId(scope: Construct): string {

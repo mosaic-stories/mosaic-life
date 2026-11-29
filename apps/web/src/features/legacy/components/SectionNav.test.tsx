@@ -71,6 +71,39 @@ describe('SectionNav', () => {
     expect(screen.getByText('Stories')).toBeInTheDocument();
   });
 
+  it('hides the People & Places tab unless details are enabled', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <SectionNav activeSection="stories" onSectionChange={vi.fn()} />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByText('People & Places')).not.toBeInTheDocument();
+
+    rerender(
+      <MemoryRouter>
+        <SectionNav activeSection="stories" onSectionChange={vi.fn()} showDetails />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('People & Places')).toBeInTheDocument();
+  });
+
+  it('switches to the details section when its tab is clicked', async () => {
+    const user = userEvent.setup();
+    const onSectionChange = vi.fn();
+
+    render(
+      <MemoryRouter>
+        <SectionNav activeSection="stories" onSectionChange={onSectionChange} showDetails />
+      </MemoryRouter>
+    );
+
+    await user.click(screen.getByRole('button', { name: /People & Places/ }));
+
+    expect(onSectionChange).toHaveBeenCalledWith('details');
+  });
+
   it('keeps the members control clickable', async () => {
     const user = userEvent.setup();
     const onMembersClick = vi.fn();

@@ -29,7 +29,7 @@ The MVP uses a **simplified stack** to enable rapid delivery:
 - ❌ OpenSearch / Elasticsearch (using Postgres search)
 - ❌ SNS/SQS event bus (direct database writes)
 - ❌ LiteLLM proxy (no longer deployed; core-api calls Bedrock directly)
-- ❌ Neptune / graph database (retired; graph augmentation disabled)
+- ❌ Neptune / separate graph database (retired; the knowledge layer is PostgreSQL, see ADR 0003)
 - ❌ EKS / Kubernetes (production moved to ECS Fargate 2026-11-28; return path in [infra/EKS-RETURN.md](infra/EKS-RETURN.md))
 - ❌ Module Federation plugins (deferred)
 - ❌ Microservices decomposition (single service)
@@ -63,7 +63,7 @@ Complex features documented in [docs/architecture/target/](docs/architecture/tar
 # ✅ CORRECT - Use docker compose
 docker compose -f infra/compose/docker-compose.yml up -d
 docker compose exec core-api bash
-docker compose exec postgres psql -U postgres -d core
+docker compose exec postgres psql -U postgres -d mosaic
 docker compose logs -f core-api
 
 # ❌ WRONG - Never use standalone docker commands
@@ -194,30 +194,29 @@ just lint-fix-backend    # Auto-fix ruff issues + format code
 
 ```bash
 # Connect to local PostgreSQL (via docker compose)
-docker compose -f infra/compose/docker-compose.yml exec postgres psql -U postgres -d core
+docker compose -f infra/compose/docker-compose.yml exec postgres psql -U postgres -d mosaic
 
 # Run SQL file
-docker compose -f infra/compose/docker-compose.yml exec -T postgres psql -U postgres -d core < script.sql
+docker compose -f infra/compose/docker-compose.yml exec -T postgres psql -U postgres -d mosaic < script.sql
 
 # Backup database
-docker compose -f infra/compose/docker-compose.yml exec postgres pg_dump -U postgres core > backup.sql
+docker compose -f infra/compose/docker-compose.yml exec postgres pg_dump -U postgres mosaic > backup.sql
 
 # Connection details (local):
-# Host: localhost, Port: 15432
-# Database: core, User: postgres, Password: postgres
+# Host: localhost, Port: 25432
+# Database: mosaic, User: postgres, Password: postgres
 ```
 
-### Graph Database (Neptune/TinkerPop, local only)
+### Knowledge Layer (PostgreSQL)
+
+Extracted people, places, events and relationships live in PostgreSQL (`kg_nodes`, `kg_claims`, `kg_claim_evidence`, `kg_claim_votes`, plus the `kg_edges` view). There is no separate graph database; see [ADR 0003](docs/adr/0003-postgres-knowledge-store.md). Two flags control it:
+
+- `KNOWLEDGE_EXTRACTION_ENABLED` - gather entities and claims when a story is saved
+- `GRAPH_AUGMENTATION_ENABLED` - AI context reads the knowledge layer
 
 ```bash
-# Start the local graph database
-docker compose -f infra/compose/docker-compose.yml up -d neptune-local
-
-# Test connectivity
-curl http://localhost:18182
-
-# Submit a Gremlin query
-curl -X POST http://localhost:18182/gremlin -d '{"gremlin": "g.V().count()"}'
+# Inspect the knowledge tables locally
+docker compose -f infra/compose/docker-compose.yml exec postgres psql -U postgres -d mosaic -c "select type, name from kg_nodes limit 10"
 ```
 
 ### Documentation Development
@@ -457,15 +456,13 @@ OpenSearch indexes with tenant isolation:
 - Backend API: http://localhost:8080
 - LiteLLM Proxy: http://localhost:14000
 - Documentation: http://localhost:8000 (via docker compose --profile docs)
-- PostgreSQL: localhost:15432
+- PostgreSQL: localhost:25432
 - OpenSearch: http://localhost:9200
 - Localstack (AWS): http://localhost:4566
 - Jaeger UI: http://localhost:16686
-- Neptune (TinkerPop): http://localhost:18182
-- Graph Explorer: http://localhost:18080 (via docker compose --profile tools)
 
 **Default Credentials:**
-- PostgreSQL: postgres/postgres (database: core)
+- PostgreSQL: postgres/postgres (database: mosaic)
 - OpenSearch: No auth (security disabled for local dev)
 
 ## Common Issues

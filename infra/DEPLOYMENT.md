@@ -37,7 +37,7 @@ If either repo variable is not `ecs`, the legacy GitOps tag-bump path runs inste
 
 ## Infrastructure changes (CDK)
 
-All stacks are in `infra/cdk`. Context in `infra/cdk/cdk.json` selects the runtime: `leanRuntime: true`, `manageDns: "prod,staging"`, `dbCopy: false`, `legacyData: false`, `eksRoles: false` (`graph` unset, so Neptune is off).
+All stacks are in `infra/cdk`. Context in `infra/cdk/cdk.json` selects the runtime: `leanRuntime: true`, `manageDns: "prod,staging"`, `dbCopy: false`, `legacyData: false`, `eksRoles: false`. There is no Neptune stack or `graph` flag any more.
 
 ```bash
 cd infra/cdk

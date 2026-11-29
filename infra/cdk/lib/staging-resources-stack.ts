@@ -15,7 +15,6 @@ export interface StagingResourcesStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
   domainName: string;
   eksRoles?: boolean; // Create the EKS IRSA core-api role (default true until decommission)
-  graph?: string; // Graph backend; 'neptune' adds Neptune IAM grants (imports Neptune stack export)
 }
 
 /**
@@ -39,7 +38,7 @@ export class StagingResourcesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: StagingResourcesStackProps) {
     super(scope, id, props);
 
-    const { domainName, graph } = props;
+    const { domainName } = props;
     const eksRoles = props.eksRoles ?? true;
     const environment = 'staging';
 
@@ -234,7 +233,7 @@ export class StagingResourcesStack extends cdk.Stack {
         ],
       });
 
-      // Shared permissions: S3, Secrets Manager, Bedrock, guardrail, SES, (Neptune when graph=neptune)
+      // Shared permissions: S3, Secrets Manager, Bedrock, guardrail, SES
       grantCoreApiPermissions(coreApiRole, {
         environment,
         account: this.account,
@@ -242,7 +241,6 @@ export class StagingResourcesStack extends cdk.Stack {
         mediaBucket: this.mediaBucket,
         backupBucket: this.backupBucket,
         guardrailArn: aiGuardrail.guardrailArn,
-        graph,
       });
 
       // Staging-stack-specific grants

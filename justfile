@@ -34,7 +34,6 @@ start:
     @echo "  - Web App:     http://localhost:5173"
     @echo "  - API:         http://localhost:8080 (docs at /docs)"
     @echo "  - PostgreSQL:  localhost:25432"
-    @echo "  - Neptune:     http://localhost:18182"
     @echo ""
     @echo "Logs: just dev-logs [service]   Stop: just stop"
 
@@ -65,12 +64,11 @@ dev-logs service="":
 
 # Start backend services only (for use with Vite dev server)
 dev-backend:
-    {{COMPOSE}} up -d core-api postgres neptune-local
+    {{COMPOSE}} up -d core-api postgres
     @echo ""
     @echo "✓ Backend services started"
     @echo "  - API:         http://localhost:8080 (docs at /docs)"
     @echo "  - PostgreSQL:  localhost:25432"
-    @echo "  - Neptune:     http://localhost:18182"
     @echo ""
     @echo "Run the frontend with: just dev"
 

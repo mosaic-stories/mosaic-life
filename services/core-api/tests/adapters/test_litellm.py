@@ -56,7 +56,7 @@ class TestLiteLLMAdapter:
             async for chunk in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="claude-sonnet-4-6",
+                model_id="claude-sonnet-5-5",
             ):
                 chunks.append(chunk)
 
@@ -107,7 +107,7 @@ class TestLiteLLMAdapter:
                     async for _ in adapter.stream_generate(
                         messages=[{"role": "user", "content": "Hi"}],
                         system_prompt="You are helpful.",
-                        model_id="claude-sonnet-4-6",
+                        model_id="claude-sonnet-5-5",
                     ):
                         pass
 
@@ -145,7 +145,7 @@ class TestLiteLLMAdapter:
             async for chunk in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="claude-sonnet-4-6",
+                model_id="claude-sonnet-5-5",
             ):
                 chunks.append(chunk)
 
@@ -175,7 +175,7 @@ class TestLiteLLMAdapter:
                 async for _ in adapter.stream_generate(
                     messages=[{"role": "user", "content": "Hi"}],
                     system_prompt="You are helpful.",
-                    model_id="claude-sonnet-4-6",
+                    model_id="claude-sonnet-5-5",
                 ):
                     pass
 
@@ -207,7 +207,7 @@ class TestLiteLLMAdapter:
                 async for _ in adapter.stream_generate(
                     messages=[{"role": "user", "content": "Hi"}],
                     system_prompt="You are helpful.",
-                    model_id="claude-sonnet-4-6",
+                    model_id="claude-sonnet-5-5",
                 ):
                     pass
 

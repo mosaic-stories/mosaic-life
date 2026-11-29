@@ -37,7 +37,7 @@ spec:
                 name: litellm-api-key
                 key: LITELLM_API_KEY
           {{- end }}
-          - name: GRAPH_AUGMENTATION_ENABLED
+          - name: KNOWLEDGE_EXTRACTION_ENABLED
             value: "true"
       restartPolicy: Never
 {{- end }}

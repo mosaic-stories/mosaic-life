@@ -5,7 +5,6 @@ import { DnsCertificateStack } from '../lib/dns-certificate-stack';
 import { MosaicLifeStack } from '../lib/mosaic-life-stack';
 import { AuroraDatabaseStack } from '../lib/aurora-database-stack';
 import { StagingResourcesStack } from '../lib/staging-resources-stack';
-import { NeptuneDatabaseStack } from '../lib/neptune-database-stack';
 import { LiteLLMSharedStack } from '../lib/litellm-shared-stack';
 import { AlbAccessLogsStack } from '../lib/alb-access-logs-stack';
 import { MosaicRdsStack } from '../lib/rds-stack';
@@ -13,10 +12,6 @@ import { EcsSharedStack } from '../lib/ecs-shared-stack';
 import { EcsEnvStack } from '../lib/ecs-env-stack';
 
 const app = new cdk.App();
-
-// Graph backend context flag. Only `-c graph=neptune` wires Neptune IAM grants
-// (and the cross-stack import of the Neptune export). Default: no Neptune coupling.
-const graph: string | undefined = app.node.tryGetContext('graph');
 
 // `eksRoles` (default true, see cdk.json): create the EKS IRSA core-api roles. Merges auto-deploy
 // (`cdk deploy --all`), so the live roles stay until the EKS runtime is decommissioned.
@@ -70,7 +65,6 @@ const appStack = new MosaicLifeStack(app, 'MosaicLifeStack', {
     existingS3Buckets: true,
     environment: prodEnvironment,
     eksRoles,
-    graph,
     tags: {
       Project: 'MosaicLife',
       Environment: prodEnvironment,
@@ -97,24 +91,12 @@ if (legacyData) {
   });
 }
 
-// Neptune Graph Database Stack — single shared cluster for all environments
-// Data isolation via prefix-label strategy (see design doc). Only part of the app with
-// `-c graph=neptune`; otherwise CI deploys would recreate it after retirement.
-if (graph === 'neptune') {
-  new NeptuneDatabaseStack(app, 'MosaicNeptuneDatabaseStack', {
-    env,
-    vpc: appStack.vpc,
-    environments: [prodEnvironment, 'staging'],
-  });
-}
-
 // Staging Resources Stack - S3 buckets, IAM roles, secrets for staging
 new StagingResourcesStack(app, 'MosaicStagingResourcesStack', {
   env,
   vpc: appStack.vpc,
   domainName,
   eksRoles,
-  graph,
 });
 
 // LiteLLM Shared Stack - IRSA role for the shared aiservices deployment

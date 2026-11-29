@@ -1,7 +1,6 @@
 """Tests for the retained story evolution session API."""
 
 import uuid
-
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select

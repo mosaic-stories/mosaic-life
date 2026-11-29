@@ -1,9 +1,9 @@
 # Graph-Augmented RAG Architecture
 
 !!! warning "Status"
-    Neptune was retired in November 2026 and graph augmentation is disabled in production. This page describes the implemented design; local development still uses a TinkerPop Gremlin server.
+    The knowledge layer is stored in PostgreSQL. Neptune was retired in November 2026 (see ADR 0003), and graph augmentation is disabled in production and staging until the rollout in the `knowledge-layer-postgres` change completes.
 
-The Graph-Augmented RAG system enhances AI persona conversations by combining pgvector embedding search with Neptune graph traversals. Instead of relying solely on vector similarity to find relevant story context, the system also traverses a knowledge graph of people, places, events, and objects extracted from stories — producing richer, more connected context for persona responses.
+The Graph-Augmented RAG system enhances AI persona conversations by combining pgvector embedding search with traversals of a PostgreSQL knowledge layer. Instead of relying solely on vector similarity to find relevant story context, the system also traverses a knowledge graph of people, places, events, and objects extracted from stories — producing richer, more connected context for persona responses.
 
 For the full design rationale, see the [design document](https://github.com/mosaic-stories/mosaic-life/blob/develop/docs/plans/2026-02-26-graph-augmented-rag-design.md).
 
@@ -67,7 +67,7 @@ sequenceDiagram
 | `GraphTraversalService` | `app/services/graph_traversal.py` | Maps `(QueryIntent, TraversalConfig)` to parameterized graph queries |
 | `GraphAccessFilter` | `app/services/graph_context.py` | Filters graph-discovered story IDs against user visibility permissions |
 | `EntityExtractionService` | `app/services/entity_extraction.py` | Extracts people, places, events, objects from story content at ingestion time |
-| `CircuitBreaker` | `app/services/circuit_breaker.py` | Three-state fault tolerance for Neptune connectivity |
+| `CircuitBreaker` | `app/services/circuit_breaker.py` | Three-state fault tolerance for knowledge-layer reads |
 
 ### Intent Types
 
@@ -82,48 +82,40 @@ The `IntentAnalyzer` classifies queries into one of six intent types, each trigg
 | `general` | "What else can you tell me?" | Broad traversal from current story context |
 | `cross_legacy` | "Did grandma know Uncle Jim?" | Cross-legacy traversal through shared connections |
 
-## Graph Adapters
+## Knowledge Layer
+
+Extracted knowledge lives in PostgreSQL, not in a separate graph database:
+
+| Table | Holds |
+|-------|-------|
+| `kg_nodes` | An entity (person, place, event, object) in a legacy |
+| `kg_claims` | A reviewable fact: `is_a`, `family_of`, `worked_with`, `friends_with`, `knew` |
+| `kg_claim_evidence` | The stories that support a claim |
+| `kg_claim_votes` | A member's confirm or dispute mark on a claim |
+
+The `kg_edges` view exposes typed edges for traversal, combining claims, story evidence, member relationships, story authorship and active legacy links.
 
 ```mermaid
 classDiagram
-    class GraphAdapter {
+    class KnowledgeGraph {
         <<abstract>>
-        +upsert_node(label, node_id, properties)
-        +delete_node(label, node_id)
-        +create_relationship(from_label, from_id, rel_type, to_label, to_id)
-        +delete_relationship(from_label, from_id, rel_type, to_label, to_id)
-        +get_connections(label, node_id, rel_types, depth)
-        +find_path(from_id, to_id, max_depth)
+        +get_connections(...)
         +get_related_stories(story_id, limit)
-        +query(query_str, params)
         +health_check()
     }
-    class LocalGraphAdapter {
-        -host: str
-        -port: int
-        -env_prefix: str
-        +_execute_gremlin(gremlin)
+    class PostgresKnowledgeGraph {
+        reads kg_edges
+        excludes disputed claims
     }
-    class NeptuneGraphAdapter {
-        -host: str
-        -port: int
-        -region: str
-        -iam_auth: bool
-        -env_prefix: str
-        +_execute_cypher(cypher, params)
-        +_sign_request(headers)
-    }
-    GraphAdapter <|-- LocalGraphAdapter : Gremlin REST API
-    GraphAdapter <|-- NeptuneGraphAdapter : openCypher HTTPS
+    KnowledgeGraph <|-- PostgresKnowledgeGraph
 ```
 
-- **`LocalGraphAdapter`** — Uses TinkerPop Gremlin Server's REST API (`POST /gremlin`). For local development only.
-- **`NeptuneGraphAdapter`** — Uses AWS Neptune's openCypher HTTPS endpoint with optional IAM SigV4 signing.
-- **`create_graph_adapter()`** factory in `app/adapters/graph_factory.py` selects the adapter based on configuration: Neptune when `NEPTUNE_HOST` is set, local TinkerPop otherwise. Returns `None` when graph augmentation is disabled.
+- **`KnowledgeGraph`** (`app/adapters/knowledge_graph.py`) is a narrow read-only interface: the two reads the traversal service uses, plus a health check. `GraphTraversalService`, `GraphContextService` and `GraphAccessFilter` use it unchanged.
+- **`PostgresKnowledgeGraph`** is the implementation over `kg_edges`. Claims with status `disputed` are excluded.
+- **Writes** go through the knowledge service (`app/services/knowledge.py`), not the read interface. On story save it upserts entities and claims, replaces that story's evidence rows and removes orphans in one transaction.
+- **Visibility** is decided at read time from evidence, using the same story access rules as story reads.
 
-### Environment Prefix Isolation
-
-All labels and relationship types are prefixed with the environment name (e.g., `prod-Person`, `staging-FAMILY_OF`). This allows multiple environments to share a single Neptune cluster. The prefix is injected transparently by the adapter — callers always use unprefixed logical names.
+Gathering is controlled by `KNOWLEDGE_EXTRACTION_ENABLED`; AI context reads are controlled by `GRAPH_AUGMENTATION_ENABLED`.
 
 ## Persona Traversal Configuration
 
@@ -160,7 +152,7 @@ stateDiagram-v2
     Closed --> Closed : success (reset counter)
 ```
 
-The circuit breaker wraps all Neptune/graph operations. When Neptune is unavailable:
+The circuit breaker wraps knowledge-layer reads. When they fail repeatedly:
 
 - After **3 consecutive failures**, the circuit opens and all graph operations are skipped.
 - The system falls back to **embedding-only RAG** (the pre-graph behavior) with no user-visible degradation beyond slightly less connected suggestions.
@@ -174,7 +166,7 @@ flowchart LR
     A[Story Ingested] --> B[LLM Extraction]
     B --> C[Confidence Filtering]
     C --> D{Confidence >= 0.7?}
-    D -->|Yes| E[Sync to Graph]
+    D -->|Yes| E[Record in kg_* tables]
     D -->|No| F[Discard]
     E --> G[Places]
     E --> H[Events]
@@ -185,9 +177,9 @@ flowchart LR
     style F fill:#ffcdd2
 ```
 
-Entity extraction runs as a **best-effort** step during story ingestion. An LLM extracts people, places, events, objects, and time references from story content. Entities with confidence >= 0.7 are synced to the graph database as nodes with relationships to the story node.
+Entity extraction runs as a **best-effort** step during story ingestion. An LLM extracts people, places, events, objects, and time references from story content. Entities with confidence >= 0.7 are recorded in the `kg_*` tables as nodes and claims, with the story as evidence.
 
-For existing stories, the `scripts/backfill_entities.py` script processes all stories and populates the graph. A Kubernetes Job manifest is available for production backfill.
+For existing stories, the `scripts/backfill_entities.py` script processes stories and populates the knowledge layer. In production it runs as a one-off ECS task (pattern in `infra/LEAN-RUNTIME.md`).
 
 ## Story Evolution Integration
 
@@ -216,7 +208,6 @@ All services emit OTel spans under the `core-api.*` tracer namespace:
 | `core_api_graph_context_results_total` | Counter | `source` (embedding, graph) | Results by source |
 | `core_api_graph_context_circuit_state` | Gauge | `state` | Circuit breaker state (0=closed, 1=open, 2=half_open) |
 | `core_api_entity_extraction_entities_total` | Counter | `type` (person, place, event, object) | Extracted entities |
-| `core_api_neptune_query_latency_seconds` | Histogram | `query_type` (gremlin, cypher) | Neptune query latency |
 
 ### Debug Mode
 

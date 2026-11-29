@@ -244,52 +244,6 @@ async def accept_request(
         extra={"request_id": str(request_id), "connection_id": str(conn.id)},
     )
 
-    # Best-effort graph sync
-    try:
-        from ..providers.registry import get_provider_registry
-
-        registry = get_provider_registry()
-        graph_adapter = registry.get_graph_adapter()
-        if graph_adapter:
-            user_a_node = f"user-{req.from_user_id}"
-            user_b_node = f"user-{req.to_user_id}"
-            await graph_adapter.upsert_node(
-                "Person",
-                user_a_node,
-                {
-                    "user_id": str(req.from_user_id),
-                    "is_user": "true",
-                    "source": "connection",
-                },
-            )
-            await graph_adapter.upsert_node(
-                "Person",
-                user_b_node,
-                {
-                    "user_id": str(req.to_user_id),
-                    "is_user": "true",
-                    "source": "connection",
-                },
-            )
-            await graph_adapter.upsert_relationship(
-                "Person",
-                user_a_node,
-                "CONNECTED_TO",
-                "Person",
-                user_b_node,
-                properties={
-                    "relationship_type": req.relationship_type,
-                    "source": "connection",
-                    "connected_at": str(conn.connected_at),
-                },
-            )
-    except Exception:
-        logger.warning(
-            "connection.graph_sync_failed",
-            extra={"connection_id": str(conn.id)},
-            exc_info=True,
-        )
-
     # Best-effort notification to requester
     try:
         from . import notification as notification_service

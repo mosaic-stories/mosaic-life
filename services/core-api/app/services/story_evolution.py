@@ -19,6 +19,7 @@ from app.models.associations import ConversationLegacy, StoryLegacy
 from app.models.story import Story
 from app.models.story_evolution import StoryEvolutionSession
 from app.models.story_version import StoryVersion
+from app.services.knowledge import remove_story_knowledge
 from app.services.story_access import require_story_write_access
 from app.services.story_version import (
     mint_version_at_boundary,
@@ -111,7 +112,7 @@ async def start_session(
         span.set_attribute("user_id", str(user_id))
         span.set_attribute("persona_id", persona_id)
         ensure_span.set_attribute("trigger", trigger or "unknown")
-        ensure_span.set_attribute("created", False)
+        ensure_span.set_attribute("session_created", False)
         story = await _require_story_author(db, story_id, user_id)
 
         # Check for existing non-terminal session
@@ -202,7 +203,7 @@ async def start_session(
         # Only record "a session was created" telemetry once creation has
         # actually succeeded — recording it earlier would inflate the
         # counter/span on every 403/404/409/422 short-circuit above.
-        ensure_span.set_attribute("created", True)
+        ensure_span.set_attribute("session_created", True)
         EVOLVE_SESSIONS_STARTED.labels(trigger=trigger or "unknown").inc()
 
         logger.info(
@@ -217,7 +218,7 @@ async def start_session(
         )
         logger.info(
             "evolve.session.ensure",
-            extra={"trigger": trigger or "unknown", "created": True},
+            extra={"trigger": trigger or "unknown", "session_created": True},
         )
 
         return session
@@ -539,6 +540,7 @@ async def discard_active_session(
     story_deleted = False
     if story is not None and story.status == "draft":
         # Draft stories are deleted entirely — they were never published
+        await remove_story_knowledge(db, story.id)
         await db.delete(story)
         story_deleted = True
     else:

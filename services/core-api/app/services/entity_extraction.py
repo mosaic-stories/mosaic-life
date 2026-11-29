@@ -104,10 +104,15 @@ class EntityExtractionService:
         self._llm_provider = llm_provider
         self._model_id = model_id
 
-    async def extract_entities(self, story_content: str) -> ExtractedEntities:
+    async def extract_entities(
+        self, story_content: str, *, raise_on_error: bool = False
+    ) -> ExtractedEntities:
         """Extract entities from story content.
 
-        Returns empty ExtractedEntities on failure (best-effort).
+        Returns empty ExtractedEntities on failure (best-effort) unless
+        ``raise_on_error`` is set, in which case provider and parse errors
+        propagate. Writers that replace stored knowledge need that to tell
+        "found nothing" from "could not run".
         """
         with tracer.start_as_current_span("entity_extraction.extract") as span:
             normalized_content = story_content.strip()
@@ -173,12 +178,16 @@ class EntityExtractionService:
                 return result
 
             except (json.JSONDecodeError, KeyError, TypeError) as exc:
+                if raise_on_error:
+                    raise
                 logger.warning(
                     "entity_extraction.parse_failed",
                     extra={"error": str(exc)},
                 )
                 return ExtractedEntities()
             except AIProviderError as exc:
+                if raise_on_error:
+                    raise
                 logger.warning(
                     "entity_extraction.failed",
                     extra={
@@ -192,6 +201,8 @@ class EntityExtractionService:
                 )
                 return ExtractedEntities()
             except Exception as exc:
+                if raise_on_error:
+                    raise
                 logger.warning(
                     "entity_extraction.failed",
                     extra={"error": str(exc), "model_id": self._model_id},

@@ -110,6 +110,13 @@ class Story(Base):
         nullable=True,
     )
 
+    # Set whenever knowledge extraction completes for this story (including
+    # when it finds nothing); NULL means "not yet processed".
+    knowledge_extracted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     active_version_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("story_versions.id", ondelete="SET NULL", use_alter=True),

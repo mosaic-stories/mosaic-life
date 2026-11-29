@@ -1,78 +1,32 @@
 # Graph RAG Configuration & Operations
 
-This page covers environment variables, Neptune setup, persona tuning, and operational tasks for the graph-augmented RAG system. For architecture details, see [Graph-Augmented RAG Architecture](graph-augmented-rag.md).
+This page covers environment variables, local setup, persona tuning, and operational tasks for the graph-augmented RAG system. For architecture details, see [Graph-Augmented RAG Architecture](graph-augmented-rag.md).
 
-!!! warning "Current status"
-    Graph augmentation is **disabled in production and staging** (`GRAPH_AUGMENTATION_ENABLED: "false"` in `infra/config/runtime-env/`). Neptune was retired in November 2026 when the platform moved to ECS Fargate, so the Neptune sections below describe the retired setup and a possible future graph backend. The local TinkerPop Gremlin server in Docker Compose remains available for development.
+!!! note "Current status"
+    The knowledge layer is stored in PostgreSQL (`kg_nodes`, `kg_claims`, `kg_claim_evidence`, `kg_claim_votes`); there is no separate graph database (Neptune was retired in November 2026, see ADR 0003). Both `KNOWLEDGE_EXTRACTION_ENABLED` and `GRAPH_AUGMENTATION_ENABLED` are `"false"` in production and staging (`infra/config/runtime-env/`) until the rollout in the `knowledge-layer-postgres` change completes.
 
 ## Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GRAPH_AUGMENTATION_ENABLED` | `true` (code default; `false` in prod/staging) | Master toggle. Set to `false` to disable all graph features and fall back to embedding-only RAG. |
-| `NEPTUNE_HOST` | *(none)* | Neptune cluster endpoint. When unset, the system uses a local TinkerPop Gremlin Server. |
-| `NEPTUNE_PORT` | `8182` | Neptune/Gremlin Server port. |
-| `NEPTUNE_REGION` | `us-east-1` | AWS region for Neptune IAM authentication. |
-| `NEPTUNE_IAM_AUTH` | `false` | Enable IAM SigV4 request signing for Neptune. Required in production. |
-| `NEPTUNE_ENV_PREFIX` | `local` | Environment prefix for label isolation (e.g., `prod`, `staging`). All graph labels are prefixed: `prod-Person`, `staging-FAMILY_OF`. |
-| `INTENT_ANALYSIS_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model for query intent classification. Use a lightweight model for speed. |
-| `ENTITY_EXTRACTION_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model for entity extraction during story ingestion. |
+| `KNOWLEDGE_EXTRACTION_ENABLED` | `true` (code default; `false` in prod/staging) | Gather people, places, events and relationships from saved stories into the `kg_*` tables. |
+| `GRAPH_AUGMENTATION_ENABLED` | `true` (code default; `false` in prod/staging) | AI context reads the knowledge layer. Set to `false` to fall back to embedding-only RAG. |
+| `INTENT_ANALYSIS_MODEL_ID` | `claude-haiku-5-5` | Bedrock model alias for query intent classification. |
+| `ENTITY_EXTRACTION_MODEL_ID` | `claude-sonnet-5-5` | Bedrock model alias for entity extraction during story ingestion. |
 
 ## Local Development Setup
 
-### Starting Neptune (TinkerPop)
-
-The local development stack uses TinkerPop Gremlin Server as a Neptune stand-in:
+The knowledge layer needs nothing beyond the Compose PostgreSQL service (host port `25432`, database `mosaic`):
 
 ```bash
-# Start the graph database
-docker compose -f infra/compose/docker-compose.yml up -d neptune-local
+docker compose -f infra/compose/docker-compose.yml up -d postgres core-api
 
-# Verify it's running
-curl http://localhost:18182
+# Inspect gathered knowledge
+docker compose -f infra/compose/docker-compose.yml exec postgres \
+  psql -U postgres -d mosaic -c "select type, name from kg_nodes limit 10"
 ```
 
-### Testing Connectivity
-
-```bash
-# Submit a basic Gremlin query
-curl -X POST http://localhost:18182/gremlin \
-  -H "Content-Type: application/json" \
-  -d '{"gremlin": "g.V().count()"}'
-
-# Expected response:
-# {"requestId":"...","status":{"code":200},"result":{"data":[0]}}
-```
-
-### Local Environment Variables
-
-No special configuration is needed for local development. When `NEPTUNE_HOST` is unset, the factory automatically creates a `LocalGraphAdapter` pointing to `localhost:18182` with `env_prefix=local`.
-
-## Production Neptune Setup (retired)
-
-No Neptune cluster exists any more. The following is kept as a reference for re-enabling a graph backend (CDK `-c graph=neptune` re-adds the Neptune IAM and stack import; see `infra/LEAN-RUNTIME.md`).
-
-### Cluster Requirements
-
-- AWS Neptune with openCypher support
-- IAM authentication enabled
-- Network access from the ECS tasks (VPC and security groups)
-- Task environment must provide `NEPTUNE_HOST`, `NEPTUNE_PORT`, `NEPTUNE_REGION`, `NEPTUNE_IAM_AUTH` and `NEPTUNE_ENV_PREFIX` (set in `infra/config/runtime-env/{env}.yaml`)
-
-### IAM Authentication
-
-In production, set `NEPTUNE_IAM_AUTH=true`. The `NeptuneGraphAdapter` signs requests using SigV4 with the ECS task role credentials. The task role needs the `neptune-db:*` permission on the cluster resource.
-
-### Environment Prefix Isolation
-
-The `NEPTUNE_ENV_PREFIX` setting prefixes all graph labels and relationship types. This allows multiple environments (prod, staging, dev) to share a single Neptune cluster:
-
-- Production: `prod-Person`, `prod-FAMILY_OF`
-- Staging: `staging-Person`, `staging-FAMILY_OF`
-- Local: `local-Person`, `local-FAMILY_OF`
-
-!!! warning "Prefix consistency"
-    The prefix must be consistent across all services writing to the same graph. Changing the prefix after data has been written will make existing graph data invisible.
+Set `KNOWLEDGE_EXTRACTION_ENABLED=true` to gather entities when stories are saved, and `GRAPH_AUGMENTATION_ENABLED=true` to let persona conversations read them. The two flags are independent, so gathering and backfill can run before anything reads the result.
 
 ## Persona Tuning
 
@@ -117,7 +71,7 @@ To add support for a new relationship type (e.g., `MENTORED_BY`):
 
 ## Entity Backfill
 
-When deploying graph augmentation for the first time, existing stories need entity extraction and graph population.
+When enabling the knowledge layer for the first time, existing stories need entity extraction. The backfill writes into the `kg_*` tables.
 
 ### Running Locally
 
@@ -138,7 +92,7 @@ The script processes stories sequentially with a 0.5-second delay between each t
 
 ### Running in Production (ECS one-off task)
 
-Only relevant if graph augmentation is re-enabled. Run the script as a one-off task that reuses the core-api task definition (pattern in `infra/LEAN-RUNTIME.md`, "One-off script"):
+Run the script as a one-off task that reuses the core-api task definition (pattern in `infra/LEAN-RUNTIME.md`, "One-off script"):
 
 ```bash
 ENV=prod
@@ -149,11 +103,11 @@ aws ecs run-task --cluster mosaic --launch-type FARGATE --task-definition mosaic
   --overrides '{"containerOverrides":[{"name":"core-api","command":["python","scripts/backfill_entities.py","--limit","50"]}]}'
 ```
 
-Output goes to the `/mosaic/$ENV/core-api` log group. The Helm `entityBackfill` hook only applies to the dormant EKS charts.
+Output goes to the `/mosaic/$ENV/core-api` log group.
 
 ## Circuit Breaker Behavior
 
-The circuit breaker protects the system when Neptune is unavailable.
+The circuit breaker protects the system when knowledge-layer reads fail repeatedly.
 
 ### States
 
@@ -168,40 +122,37 @@ The circuit breaker protects the system when Neptune is unavailable.
 Use the Prometheus metric `core_api_graph_context_circuit_state` to monitor circuit breaker state:
 
 - `0` = closed (healthy)
-- `1` = open (Neptune unavailable, falling back)
+- `1` = open (knowledge reads failing, falling back)
 - `2` = half-open (recovery attempt in progress)
 
-Set up alerts for state `1` persisting beyond a few minutes — this indicates a Neptune connectivity issue that needs attention.
+Set up alerts for state `1` persisting beyond a few minutes — this indicates a database or query problem that needs attention.
 
 ## Disabling Graph Augmentation
 
-To disable all graph features and revert to embedding-only RAG:
+To stop AI context from reading the knowledge layer and revert to embedding-only RAG:
 
 ```bash
 GRAPH_AUGMENTATION_ENABLED=false
 ```
 
-This is a clean toggle — the system behaves exactly as it did before graph augmentation was added. No other configuration changes are needed. Entity extraction during ingestion is also skipped.
+This is a clean toggle. Gathering on save is controlled separately by `KNOWLEDGE_EXTRACTION_ENABLED=false`; stored knowledge and review marks are kept either way.
 
 ## Troubleshooting
 
-### Neptune Connectivity Failures
+### Knowledge Read Failures
 
 **Symptom:** Circuit breaker opens frequently, logs show `circuit_breaker.opened`.
 
 **Check:**
 ```bash
-# Local
-curl http://localhost:18182
-
-# Retired production Neptune — from a host in the same VPC
-curl https://<neptune-host>:8182/status
+docker compose -f infra/compose/docker-compose.yml exec postgres \
+  psql -U postgres -d mosaic -c "select count(*) from kg_claims"
 ```
 
 **Common causes:**
-- Neptune cluster not running or unreachable
-- Security group / VPC peering misconfigured
-- IAM role missing `neptune-db:*` permissions
+- The `kg_*` migration has not been applied (`uv run alembic upgrade head`)
+- Database unreachable or under load
+- A slow traversal query (see High Graph Latency)
 
 ### High Graph Latency
 
@@ -210,23 +161,23 @@ curl https://<neptune-host>:8182/status
 **Check:**
 - Reduce `max_hops` in persona traversal configs
 - Reduce `max_graph_results`
-- Check Neptune cluster instance size and CPU utilization
+- Check database CPU and the query plans on `kg_edges`
 
 ### Entity Extraction Returning Empty Results
 
-**Symptom:** Stories are ingested but no entities appear in the graph.
+**Symptom:** Stories are ingested but no rows appear in `kg_nodes`.
 
 **Check:**
-- Verify `GRAPH_AUGMENTATION_ENABLED=true`
+- Verify `KNOWLEDGE_EXTRACTION_ENABLED=true`
 - Check Bedrock model access — the extraction model must be enabled in your AWS account
 - Review logs for `entity_extraction.parse_failed` — the LLM response may not be valid JSON
 - Try extracting manually: check the entity extraction service logs for the raw LLM response
 
 ### Circuit Breaker Stuck Open
 
-**Symptom:** `core_api_graph_context_circuit_state{state="1"}` persists after Neptune is confirmed healthy.
+**Symptom:** `core_api_graph_context_circuit_state{state="1"}` persists after the database is confirmed healthy.
 
-**Resolution:** The circuit breaker automatically transitions to half-open after 30 seconds. If Neptune is healthy but the circuit remains open, the half-open trial request may be failing. Check Neptune logs for the specific query that fails. Restarting the core API task resets the circuit breaker.
+**Resolution:** The circuit breaker automatically transitions to half-open after 30 seconds. If the database is healthy but the circuit remains open, the half-open trial request may be failing. Check the core-api logs for the specific query that fails. Restarting the core API task resets the circuit breaker.
 
 ### Debug Mode
 

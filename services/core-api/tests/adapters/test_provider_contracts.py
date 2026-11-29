@@ -110,7 +110,7 @@ async def test_stream_success_yields_incremental_chunks(provider_kind: str) -> N
                 provider.stream_generate(
                     messages=[{"role": "user", "content": "Hi"}],
                     system_prompt="You are helpful",
-                    model_id="bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    model_id="bedrock/us.anthropic.claude-sonnet-5-5",
                 )
             )
 
@@ -140,7 +140,7 @@ async def test_stream_success_yields_incremental_chunks(provider_kind: str) -> N
                 provider.stream_generate(
                     messages=[{"role": "user", "content": "Hi"}],
                     system_prompt="You are helpful",
-                    model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    model_id="us.anthropic.claude-sonnet-5-5",
                 )
             )
 
@@ -388,7 +388,7 @@ async def test_malformed_stream_payload_handling(provider_kind: str) -> None:
                 provider.stream_generate(
                     messages=[{"role": "user", "content": "Hi"}],
                     system_prompt="You are helpful",
-                    model_id="bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    model_id="bedrock/us.anthropic.claude-sonnet-5-5",
                 )
             )
 
@@ -421,7 +421,7 @@ async def test_malformed_stream_payload_handling(provider_kind: str) -> None:
                 provider.stream_generate(
                     messages=[{"role": "user", "content": "Hi"}],
                     system_prompt="You are helpful",
-                    model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    model_id="us.anthropic.claude-sonnet-5-5",
                 )
             )
 

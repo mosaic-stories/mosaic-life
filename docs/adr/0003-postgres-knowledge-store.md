@@ -3,7 +3,7 @@
 Status: Accepted
 Date: 2026-11-28
 Deciders: Core Team
-Consulted: [Platform Direction Brief](../Mosaic%20Life%20Platform%20Direction%20Brief.md), `openspec/changes/knowledge-layer-postgres/` (proposal, design, tasks), [ADR 0002](0002-lean-ecs-runtime-with-eks-return-path.md)
+Consulted: [Platform Direction Brief](../design/2026-10-platform-direction/brief.md), `openspec/changes/knowledge-layer-postgres/` (proposal, design, tasks), [ADR 0002](0002-lean-ecs-runtime-with-eks-return-path.md)
 Supersedes (graph parts of): [ADR 0001](0001-mvp-option-b.md) (a separate Graph service on Neo4j as the path for relationships and traversal)
 Amends: [ADR 0002](0002-lean-ecs-runtime-with-eks-return-path.md) ("Graph augmentation is disabled", "No graph features")
 

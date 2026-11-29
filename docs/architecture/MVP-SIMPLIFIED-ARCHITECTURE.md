@@ -21,7 +21,7 @@ This document describes the **simplified architecture** for Mosaic Life MVP. It 
 
 **What We're NOT Building (Yet)**:
 - ❌ OpenSearch / Elasticsearch
-- ❌ Graph database (Neptune retired 2026-11; graph augmentation disabled)
+- ❌ Separate graph database (Neptune retired 2026-11; extracted knowledge lives in PostgreSQL `kg_*` tables, see [ADR 0003](../adr/0003-postgres-knowledge-store.md))
 - ❌ SNS/SQS event bus
 - ❌ LiteLLM proxy (no longer deployed; core-api calls Bedrock directly)
 - ❌ Microservices decomposition
@@ -347,6 +347,7 @@ legacies (1) ────────> (N) media [optional]
 - PostgreSQL foreign keys handle this perfectly
 - No need for complex traversals (e.g., "find all stories 3 degrees from person X")
 - Can add Neo4j later if we need advanced relationship queries
+- Extracted people, places, events and relationships are stored as reviewable claims in PostgreSQL (`kg_nodes`, `kg_claims`, `kg_claim_evidence`, `kg_claim_votes`, view `kg_edges`)
 
 **Why no separate search index (OpenSearch)?**
 - Search is simple: find legacies by name
@@ -539,7 +540,7 @@ Push to `develop` deploys staging; push to `main` deploys production. The repo v
 
 ### AI
 
-core-api calls Amazon Bedrock directly (`AI_LLM_PROVIDER=bedrock`, `AI_EMBEDDING_PROVIDER=bedrock`) through the alias catalog `services/core-api/app/config/bedrock_models.yaml`. LiteLLM is no longer deployed; its Helm chart under `infra/helm/litellm` is kept for reference. Graph augmentation is disabled and no graph database is running.
+core-api calls Amazon Bedrock directly (`AI_LLM_PROVIDER=bedrock`, `AI_EMBEDDING_PROVIDER=bedrock`) through the alias catalog `services/core-api/app/config/bedrock_models.yaml`. LiteLLM is no longer deployed; its Helm chart under `infra/helm/litellm` is kept for reference. The knowledge layer is PostgreSQL (`kg_*` tables); gathering is controlled by `KNOWLEDGE_EXTRACTION_ENABLED` and AI context reads by `GRAPH_AUGMENTATION_ENABLED`. No graph database is running.
 
 ### S3 Buckets
 

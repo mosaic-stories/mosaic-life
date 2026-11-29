@@ -105,7 +105,7 @@ class Settings(BaseModel):
 
     # Default chat model — fallback when no persona-specific model_id is available.
     # Set DEFAULT_CHAT_MODEL_ID in .env to switch providers without touching source code.
-    default_chat_model_id: str = os.getenv("DEFAULT_CHAT_MODEL_ID", "claude-sonnet-4-6")
+    default_chat_model_id: str = os.getenv("DEFAULT_CHAT_MODEL_ID", "claude-sonnet-5-5")
 
     # Context extraction model (falls back to default_chat_model_id when unset)
     context_extraction_model_id: str | None = os.getenv("CONTEXT_EXTRACTION_MODEL_ID")
@@ -140,14 +140,14 @@ class Settings(BaseModel):
     # Story evolution
     evolution_summarization_model_id: str = os.getenv(
         "EVOLUTION_SUMMARIZATION_MODEL_ID",
-        "claude-sonnet-4-6",
+        "claude-sonnet-5-5",
     )
 
     # Story versioning
     story_version_soft_cap: int = int(os.getenv("STORY_VERSION_SOFT_CAP", "50"))
     change_summary_model_id: str = os.getenv(
         "CHANGE_SUMMARY_MODEL_ID",
-        "claude-haiku-4-5",
+        "claude-haiku-5-5",
     )
     # How long without a save before an editing session is considered closed.
     story_edit_session_idle_seconds: int = int(
@@ -166,32 +166,27 @@ class Settings(BaseModel):
     # Internal API token for CronJob endpoints (cleanup, etc.)
     internal_api_token: str | None = os.getenv("INTERNAL_API_TOKEN")
 
-    # Neptune / Graph Database
-    neptune_host: str | None = os.getenv("NEPTUNE_HOST")
-    neptune_port: int = int(os.getenv("NEPTUNE_PORT", "8182"))
-    neptune_region: str = os.getenv("NEPTUNE_REGION", "us-east-1")
-    neptune_iam_auth: bool = _as_bool(os.getenv("NEPTUNE_IAM_AUTH"), False)
-    neptune_env_prefix: str = os.getenv("NEPTUNE_ENV_PREFIX", "local")
+    # Knowledge layer (PostgreSQL kg_* tables)
     graph_augmentation_enabled: bool = _as_bool(
         os.getenv("GRAPH_AUGMENTATION_ENABLED"), True
     )
-
-    # Local graph database (TinkerPop Gremlin Server) — used when NEPTUNE_HOST
-    # is not set.  Inside Docker Compose the service name is "neptune-local"
-    # on port 8182; on the host machine use "localhost:18182".
-    local_graph_host: str = os.getenv("LOCAL_GRAPH_HOST", "localhost")
-    local_graph_port: int = int(os.getenv("LOCAL_GRAPH_PORT", "18182"))
+    # Gather people/places/events/objects from saved stories into the knowledge
+    # layer (kg_* tables). Independent of graph_augmentation_enabled, which
+    # governs whether AI context reads the result.
+    knowledge_extraction_enabled: bool = _as_bool(
+        os.getenv("KNOWLEDGE_EXTRACTION_ENABLED"), True
+    )
 
     # Intent analysis model (lightweight, fast)
     intent_analysis_model_id: str = os.getenv(
         "INTENT_ANALYSIS_MODEL_ID",
-        "claude-haiku-4-5",
+        "claude-haiku-5-5",
     )
 
     # Entity extraction model
     entity_extraction_model_id: str = os.getenv(
         "ENTITY_EXTRACTION_MODEL_ID",
-        "claude-haiku-4-5",
+        "claude-sonnet-5-5",
     )
 
     @model_validator(mode="after")

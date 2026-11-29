@@ -22,7 +22,7 @@ Concise guide for provisioning and operating the AWS foundation that hosts Mosai
 ## Storage & Data
 - **S3:** media buckets with versioning and encryption.
 - **RDS PostgreSQL 16** `mosaic-lean-db` (`db.t4g.micro`, pgvector, 7-day backups, deletion protection). See [DATABASE_SETUP.md](DATABASE_SETUP.md).
-- **Graph:** Neptune is retired and graph augmentation is disabled in prod. A local Gremlin server remains in Docker Compose for development.
+- **Knowledge layer:** gathered people, places and events live in PostgreSQL (see [ADR 0003](adr/0003-postgres-knowledge-store.md)). Neptune was retired in 2026-10 and its infrastructure code has been removed.
 - **Secrets:** Secrets Manager (`mosaic/{env}/...`) injected into tasks at start; non-secret config in `infra/config/runtime-env/{env}.yaml`; image tag per environment in SSM.
 
 ## Identity & Access Management

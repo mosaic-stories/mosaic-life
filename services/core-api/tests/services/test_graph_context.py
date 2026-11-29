@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.knowledge_graph import KnowledgeGraph, PostgresKnowledgeGraph
+from app.models.user import User
+from app.models.knowledge_graph import KgNode
 from app.schemas.retrieval import ChunkResult
 from app.services.circuit_breaker import CircuitBreaker
 from app.services.graph_context import (
@@ -15,7 +20,9 @@ from app.services.graph_context import (
     GraphContextService,
 )
 from app.services.graph_traversal import GraphResult
+from app.services import knowledge as k
 from app.services.intent_analyzer import QueryIntent
+from tests.kg_support import World, find_claim
 
 
 # ---------------------------------------------------------------------------
@@ -82,17 +89,18 @@ async def _async_gen_chunks():
 
 
 def _make_graph_adapter() -> AsyncMock:
-    """Build a mock GraphAdapter."""
-    adapter = AsyncMock()
+    """Build a mock KnowledgeGraph."""
+    adapter = AsyncMock(spec=KnowledgeGraph)
     adapter.get_connections = AsyncMock(return_value=[])
     adapter.get_related_stories = AsyncMock(return_value=[])
-    adapter.query = AsyncMock(return_value=[])
     adapter.health_check = AsyncMock(return_value=True)
     return adapter
 
 
 def _make_db_session() -> AsyncMock:
-    return AsyncMock()
+    db = AsyncMock()
+    db.scalar.return_value = uuid4()
+    return db
 
 
 def _make_circuit_breaker(state: str = "closed") -> MagicMock:
@@ -373,7 +381,7 @@ class TestAssembleContextGraphTraversal:
                 user_id=user_id,
                 persona_type="companion",
                 db=db,
-                person_id="person-123",
+                person_id=str(uuid4()),
             )
 
         mock_traverse.assert_called_once()
@@ -816,7 +824,7 @@ class TestCircuitBreakerBehavior:
             ),
             patch(
                 "app.services.graph_context.GraphTraversalService.traverse",
-                new=AsyncMock(side_effect=Exception("Neptune connection refused")),
+                new=AsyncMock(side_effect=Exception("graph connection refused")),
             ),
         ):
             result = await service.assemble_context(
@@ -1237,3 +1245,171 @@ class TestFormattedContextStructure:
             call_args.args[2] if len(call_args.args) > 2 else None
         )
         assert called_history == history
+
+
+# ---------------------------------------------------------------------------
+# Database-backed contract: real knowledge rows, real traversal, real access filter
+# ---------------------------------------------------------------------------
+
+
+async def _assemble(
+    graph: PostgresKnowledgeGraph,
+    db: AsyncSession,
+    world: World,
+    user: User,
+    *,
+    intent: QueryIntent | None = None,
+    **kwargs: object,
+) -> AssembledContext:
+    service = GraphContextService(
+        graph_adapter=graph,
+        llm_provider=_make_llm_provider(),
+        intent_model_id="claude-haiku",
+    )
+    relational = QueryIntent(
+        intent="relational",
+        entities={
+            "people": ["Aunt Rose"],
+            "places": [],
+            "time_periods": [],
+            "events": [],
+            "objects": [],
+        },
+        confidence=0.9,
+    )
+    with (
+        patch(
+            "app.services.graph_context.IntentAnalyzer.analyze",
+            new=AsyncMock(return_value=intent or relational),
+        ),
+        patch(
+            "app.services.graph_context.retrieve_context",
+            new=AsyncMock(return_value=[]),
+        ),
+    ):
+        return await service.assemble_context(
+            query="Tell me about Aunt Rose",
+            legacy_id=world.legacy.id,
+            user_id=user.id,
+            persona_type="family",
+            db=db,
+            legacy_name=world.legacy.name,
+            **kwargs,  # type: ignore[arg-type]
+        )
+
+
+class TestAssembleContextContract:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("explicit", [False, True])
+    async def test_shared_person_uses_requested_legacy(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+        explicit: bool,
+    ) -> None:
+        # An older subject node with the same person id must not win resolution.
+        db_session.add(
+            KgNode(
+                legacy_id=kg_world.other_legacy.id,
+                type="person",
+                name="Other subject",
+                name_key="other subject",
+                person_id=kg_world.legacy.person_id,
+                created_at=datetime(2000, 1, 1, tzinfo=timezone.utc),
+            )
+        )
+        await db_session.commit()
+        options = {"person_id": str(kg_world.legacy.person_id)} if explicit else {}
+        assembled = await _assemble(
+            knowledge_graph, db_session, kg_world, kg_world.member, **options
+        )
+        assert {r.story_id for r in assembled.graph_results} == {
+            str(kg_world.chicago_story.id),
+            str(kg_world.springfield_story.id),
+        }
+
+    @pytest.mark.asyncio
+    async def test_member_gets_readable_stories_the_graph_found(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        assembled = await _assemble(
+            knowledge_graph, db_session, kg_world, kg_world.member
+        )
+
+        # The owner's personal story is filtered by the existing access filter.
+        assert {r.story_id for r in assembled.graph_results} == {
+            str(kg_world.chicago_story.id),
+            str(kg_world.springfield_story.id),
+        }
+        assert assembled.metadata.graph_count == 2
+        assert "graph" in assembled.metadata.sources
+        assert "Connected Stories (from graph)" in assembled.formatted_context
+
+    @pytest.mark.asyncio
+    async def test_author_also_sees_their_personal_story(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        assembled = await _assemble(
+            knowledge_graph, db_session, kg_world, kg_world.owner
+        )
+
+        assert str(kg_world.personal_story.id) in {
+            r.story_id for r in assembled.graph_results
+        }
+
+    @pytest.mark.asyncio
+    async def test_subject_is_resolved_from_the_legacy_when_not_given(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        implicit = await _assemble(
+            knowledge_graph, db_session, kg_world, kg_world.member
+        )
+        explicit = await _assemble(
+            knowledge_graph,
+            db_session,
+            kg_world,
+            kg_world.member,
+            person_id=str(kg_world.legacy.person_id),
+        )
+
+        assert implicit.graph_results
+        assert implicit.graph_results == explicit.graph_results
+
+    @pytest.mark.asyncio
+    async def test_non_member_gets_nothing_from_the_graph(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+        test_user_3: User,
+    ) -> None:
+        assembled = await _assemble(knowledge_graph, db_session, kg_world, test_user_3)
+        assert assembled.graph_results == []
+
+    @pytest.mark.asyncio
+    async def test_disputed_claim_does_not_reach_the_conversation(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        family = await find_claim(db_session, "family_of", "Aunt Rose")
+        await k.dispute_claim(db_session, family.id, kg_world.owner.id)
+
+        assembled = await _assemble(
+            knowledge_graph, db_session, kg_world, kg_world.member
+        )
+
+        assert assembled.graph_results == []
+        assert assembled.metadata.graph_count == 0
+        assert "graph" not in assembled.metadata.sources
