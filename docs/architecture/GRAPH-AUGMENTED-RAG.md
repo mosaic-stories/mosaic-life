@@ -1,8 +1,8 @@
 # Graph-Augmented RAG Overview
 
-> **Status (2026-11):** Neptune was retired and graph augmentation is disabled in production. This describes the implemented design; the local Gremlin server still supports development. See the [MkDocs configuration guide](../../apps/docs/docs/developer-guide/graph-rag-configuration.md).
+> **Status (2026-11):** The knowledge layer is stored in PostgreSQL (`kg_nodes`, `kg_claims`, `kg_claim_evidence`, `kg_claim_votes`; see [ADR 0003](../adr/0003-postgres-knowledge-store.md)). Neptune was retired and graph augmentation is disabled in production and staging until the `knowledge-layer-postgres` rollout completes. See the [MkDocs configuration guide](../../apps/docs/docs/developer-guide/graph-rag-configuration.md).
 
-The Graph-Augmented RAG system (implemented February 2026) enhances AI persona conversations by combining pgvector embedding search with Neptune graph traversals. It discovers connections between people, places, events, and objects across stories to produce richer, more connected context for persona responses.
+The Graph-Augmented RAG system (implemented February 2026) enhances AI persona conversations by combining pgvector embedding search with traversals of the PostgreSQL knowledge layer. It discovers connections between people, places, events, and objects across stories to produce richer, more connected context for persona responses.
 
 ## Architecture Summary
 
@@ -27,7 +27,7 @@ flowchart LR
     CB -.->|wraps| AF
 ```
 
-The `GraphContextService` orchestrates the pipeline: parallel intent analysis and embedding search, followed by graph traversal, access filtering, merge/rank/deduplication, and token budget formatting. A circuit breaker provides graceful fallback to embedding-only when Neptune is unavailable.
+The `GraphContextService` orchestrates the pipeline: parallel intent analysis and embedding search, followed by graph traversal, access filtering, merge/rank/deduplication, and token budget formatting. A circuit breaker provides graceful fallback to embedding-only when knowledge-layer reads fail.
 
 ## Key Files
 
@@ -38,12 +38,11 @@ The `GraphContextService` orchestrates the pipeline: parallel intent analysis an
 | `services/core-api/app/services/graph_traversal.py` | Maps intents to graph queries |
 | `services/core-api/app/services/entity_extraction.py` | Extracts entities from stories at ingestion |
 | `services/core-api/app/services/circuit_breaker.py` | Three-state circuit breaker |
-| `services/core-api/app/adapters/graph_adapter.py` | GraphAdapter ABC |
-| `services/core-api/app/adapters/local_graph.py` | TinkerPop/Gremlin adapter (local dev) |
-| `services/core-api/app/adapters/neptune_graph.py` | AWS Neptune/openCypher adapter (production) |
-| `services/core-api/app/adapters/graph_factory.py` | Factory: selects adapter based on config |
+| `services/core-api/app/adapters/knowledge_graph.py` | KnowledgeGraph read interface + PostgreSQL implementation over `kg_edges` |
+| `services/core-api/app/services/knowledge.py` | Knowledge service: writes entities, claims and evidence on story save |
+| `services/core-api/app/models/knowledge_graph.py` | SQLAlchemy models for the `kg_*` tables |
 | `services/core-api/app/config/personas.yaml` | Persona definitions + traversal configs |
-| `services/core-api/app/config/settings.py` | Neptune and graph settings (env vars) |
+| `services/core-api/app/config/settings.py` | Knowledge layer and graph augmentation settings (env vars) |
 | `services/core-api/app/config/graph_suggestions.txt` | Graph suggestion directive for elicitation |
 | `services/core-api/app/adapters/storytelling.py` | Integration point: prepare_turn() uses GraphContextService |
 | `services/core-api/app/services/story_evolution.py` | Graph-enriched opening messages + pre-summarization |
@@ -55,12 +54,8 @@ The `GraphContextService` orchestrates the pipeline: parallel intent analysis an
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GRAPH_AUGMENTATION_ENABLED` | `true` | Master toggle for graph features |
-| `NEPTUNE_HOST` | *(none)* | Neptune endpoint; unset = local TinkerPop |
-| `NEPTUNE_PORT` | `8182` | Neptune/Gremlin port |
-| `NEPTUNE_REGION` | `us-east-1` | AWS region for IAM auth |
-| `NEPTUNE_IAM_AUTH` | `false` | Enable SigV4 signing |
-| `NEPTUNE_ENV_PREFIX` | `local` | Label prefix for env isolation |
+| `KNOWLEDGE_EXTRACTION_ENABLED` | `true` | Gather entities and claims into the `kg_*` tables when a story is saved |
+| `GRAPH_AUGMENTATION_ENABLED` | `true` | AI context reads the knowledge layer |
 | `INTENT_ANALYSIS_MODEL_ID` | `claude-haiku-4-5` | Bedrock model for intent classification |
 | `ENTITY_EXTRACTION_MODEL_ID` | `claude-haiku-4-5` | Bedrock model for entity extraction |
 

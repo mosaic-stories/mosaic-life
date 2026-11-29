@@ -1,6 +1,6 @@
 # GitHub Copilot Instructions — Mosaic Life
 
-Mosaic Life is a memorial stories platform: FastAPI + PostgreSQL + Neptune backend (`services/core-api`), React 18 + TypeScript + Vite frontend (`apps/web`), Helm/ArgoCD GitOps deploys. The audience includes grieving families — UI copy must stay warm and human.
+Mosaic Life is a memorial stories platform: FastAPI + PostgreSQL backend (`services/core-api`, knowledge layer in PostgreSQL), React 18 + TypeScript + Vite frontend (`apps/web`), ECS Fargate deploys via GitHub Actions and CDK. The audience includes grieving families — UI copy must stay warm and human.
 
 **Canonical guidance (read in this order when anything conflicts):**
 
@@ -25,7 +25,7 @@ Skip the proposal only for: refactors with no behavior change, test additions, d
 - **Docker Compose only** for local dev: `docker compose -f infra/compose/docker-compose.yml ...` — never standalone `docker` commands.
 - **uv only** for Python: `uv run pytest`, `uv sync` — never `pip` or bare `python`.
 - **No git worktrees** — work on `develop` or a feature branch in the main workspace.
-- **GitOps for production** — all changes via commits + CI + ArgoCD; never manual kubectl/helm.
+- **Repo-driven production** — all changes via commits + CI (ECS release workflow) + CDK; never manual changes to ECS services or CDK-owned resources.
 - **Never commit secrets**; sanitize user content; validate inputs (zod / Pydantic).
 
 ## Quality gates (before any work is "done")

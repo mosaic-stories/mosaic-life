@@ -33,12 +33,12 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 5. Remove Neptune and Gremlin from the backend and local stack (PR 5)
 
-- [ ] 5.1 Delete `app/adapters/graph_adapter.py`, `neptune_graph.py`, `local_graph.py`, `graph_factory.py` and their tests; remove the `NEPTUNE_*` and `LOCAL_GRAPH_*` settings and Neptune-specific metrics; verify `grep -rn -i "neptune\|gremlin" services/core-api/app` returns nothing
-- [ ] 5.2 Remove the graph mirror writes from `app/services/connection.py`, `connection_request.py` and `member_profile.py` (including `_sync_relationship_to_graph`), delete `scripts/backfill_member_relationships.py`, and update `tests/test_member_profile_service.py`; verify the connection and member-profile tests pass
-- [ ] 5.3 Remove `gremlinpython` from `pyproject.toml` and refresh the lock file with `uv lock`; verify `uv sync` succeeds and the app starts
-- [ ] 5.4 Remove the `neptune-local` and `graph-explorer` services, the `neptune-data` volume and `infra/compose/neptune-local/` from the compose setup, and the Neptune lines from `justfile`; verify the compose stack starts and `/readyz` returns healthy with no graph service running
-- [ ] 5.5 Update developer documentation to describe the PostgreSQL knowledge layer and remove Neptune instructions: `CLAUDE.md`, `AGENTS.md`, `README.md`, `.github/copilot-instructions.md`, `docs/architecture/MVP-SIMPLIFIED-ARCHITECTURE.md`, `docs/architecture/GRAPH-AUGMENTED-RAG.md`, `apps/docs/docs/developer-guide/graph-augmented-rag.md` and `graph-rag-configuration.md`; verify `just docs-build` succeeds
-- [ ] 5.6 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 5.1 Delete `app/adapters/graph_adapter.py`, `neptune_graph.py`, `local_graph.py`, `graph_factory.py` and their tests; remove the `NEPTUNE_*` and `LOCAL_GRAPH_*` settings and Neptune-specific metrics; verify `grep -rn -i "neptune\|gremlin" services/core-api/app` returns nothing
+- [x] 5.2 Remove the graph mirror writes from `app/services/connection.py`, `connection_request.py` and `member_profile.py` (including `_sync_relationship_to_graph`), delete `scripts/backfill_member_relationships.py`, and update `tests/test_member_profile_service.py`; verify the connection and member-profile tests pass
+- [x] 5.3 Remove `gremlinpython` from `pyproject.toml` and refresh the lock file with `uv lock`; verify `uv sync` succeeds and the app starts
+- [x] 5.4 Remove the `neptune-local` and `graph-explorer` services, the `neptune-data` volume and `infra/compose/neptune-local/` from the compose setup, and the Neptune lines from `justfile`; verify the compose stack starts and `/readyz` returns healthy with no graph service running
+- [x] 5.5 Update developer documentation to describe the PostgreSQL knowledge layer and remove Neptune instructions: `CLAUDE.md`, `AGENTS.md`, `README.md`, `.github/copilot-instructions.md`, `docs/architecture/MVP-SIMPLIFIED-ARCHITECTURE.md`, `docs/architecture/GRAPH-AUGMENTED-RAG.md`, `apps/docs/docs/developer-guide/graph-augmented-rag.md` and `graph-rag-configuration.md`; verify `just docs-build` succeeds
+- [x] 5.6 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 6. Remove Neptune from infrastructure definitions (PR 6)
 
