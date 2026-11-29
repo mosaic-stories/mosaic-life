@@ -40,7 +40,18 @@ The former `graph` flag (`-c graph=neptune`) is removed along with the Neptune s
 
 Flags are not sticky. A deploy that omits one removes what it controlled (CloudFormation deletes DNS records and db-copy tooling dropped from the template). Pass the full set every manual deploy, e.g. `cd infra/cdk && npx cdk deploy MosaicEcsRuntimeStack-prod -c leanRuntime=true -c manageDns=prod,staging`.
 
-**Merges deploy.** `.github/workflows/cdk-deploy.yml` runs `cdk deploy --all` on pushes to `main`/`develop` that touch `infra/cdk/**` (the `environment` context is unused, so every stack deploys every time). While `leanRuntime` is `false` in `cdk.json`, merges ignore the lean stacks. Once cutover step 12.5 sets `leanRuntime: true` and `manageDns: "prod,staging"` there, every such merge deploys them too. `bin/mosaic-life.ts` still instantiates `MosaicAuroraDatabaseStack` and `MosaicLiteLLMSharedStack` unless `legacyData` is false, so after those are destroyed (tasks 1.3, 13.1) the next `cdk deploy --all` would recreate them: remove them from `bin` first. Editing only `infra/config/runtime-env/*.yaml` does not match the path filter; run the workflow manually (`workflow_dispatch`) or deploy by hand.
+**Merges deploy.** `.github/workflows/cdk-deploy.yml` runs on pushes to `main`/`develop` that touch `infra/cdk/**`, `infra/config/runtime-env/**` or the workflow itself, and on `workflow_dispatch`. Each environment deploys only its own stacks (`cdk deploy --exclusively`):
+
+| Trigger | Stacks |
+|---|---|
+| `develop`, or dispatch with `staging` | `MosaicStagingResourcesStack`, `MosaicEcsRuntimeStack-staging` |
+| `main`, or dispatch with `prod` | `MosaicLifeStack`, `MosaicAlbAccessLogsStack`, `MosaicRdsStack`, `MosaicEcsRuntimeStack-shared`, `MosaicEcsRuntimeStack-prod` |
+
+A `develop` merge therefore never changes prod, and a `main` merge never applies `main`'s copy of `staging.yaml`. Shared stacks change only from `main`.
+
+The CDK job shares the `ecs-deploy-{env}` concurrency group with the release job (`deploy-ecs`), so the two never overlap for one environment. The runtime stack reads the image from `/mosaiclife/{env}/image-tag` when it deploys. If CDK runs first, it keeps the image that is running. If the release runs first, it records its new tag before releasing the group. Before this, a merge that touched `infra/cdk` could finish its CDK deploy after the release and restore the previous image (seen on 2026-11-29).
+
+`bin/mosaic-life.ts` still instantiates `MosaicAuroraDatabaseStack` and `MosaicLiteLLMSharedStack` unless `legacyData` is false. Keep it false, or remove them from `bin`.
 
 ## Preconditions
 
