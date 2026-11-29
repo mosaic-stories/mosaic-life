@@ -45,7 +45,7 @@ async function setup(page: Page, existing = false, summary = false) {
     messages = [...messages, opening];
     await route.fulfill({ contentType: 'text/event-stream', body: 'data: {"type":"done","message_id":"opening-1"}\n\n' });
   });
-  return { counts: () => ({ starts, seeds }), failNext: () => { fail = true; } };
+  return { counts: () => ({ starts, seeds }), failNext: () => { fail = true; }, saveOpening: () => { messages = [...messages, opening]; } };
 }
 
 for (const mobile of [false, true]) {
@@ -145,4 +145,80 @@ test('discard and reopen requires another explicit start', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Start chat', exact: true })).toBeVisible();
   await expect(page.getByPlaceholder('Ask about the story...')).toHaveCount(0);
   expect(api.counts().seeds).toBe(1);
+});
+
+
+type StreamingWindow = Window & { openingStream: ReadableStreamDefaultController<Uint8Array> };
+async function stageOpening(page: Page) {
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/ai/conversations/') && url.includes('/seed?')) {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) { (window as StreamingWindow).openingStream = controller; },
+        });
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      return originalFetch(input, init);
+    };
+  });
+}
+async function seedEvent(page: Page, event: object) {
+  await page.evaluate((data) => {
+    (window as StreamingWindow).openingStream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`));
+  }, event);
+}
+
+for (const { mobile, summary } of [{ mobile: false, summary: false }, { mobile: true, summary: false }, { mobile: false, summary: true }]) {
+  test(`opening text renders before done (mobile=${mobile}, summary=${summary})`, async ({ page }) => {
+    if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+    const api = await setup(page, summary, summary);
+    await stageOpening(page);
+    await page.goto(summary ? `${path}?conversation_id=conv-1` : path);
+    if (mobile) await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await page.getByRole('button', { name: 'Start chat', exact: true }).click();
+    await page.waitForFunction(() => !!(window as StreamingWindow).openingStream);
+    await seedEvent(page, { type: 'chunk', content: 'What stands out' });
+    await expect(page.getByText('What stands out', { exact: true })).toBeVisible();
+    await expect(page.getByPlaceholder('Ask about the story...')).toHaveCount(0);
+    if (!mobile) {
+      await page.getByRole('button', { name: 'Versions', exact: true }).click();
+      await page.getByRole('button', { name: 'AI Persona', exact: true }).click();
+      await expect(page.getByText('What stands out', { exact: true })).toBeVisible();
+    }
+    await seedEvent(page, { type: 'chunk', content: ' about this memory?' });
+    await expect(page.getByText(opening.content, { exact: true })).toHaveCount(summary ? 2 : 1);
+    await expect(page.getByPlaceholder('Ask about the story...')).toHaveCount(0);
+    api.saveOpening();
+    await seedEvent(page, { type: 'done', message_id: opening.id });
+    await page.evaluate(() => (window as StreamingWindow).openingStream.close());
+    await expect(page.getByPlaceholder('Ask about the story...')).toBeEnabled();
+    await expect(page.getByText(opening.content, { exact: true })).toHaveCount(summary ? 2 : 1);
+  });
+}
+
+test('interrupted streaming text stays visible and retry replaces it', async ({ page }) => {
+  const api = await setup(page);
+  await stageOpening(page);
+  await page.goto(path);
+  await page.getByRole('button', { name: 'Start chat', exact: true }).click();
+  await page.waitForFunction(() => !!(window as StreamingWindow).openingStream);
+  await seedEvent(page, { type: 'chunk', content: 'An unfinished response' });
+  await expect(page.getByText('An unfinished response', { exact: true })).toBeVisible();
+  await seedEvent(page, { type: 'error', message: 'Connection interrupted' });
+  await page.evaluate(() => (window as StreamingWindow).openingStream.close());
+  await expect(page.getByText('Response interrupted.')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Connection interrupted');
+  await page.evaluate(() => { delete (window as Partial<StreamingWindow>).openingStream; });
+  await page.getByRole('button', { name: 'Retry start chat' }).click();
+  await page.waitForFunction(() => !!(window as StreamingWindow).openingStream);
+  await expect(page.getByText('An unfinished response', { exact: true })).toHaveCount(0);
+  await seedEvent(page, { type: 'chunk', content: opening.content });
+  await expect(page.getByText(opening.content, { exact: true })).toBeVisible();
+  api.saveOpening();
+  await seedEvent(page, { type: 'done', message_id: opening.id });
+  await page.evaluate(() => (window as StreamingWindow).openingStream.close());
+  await expect(page.getByPlaceholder('Ask about the story...')).toBeEnabled();
+  await expect(page.getByText(opening.content, { exact: true })).toHaveCount(1);
 });

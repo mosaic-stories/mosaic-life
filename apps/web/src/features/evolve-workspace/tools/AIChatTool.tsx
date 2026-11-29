@@ -40,6 +40,8 @@ export function AIChatTool({ legacyId, storyId, conversationId }: AIChatToolProp
     streamSignal: activation?.controller.signal,
   });
 
+  const showTranscript = !!activation && messages.some((message) => message.content.trim());
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isReady]);
@@ -64,7 +66,9 @@ export function AIChatTool({ legacyId, storyId, conversationId }: AIChatToolProp
       <PersonaSelector disabled={isStreaming || isStarting} />
 
       {!isReady && (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className={showTranscript
+          ? 'shrink-0 flex flex-col items-center gap-3 p-3 text-center'
+          : 'flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center'}>
           {isStarting ? (
             <p role="status" className="text-sm text-neutral-500">Starting your conversation…</p>
           ) : (
@@ -77,7 +81,7 @@ export function AIChatTool({ legacyId, storyId, conversationId }: AIChatToolProp
         </div>
       )}
 
-      {isReady && (
+      {showTranscript && (
         <>
           {/* Messages */}
           <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
@@ -99,11 +103,19 @@ export function AIChatTool({ legacyId, storyId, conversationId }: AIChatToolProp
                 ) : (
                   <span className="whitespace-pre-wrap">{msg.content}</span>
                 )}
+                {msg.status === 'error' && (
+                  <p className="mt-1 text-xs text-red-700">Response interrupted.</p>
+                )}
               </div>
             ))}
             <div ref={messagesEndRef} />
           </div>
 
+        </>
+      )}
+
+      {isReady && (
+        <>
           {/* Error */}
           {error && (
             <div className="px-3 py-2 bg-red-50 text-red-700 text-xs flex items-center justify-between">

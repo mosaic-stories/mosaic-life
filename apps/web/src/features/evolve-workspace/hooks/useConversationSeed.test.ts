@@ -107,6 +107,9 @@ describe('explicit conversation initialization', () => {
     await act(async () => { start = result.current(); });
     await act(async () => { useEvolveWorkspaceStore.getState().reset(); await start; });
     expect(stream.signal.aborted).toBe(true);
+    useAIChatStore.getState().reset();
+    act(() => mocks.seed.mock.calls[0][2]('Late discarded text'));
+    expect(useAIChatStore.getState().getActiveMessages()).toEqual([]);
     expect(status()).toBeUndefined();
   });
 
@@ -121,4 +124,59 @@ describe('explicit conversation initialization', () => {
     expect(status()).toBe('error');
     expect(useEvolveWorkspaceStore.getState().chatActivation.biographer.error).toContain('empty');
   });
+});
+
+it.each(['default', 'evolve_summary'] as const)('renders %s chunks before done and reconciles one saved response', async (mode) => {
+  useEvolveWorkspaceStore.getState().setSeedMode(mode);
+  const history = mode === 'evolve_summary' ? [opening] : [];
+  mocks.history.mockResolvedValue({ messages: history });
+  const hook = renderHook(() => useConversationSeed('conv-1', 'story-1', 'legacy-1'));
+  let start!: Promise<void>;
+  await act(async () => { start = hook.result.current(); });
+  act(() => mocks.seed.mock.calls[0][2]('First words'));
+  expect(useAIChatStore.getState().getActiveMessages().at(-1)).toMatchObject({ content: 'First words', status: 'streaming' });
+  expect(status()).toBe('starting');
+  hook.unmount();
+  const remount = renderHook(() => useConversationSeed('conv-1', 'story-1', 'legacy-1'));
+  await act(async () => { await remount.result.current(); });
+  act(() => mocks.seed.mock.calls[0][2](' and more.'));
+  expect(useAIChatStore.getState().getActiveMessages().at(-1)?.content).toBe('First words and more.');
+  expect(mocks.seed).toHaveBeenCalledTimes(1);
+  let load!: (value: { messages: Message[] }) => void;
+  mocks.history.mockReturnValue(new Promise((resolve) => { load = resolve; }));
+  await act(async () => { mocks.seed.mock.calls[0][3]('saved-opening'); });
+  expect(status()).toBe('starting');
+  expect(useAIChatStore.getState().getActiveMessages().at(-1)?.content).toBe('First words and more.');
+  const saved = { ...opening, id: 'saved-opening', content: 'First words and more.' };
+  await act(async () => { load({ messages: [...history, saved] }); await start; });
+  expect(status()).toBe('ready');
+  expect(useAIChatStore.getState().getActiveMessages().map((message) => message.id)).toEqual([...history.map((message) => message.id), 'saved-opening']);
+});
+
+it('retains a failed partial response and replaces it with fresh history on retry', async () => {
+  const { result } = renderHook(() => useConversationSeed('conv-1', 'story-1', 'legacy-1'));
+  let start!: Promise<void>;
+  await act(async () => { start = result.current(); });
+  act(() => mocks.seed.mock.calls[0][2]('Interrupted words'));
+  await act(async () => { mocks.seed.mock.calls[0][4]('Disconnected'); await start; });
+  expect(useAIChatStore.getState().getActiveMessages().at(-1)).toMatchObject({ content: 'Interrupted words', status: 'error' });
+  act(() => mocks.seed.mock.calls[0][2](' stale chunk'));
+  expect(useAIChatStore.getState().getActiveMessages().at(-1)?.content).toBe('Interrupted words');
+  await act(async () => { start = result.current(); });
+  expect(useAIChatStore.getState().getActiveMessages()).toHaveLength(1);
+  expect(useAIChatStore.getState().getActiveMessages()[0].content).toBe('');
+  mocks.history.mockResolvedValue({ messages: [opening] });
+  await act(async () => { mocks.seed.mock.calls[1][3]('opening'); await start; });
+  expect(status()).toBe('ready');
+  expect(useAIChatStore.getState().getActiveMessages()).toHaveLength(1);
+});
+
+it('loads the persisted opening after a 204 without leaving a placeholder', async () => {
+  const { result } = renderHook(() => useConversationSeed('conv-1', 'story-1', 'legacy-1'));
+  let start!: Promise<void>;
+  await act(async () => { start = result.current(); });
+  mocks.history.mockResolvedValue({ messages: [opening] });
+  await act(async () => { mocks.seed.mock.calls[0][3](''); await start; });
+  expect(status()).toBe('ready');
+  expect(useAIChatStore.getState().getActiveMessages().map((message) => message.id)).toEqual(['opening']);
 });

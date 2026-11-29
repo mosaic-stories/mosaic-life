@@ -1,9 +1,9 @@
 import { it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { useEvolveWorkspaceStore } from '../store/useEvolveWorkspaceStore';
-const mocks = vi.hoisted(() => ({ send: vi.fn(), start: vi.fn() }));
+const mocks = vi.hoisted(() => ({ send: vi.fn(), start: vi.fn(), status: 'complete' as 'complete' | 'streaming' | 'error' }));
 vi.mock('@/features/ai-chat/hooks/useAIChat', () => ({
-  useAIChat: () => ({ messages: [{ role: 'assistant', content: 'Existing opening' }],
+  useAIChat: () => ({ messages: [{ role: 'assistant', content: 'Existing opening', status: mocks.status }],
     isStreaming: false, error: null, sendMessage: mocks.send,
     retryLastMessage: vi.fn(), clearError: vi.fn() }),
 }));
@@ -11,11 +11,12 @@ vi.mock('../hooks/useConversationSeed', () => ({ useConversationSeed: () => mock
 vi.mock('../components/PersonaSelector', () => ({
   PersonaSelector: ({ disabled }: { disabled: boolean }) => <button disabled={disabled}>Persona</button>,
 }));
-vi.mock('streamdown', () => ({ Streamdown: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
+vi.mock('streamdown', () => ({ Streamdown: ({ children, isAnimating }: { children: React.ReactNode; isAnimating: boolean }) => <div data-streaming={isAnimating}>{children}</div> }));
 vi.mock('streamdown/styles.css', () => ({}));
 import { AIChatTool } from './AIChatTool';
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.status = 'complete';
   useEvolveWorkspaceStore.getState().reset();
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -64,4 +65,22 @@ it('offers retry and keeps the composer hidden after failure', () => {
   expect(screen.queryByRole('textbox')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Retry start chat' }));
   expect(mocks.start).toHaveBeenCalledTimes(1);
+});
+
+
+it('shows incoming text through the streaming renderer before sending becomes available', () => {
+  mocks.status = 'streaming';
+  view(); activate('starting');
+  expect(screen.getByText('Existing opening').getAttribute('data-streaming')).toBe('true');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+});
+
+it('retains partial text visibly marked as interrupted alongside retry', () => {
+  mocks.status = 'error';
+  view(); activate('error', 'Disconnected');
+  expect(screen.getByText('Existing opening')).toBeTruthy();
+  expect(screen.getByText('Response interrupted.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Retry start chat' })).toBeTruthy();
+  expect(screen.queryByRole('textbox')).toBeNull();
 });
