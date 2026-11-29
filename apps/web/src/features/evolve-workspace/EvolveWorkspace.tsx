@@ -96,6 +96,21 @@ export default function EvolveWorkspace({ storyId: propStoryId, legacyId: propLe
     }
   }, [evolveConversationId, activePersonaId, conversationIds, setConversationForPersona]);
 
+  // Opening Evolve never creates a session (it's lazy), but when one already
+  // exists (page refresh, returning to the story) hydrate the persona's
+  // conversation from it so the chat shows the existing history on load,
+  // instead of looking empty until the first send resolves the conversation.
+  // Reads only — never creates anything.
+  useEffect(() => {
+    if (
+      activeEvolution &&
+      activeEvolution.persona_id === activePersonaId &&
+      !conversationIds[activePersonaId]
+    ) {
+      setConversationForPersona(activePersonaId, activeEvolution.conversation_id);
+    }
+  }, [activeEvolution, activePersonaId, conversationIds, setConversationForPersona]);
+
   // Reset stores on unmount so navigation away starts clean.
   useEffect(() => {
     return () => {

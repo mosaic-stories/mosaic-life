@@ -179,6 +179,38 @@ describe('EvolveWorkspace conversation handoff', () => {
     expect(mocks.createNewConversation).not.toHaveBeenCalled();
   });
 
+  it('hydrates the persona conversation from an existing active session so history loads on mount', async () => {
+    mocks.activeEvolution = {
+      id: 'session-1',
+      persona_id: 'biographer',
+      conversation_id: 'session-conv',
+      draft_version_id: null,
+    } as never;
+
+    renderWithProviders();
+
+    await waitFor(() => {
+      expect(useEvolveWorkspaceStore.getState().conversationIds['biographer']).toBe('session-conv');
+    });
+    expect(mocks.createNewConversation).not.toHaveBeenCalled();
+  });
+
+  it('does not map a session conversation onto a different persona', async () => {
+    mocks.activeEvolution = {
+      id: 'session-1',
+      persona_id: 'friend',
+      conversation_id: 'friend-conv',
+      draft_version_id: null,
+    } as never;
+
+    renderWithProviders();
+
+    await waitFor(() => {
+      expect(useEvolveWorkspaceStore.getState().seedMode).toBe('default');
+    });
+    expect(useEvolveWorkspaceStore.getState().conversationIds['biographer']).toBeUndefined();
+  });
+
   it('does not bootstrap a session on mount even when the active-session lookup 404s', async () => {
     mocks.activeEvolutionError = { status: 404 } as unknown as Error;
 
