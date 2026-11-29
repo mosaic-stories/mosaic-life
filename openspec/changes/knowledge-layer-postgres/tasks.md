@@ -66,17 +66,17 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 9. Ownership: export and deletion (PR 9)
 
-- [ ] 9.1 Add a `knowledge` section to the user data export in `app/services/settings.py`: claims evidenced by the user's stories with entity names, predicate, status and provenance, plus the user's marks; verify an export test
-- [ ] 9.2 On account deletion, recalculate the status of every claim the user had marked; verify a test where the deleted user held the only confirm mark leaves the claim `proposed`
-- [ ] 9.3 Add tests that deleting a legacy leaves no knowledge rows for it; verify they pass
-- [ ] 9.4 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 9.1 Add a `knowledge` section to the user data export in `app/services/settings.py`: claims evidenced by the user's stories with entity names, predicate, status and provenance, plus the user's marks; verify an export test
+- [x] 9.2 On account deletion, recalculate the status of every claim the user had marked; verify a test where the deleted user held the only confirm mark leaves the claim `proposed`
+- [x] 9.3 Add tests that deleting a legacy leaves no knowledge rows for it; verify they pass
+- [x] 9.4 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 10. Backfill (PR 10)
 
-- [ ] 10.1 Rework `scripts/backfill_entities.py` to write through the knowledge service: default pass over stories with `knowledge_extracted_at` null, with `--dry-run`, `--limit`, `--legacy-id` and `--all`, behind the existing AI concurrency guard; verify the dry run prints the story count and writes nothing
-- [ ] 10.2 Add a test that running the backfill twice leaves entity, claim and evidence counts unchanged and every mark intact; verify it passes
-- [ ] 10.3 Document the one-off ECS task invocation in the "One-off script" section of `infra/LEAN-RUNTIME.md`; verify the documented command matches the script's options
-- [ ] 10.4 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 10.1 Rework `scripts/backfill_entities.py` to write through the knowledge service: default pass over stories with `knowledge_extracted_at` null, with `--dry-run`, `--limit`, `--legacy-id` and `--all`, behind the existing AI concurrency guard; verify the dry run prints the story count and writes nothing
+- [x] 10.2 Add a test that running the backfill twice leaves entity, claim and evidence counts unchanged and every mark intact; verify it passes
+- [x] 10.3 Document the one-off ECS task invocation in the "One-off script" section of `infra/LEAN-RUNTIME.md`; verify the documented command matches the script's options
+- [x] 10.4 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 11. Web: gathered details section (PR 11)
 

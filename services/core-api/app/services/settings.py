@@ -6,13 +6,15 @@ from typing import Any
 from uuid import UUID
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
 from ..models.ai import AIConversation
 from ..models.associations import MediaLegacy, StoryLegacy
 from ..models.favorite import UserFavorite
+from ..models.knowledge_graph import KgClaim, KgClaimEvidence, KgClaimVote, KgNode
 from ..models.legacy_link import LegacyLink
 from ..models.legacy import Legacy, LegacyMember
 from ..models.media import Media
@@ -33,6 +35,7 @@ from ..schemas.session import SessionListResponse, SessionResponse
 from ..schemas.stats import UserStatsResponse
 from .activity import clear_user_activity
 from .email import send_data_export_email
+from .knowledge import ClaimNotFound, recalculate_claim_status
 
 logger = logging.getLogger(__name__)
 
@@ -448,8 +451,41 @@ async def delete_user_account(
     if not user:
         raise ValueError("User not found")
 
-    await db.delete(user)
-    await db.commit()
+    # Knowledge review marks go with the account (design D4). The statuses of
+    # the claims they touched are recalculated in this same transaction, so
+    # collect the claim ids before the marks disappear. Marks and provenance
+    # are cleared explicitly so the result does not depend on the database
+    # enforcing the foreign-key cascade / SET NULL (SQLite does not by default).
+    try:
+        marked_claim_ids = list(
+            (
+                await db.execute(
+                    select(KgClaimVote.claim_id).where(KgClaimVote.user_id == user_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await db.execute(delete(KgClaimVote).where(KgClaimVote.user_id == user_id))
+        await db.execute(
+            update(KgClaim)
+            .where(KgClaim.asserted_by_user_id == user_id)
+            .values(asserted_by_user_id=None)
+        )
+
+        await db.delete(user)
+        await db.flush()
+
+        for claim_id in marked_claim_ids:
+            try:
+                await recalculate_claim_status(db, claim_id)
+            except ClaimNotFound:
+                # The claim went away with the account's own content.
+                continue
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
 
 
 def _create_export_token(user_id: UUID) -> tuple[str, datetime]:
@@ -500,6 +536,85 @@ async def request_user_data_export(
     )
 
     return download_url, expires_at
+
+
+async def _build_knowledge_export(
+    db: AsyncSession, user_id: UUID, story_ids: list[UUID]
+) -> dict[str, Any]:
+    """Claims evidenced by the user's stories, and the user's own review marks."""
+    subject = aliased(KgNode)
+    obj = aliased(KgNode)
+
+    claim_rows = (
+        await db.execute(
+            select(
+                KgClaim,
+                subject.name,
+                subject.type,
+                obj.name,
+                obj.type,
+                KgClaimEvidence.story_id,
+                KgClaimEvidence.role,
+            )
+            .join(KgClaimEvidence, KgClaimEvidence.claim_id == KgClaim.id)
+            .join(subject, subject.id == KgClaim.subject_node_id)
+            .outerjoin(obj, obj.id == KgClaim.object_node_id)
+            .where(KgClaimEvidence.story_id.in_(story_ids))
+            .order_by(KgClaim.created_at, KgClaim.id, KgClaimEvidence.story_id)
+        )
+    ).all()
+
+    claims: dict[UUID, dict[str, Any]] = {}
+    for claim, subj_name, subj_type, obj_name, obj_type, story_id, role in claim_rows:
+        entry = claims.get(claim.id)
+        if entry is None:
+            entry = claims[claim.id] = {
+                "id": str(claim.id),
+                "legacy_id": str(claim.legacy_id),
+                "subject": {"name": subj_name, "type": subj_type},
+                "predicate": claim.predicate,
+                "object": (
+                    {"name": obj_name, "type": obj_type}
+                    if obj_name is not None
+                    else None
+                ),
+                "object_value": claim.object_value,
+                "qualifier": claim.qualifier,
+                "status": claim.status,
+                "provenance": {
+                    "source_kind": claim.source_kind,
+                    "model_id": claim.model_id,
+                    "confidence": claim.confidence,
+                    "asserted_by_you": claim.asserted_by_user_id == user_id,
+                    "asserted_at": claim.created_at.isoformat(),
+                },
+                "evidence": [],
+            }
+        entry["evidence"].append({"story_id": str(story_id), "role": role})
+
+    mark_rows = (
+        await db.execute(
+            select(KgClaimVote, KgClaim, subject.name, obj.name)
+            .join(KgClaim, KgClaim.id == KgClaimVote.claim_id)
+            .join(subject, subject.id == KgClaim.subject_node_id)
+            .outerjoin(obj, obj.id == KgClaim.object_node_id)
+            .where(KgClaimVote.user_id == user_id)
+            .order_by(KgClaimVote.created_at, KgClaimVote.claim_id)
+        )
+    ).all()
+    marks = [
+        {
+            "claim_id": str(vote.claim_id),
+            "legacy_id": str(claim.legacy_id),
+            "subject": subj_name,
+            "predicate": claim.predicate,
+            "object": obj_name if obj_name is not None else claim.object_value,
+            "vote": vote.vote,
+            "marked_at": vote.updated_at.isoformat(),
+        }
+        for vote, claim, subj_name, obj_name in mark_rows
+    ]
+    return {"claims": list(claims.values()), "marks": marks}
 
 
 async def get_user_data_export(
@@ -675,6 +790,9 @@ async def get_user_data_export(
             }
             for item in conversations
         ],
+        "knowledge": await _build_knowledge_export(
+            db, user_id, [story.id for story in stories]
+        ),
     }
 
     return export_data

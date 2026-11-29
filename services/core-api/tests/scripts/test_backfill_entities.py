@@ -1,22 +1,119 @@
+"""Tests for the ``scripts/backfill_entities.py`` command-line wrapper."""
+
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
-from scripts.backfill_entities import _should_skip_story
+import pytest
+
+from app.services.knowledge_backfill import BackfillResult
+from scripts import backfill_entities as script
 
 
-class TestShouldSkipStory:
-    def test_skips_story_with_blank_content(self) -> None:
-        story = SimpleNamespace(status="published", content="   ")
+def _settings(**overrides: object) -> SimpleNamespace:
+    values: dict[str, object] = {
+        "db_url": "postgresql+asyncpg://u:p@localhost/db",
+        "knowledge_extraction_enabled": True,
+        "entity_extraction_model_id": "model-x",
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
 
-        assert _should_skip_story(story) == "blank_content"
 
-    def test_skips_draft_story(self) -> None:
-        story = SimpleNamespace(status="draft", content="Real content")
+@pytest.fixture
+def run_backfill() -> AsyncMock:
+    mock = AsyncMock(return_value=BackfillResult(selected=3, succeeded=3))
+    engine = MagicMock()
+    engine.dispose = AsyncMock()
+    with (
+        patch.object(script, "run_backfill", mock),
+        patch.object(script, "create_async_engine", return_value=engine),
+    ):
+        yield mock
 
-        assert _should_skip_story(story) == "draft"
 
-    def test_processes_published_story_with_content(self) -> None:
-        story = SimpleNamespace(status="published", content="Real content")
+class TestBackfillEntities:
+    @pytest.mark.asyncio
+    async def test_dry_run_prints_story_count_and_passes_options(
+        self, run_backfill: AsyncMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        run_backfill.return_value = BackfillResult(selected=7, dry_run=True)
+        legacy_id = uuid4()
+        with patch.object(script, "get_settings", return_value=_settings()):
+            code = await script.backfill_entities(
+                dry_run=True, limit=5, legacy_id=legacy_id, include_processed=True
+            )
 
-        assert _should_skip_story(story) is None
+        assert code == 0
+        assert "7 stories would be processed" in capsys.readouterr().out
+        kwargs = run_backfill.await_args.kwargs
+        assert kwargs["dry_run"] is True
+        assert kwargs["limit"] == 5
+        assert kwargs["legacy_id"] == legacy_id
+        assert kwargs["include_processed"] is True
+        assert kwargs["model_id"] == "model-x"
+
+    @pytest.mark.asyncio
+    async def test_dry_run_does_not_require_extraction_flag(
+        self, run_backfill: AsyncMock
+    ) -> None:
+        settings = _settings(knowledge_extraction_enabled=False)
+        with patch.object(script, "get_settings", return_value=settings):
+            assert await script.backfill_entities(dry_run=True) == 0
+
+    @pytest.mark.asyncio
+    async def test_real_run_refuses_when_extraction_disabled(
+        self, run_backfill: AsyncMock
+    ) -> None:
+        settings = _settings(knowledge_extraction_enabled=False)
+        with patch.object(script, "get_settings", return_value=settings):
+            assert await script.backfill_entities() == 1
+        run_backfill.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_requires_database_url(self, run_backfill: AsyncMock) -> None:
+        with patch.object(script, "get_settings", return_value=_settings(db_url="")):
+            assert await script.backfill_entities(dry_run=True) == 1
+        run_backfill.assert_not_awaited()
+
+
+class TestCommandLine:
+    def test_flags_map_to_options(self) -> None:
+        legacy_id = uuid4()
+        argv = [
+            "backfill_entities.py",
+            "--dry-run",
+            "--limit",
+            "10",
+            "--legacy-id",
+            str(legacy_id),
+            "--all",
+        ]
+        mock = AsyncMock(return_value=0)
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(script, "backfill_entities", mock),
+            pytest.raises(SystemExit) as exit_info,
+        ):
+            script.main()
+
+        assert exit_info.value.code == 0
+        mock.assert_called_once_with(
+            dry_run=True, limit=10, legacy_id=legacy_id, include_processed=True
+        )
+
+    def test_defaults_process_unprocessed_stories_for_real(self) -> None:
+        mock = AsyncMock(return_value=0)
+        with (
+            patch.object(sys, "argv", ["backfill_entities.py"]),
+            patch.object(script, "backfill_entities", mock),
+            pytest.raises(SystemExit),
+        ):
+            script.main()
+
+        mock.assert_called_once_with(
+            dry_run=False, limit=None, legacy_id=None, include_processed=False
+        )
