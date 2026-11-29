@@ -39,6 +39,10 @@ interface UseAIChatOptions {
    * obtain one. Defaults to true (auto-create on mount).
    */
   autoCreate?: boolean;
+  /** External orchestration owns history loading (Evolve Start chat). */
+  managedHistory?: boolean;
+  /** Workspace lifecycle cancellation, including while its tool is unmounted. */
+  streamSignal?: AbortSignal;
   ensureConversationId?: () => Promise<string>;
 }
 
@@ -113,6 +117,8 @@ export function useAIChat({
   personaId,
   conversationId,
   autoCreate = true,
+  managedHistory = false,
+  streamSignal,
   ensureConversationId,
 }: UseAIChatOptions): UseAIChatReturn {
   const queryClient = useQueryClient();
@@ -137,14 +143,20 @@ export function useAIChat({
     setEvolveSuggestion,
   } = useAIChatStore();
 
-  const conversationState = getActiveConversation();
-  const messages = getActiveMessages();
+  const conversationState = managedHistory
+    ? (conversationId ? useAIChatStore.getState().conversations.get(conversationId) : null)
+    : getActiveConversation();
+  const messages = managedHistory ? conversationState?.messages ?? [] : getActiveMessages();
   const isLoading = conversationState?.isLoading || false;
 
   // Initialize conversation
   useEffect(() => {
     // Lazy mode: no conversation yet and we're not allowed to auto-create
     // one — wait for sendMessage to ensure one via ensureConversationId.
+    if (managedHistory) {
+      setActiveConversation(conversationId ?? null);
+      return;
+    }
     if (!conversationId && !autoCreate) return;
 
     let mounted = true;
@@ -217,12 +229,12 @@ export function useAIChat({
       // Cancel any in-flight stream
       abortControllerRef.current?.abort();
     };
-  }, [legacyId, personaId, conversationId, autoCreate, setActiveConversation, setConversation, setMessages, setConversationLoading, setError]);
+  }, [legacyId, personaId, conversationId, autoCreate, managedHistory, setActiveConversation, setConversation, setMessages, setConversationLoading, setError]);
 
   // Send message
   const sendMessage = useCallback(
     async (content: string) => {
-      if (isStreaming) return;
+      if (isStreaming || streamSignal?.aborted) return;
 
       let conversationId = activeConversationId;
       if (!conversationId) {
@@ -286,6 +298,13 @@ export function useAIChat({
 
       setStreaming(true);
 
+      const abortStream = () => {
+        abortControllerRef.current?.abort();
+        setStreaming(false);
+      };
+      const release = () => streamSignal?.removeEventListener('abort', abortStream);
+      streamSignal?.addEventListener('abort', abortStream, { once: true });
+
       // Start streaming
       abortControllerRef.current = streamMessage(
         conversationId,
@@ -296,6 +315,7 @@ export function useAIChat({
         },
         // onDone
         (messageId, tokenCount) => {
+          release();
           updateLastMessage(conversationId, {
             id: messageId,
             token_count: tokenCount,
@@ -306,6 +326,7 @@ export function useAIChat({
         },
         // onError
         (message) => {
+          release();
           updateLastMessage(conversationId, {
             status: 'error',
             error: message,
@@ -323,6 +344,7 @@ export function useAIChat({
       activeConversationId,
       isStreaming,
       ensureConversationId,
+      streamSignal,
       addMessage,
       appendToLastMessage,
       updateLastMessage,

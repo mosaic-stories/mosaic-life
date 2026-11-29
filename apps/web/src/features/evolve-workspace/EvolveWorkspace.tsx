@@ -238,6 +238,9 @@ export default function EvolveWorkspace({ storyId: propStoryId, legacyId: propLe
 
   const handleDiscard = useCallback(async () => {
     setIsDiscarding(true);
+    Object.values(useEvolveWorkspaceStore.getState().chatActivation)
+      .forEach(({ controller }) => controller.abort());
+    useEvolveWorkspaceStore.setState({ chatActivation: {} });
 
     // Abort any in-flight AI rewrite and clear its Zustand state immediately
     // so the EditorPanel stops showing the rewrite preview.

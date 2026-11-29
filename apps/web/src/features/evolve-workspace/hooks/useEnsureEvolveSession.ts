@@ -21,7 +21,7 @@ export interface EnsuredSession {
 /**
  * Lazily creates (or reuses) the evolution session and the conversation for
  * the active persona. Opening Evolve never calls this — it's called only
- * from the first AI action (chat send, context extraction, rewrite, or
+ * from the first deliberate action (Start chat, context extraction, rewrite, or
  * manual draft save). Concurrent callers share one in-flight promise so a
  * burst of actions never creates more than one session/conversation.
  */
@@ -30,7 +30,7 @@ export function useEnsureEvolveSession(storyId: string, legacyId: string) {
   const inFlightRef = useRef<Promise<EnsuredSession> | null>(null);
 
   return useCallback(
-    (trigger: EnsureSessionTrigger): Promise<EnsuredSession> => {
+    (trigger: EnsureSessionTrigger, signal?: AbortSignal): Promise<EnsuredSession> => {
       if (inFlightRef.current) return inFlightRef.current;
 
       const promise = (async (): Promise<EnsuredSession> => {
@@ -48,12 +48,15 @@ export function useEnsureEvolveSession(storyId: string, legacyId: string) {
         }
 
         if (!session) {
+          signal?.throwIfAborted();
           session = await startEvolution(storyId, personaId, trigger);
+          signal?.throwIfAborted();
           queryClient.setQueryData(evolutionKeys.active(storyId), session);
           useEvolveWorkspaceStore.getState().setConversationForPersona(personaId, session.conversation_id);
           return { session, conversationId: session.conversation_id };
         }
 
+        signal?.throwIfAborted();
         queryClient.setQueryData(evolutionKeys.active(storyId), session);
 
         let conversationId = useEvolveWorkspaceStore.getState().conversationIds[personaId];
@@ -71,6 +74,7 @@ export function useEnsureEvolveSession(storyId: string, legacyId: string) {
             });
             conversationId = conversation.id;
           }
+          signal?.throwIfAborted();
           useEvolveWorkspaceStore.getState().setConversationForPersona(personaId, conversationId);
         }
 
@@ -78,9 +82,8 @@ export function useEnsureEvolveSession(storyId: string, legacyId: string) {
       })();
 
       inFlightRef.current = promise;
-      promise.finally(() => {
-        inFlightRef.current = null;
-      });
+      const clear = () => { inFlightRef.current = null; };
+      void promise.then(clear, clear);
 
       return promise;
     },

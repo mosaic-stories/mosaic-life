@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.middleware import require_auth
 from app.database import get_db
-from app.providers.registry import get_provider_registry
 from app.schemas.story_evolution import (
     AcceptEvolutionRequest,
     DiscardSessionResponse,
@@ -42,15 +41,6 @@ async def start_evolution(
         persona_id=data.persona_id,
         background_tasks=background_tasks,
         trigger=data.trigger,
-    )
-
-    registry = get_provider_registry()
-    await evolution_service.generate_opening_message(
-        db=db,
-        session=evo_session,
-        llm_provider=registry.get_llm_provider(),
-        memory=registry.get_agent_memory(),
-        graph_context_service=registry.get_graph_context_service(),
     )
 
     await activity_service.record_activity(

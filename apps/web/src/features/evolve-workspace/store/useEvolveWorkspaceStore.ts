@@ -7,7 +7,16 @@ export type RewriteState = 'idle' | 'streaming' | 'reviewing';
 export type ViewMode = 'editor' | 'diff';
 export type CompareState = 'idle' | 'loading' | 'comparing';
 
+export interface ChatActivation {
+  status: 'starting' | 'ready' | 'error';
+  controller: AbortController;
+  error?: string;
+  summaryMessageCount?: number;
+}
+
 interface EvolveWorkspaceState {
+  chatActivation: Record<string, ChatActivation>;
+  setChatActivation: (personaId: string, activation: ChatActivation) => void;
   // Tool panel
   activeTool: ToolId;
   setActiveTool: (tool: ToolId) => void;
@@ -64,6 +73,7 @@ interface EvolveWorkspaceState {
 }
 
 const initialState = {
+  chatActivation: {} as Record<string, ChatActivation>,
   activeTool: 'ai-chat' as ToolId,
   rewriteState: 'idle' as RewriteState,
   rewriteContent: null as string | null,
@@ -81,8 +91,12 @@ const initialState = {
   seedMode: 'default' as 'default' | 'evolve_summary',
 };
 
-export const useEvolveWorkspaceStore = create<EvolveWorkspaceState>((set) => ({
+export const useEvolveWorkspaceStore = create<EvolveWorkspaceState>((set, get) => ({
   ...initialState,
+
+  setChatActivation: (personaId, activation) => set((state) => ({
+    chatActivation: { ...state.chatActivation, [personaId]: activation },
+  })),
 
   setActiveTool: (tool) => set({ activeTool: tool }),
 
@@ -161,5 +175,8 @@ export const useEvolveWorkspaceStore = create<EvolveWorkspaceState>((set) => ({
   setWriterToolHighlighted: (highlighted) => set({ writerToolHighlighted: highlighted }),
   setSeedMode: (mode) => set({ seedMode: mode }),
 
-  reset: () => set(initialState),
+  reset: () => {
+    Object.values(get().chatActivation).forEach(({ controller }) => controller.abort());
+    set(initialState);
+  },
 }));

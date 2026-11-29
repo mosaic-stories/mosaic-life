@@ -25,7 +25,7 @@ export function streamSeed(
       );
 
       // 204 = conversation already has messages, nothing to do
-      if (response.status === 204) return;
+      if (response.status === 204) { onDone(''); return; }
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -37,11 +37,12 @@ export function streamSeed(
       }
 
       const reader = response.body?.getReader();
-      if (!reader) return;
+      if (!reader) { onError('No opening response received. Please try again.'); return; }
 
       const decoder = new TextDecoder();
       let buffer = '';
       let done = false;
+      let settled = false;
 
       while (!done) {
         const result = await reader.read();
@@ -63,9 +64,11 @@ export function streamSeed(
                     onChunk(event.content);
                     break;
                   case 'done':
+                    settled = true;
                     onDone(event.message_id);
                     break;
                   case 'error':
+                    settled = true;
                     onError(event.message);
                     break;
                 }
@@ -76,6 +79,7 @@ export function streamSeed(
           }
         }
       }
+      if (!settled) onError('Opening response interrupted. Please try again.');
     } catch (error) {
       if ((error as Error).name === 'AbortError') return;
       console.error('Seed stream error:', error);
