@@ -29,7 +29,7 @@ coreApi:
     GRAPH_AUGMENTATION_ENABLED: "true"
     KNOWLEDGE_EXTRACTION_ENABLED: "true"
     # World API event stream stays off until the web app consumes it.
-    WORLD_EVENTS_ENABLED: "false"
+    WORLD_EVENTS_ENABLED: "true"
     RUN_MIGRATIONS_ON_START: "false"
 
 web:
