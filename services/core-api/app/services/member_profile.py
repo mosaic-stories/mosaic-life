@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -13,12 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from ..models.legacy import LegacyMember
 from ..models.relationship import Relationship
-from ..providers.registry import get_provider_registry
 from ..schemas.member_profile import MemberProfileResponse, MemberProfileUpdate
-from .graph_sync import categorize_relationship
-
-if TYPE_CHECKING:
-    from ..adapters.graph_adapter import GraphAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +72,7 @@ async def update_profile(
     db: AsyncSession, legacy_id: UUID, user_id: UUID, data: MemberProfileUpdate
 ) -> MemberProfileResponse:
     """Create or update a member's relationship profile."""
-    member = await _get_member(db, legacy_id, user_id)
+    await _get_member(db, legacy_id, user_id)
     rel = await _get_relationship(db, legacy_id, user_id)
 
     if rel is None:
@@ -101,71 +95,10 @@ async def update_profile(
         extra={"legacy_id": str(legacy_id), "user_id": str(user_id)},
     )
 
-    # Best-effort graph sync
-    try:
-        registry = get_provider_registry()
-        graph_adapter = registry.get_graph_adapter()
-        if graph_adapter:
-            await _sync_relationship_to_graph(
-                graph_adapter,
-                user_id=user_id,
-                legacy_id=legacy_id,
-                legacy_person_id=member.legacy.person_id,
-                relationship_type=rel.relationship_type,
-            )
-    except Exception:
-        logger.warning(
-            "member_profile.graph_sync_failed",
-            extra={"legacy_id": str(legacy_id), "user_id": str(user_id)},
-            exc_info=True,
-        )
-
     return MemberProfileResponse(
         relationship_type=rel.relationship_type,
         nicknames=rel.nicknames,
         who_they_are_to_me=rel.who_they_are_to_me,
         who_i_am_to_them=rel.who_i_am_to_them,
         character_traits=rel.character_traits,
-    )
-
-
-async def _sync_relationship_to_graph(
-    graph_adapter: GraphAdapter,
-    user_id: UUID,
-    legacy_id: UUID,
-    legacy_person_id: UUID,
-    relationship_type: str | None,
-) -> None:
-    """Sync a declared member relationship to the graph as a Person->Person edge."""
-    user_node_id = f"user-{user_id}"
-    legacy_node_id = str(legacy_person_id)
-
-    await graph_adapter.upsert_node(
-        "Person",
-        user_node_id,
-        {"user_id": str(user_id), "is_user": "true", "source": "declared"},
-    )
-    await graph_adapter.upsert_node(
-        "Person",
-        legacy_node_id,
-        {"legacy_id": str(legacy_id), "is_legacy": "true", "source": "declared"},
-    )
-
-    await graph_adapter.replace_relationship(
-        "Person",
-        user_node_id,
-        ["FAMILY_OF", "WORKED_WITH", "FRIENDS_WITH", "KNEW"],
-        "Person",
-        legacy_node_id,
-        new_rel_type=(
-            categorize_relationship(relationship_type) if relationship_type else None
-        ),
-        properties=(
-            {
-                "relationship_type": relationship_type,
-                "source": "declared",
-            }
-            if relationship_type
-            else None
-        ),
     )

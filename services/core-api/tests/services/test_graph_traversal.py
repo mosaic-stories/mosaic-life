@@ -5,9 +5,16 @@ from __future__ import annotations
 import pytest
 from unittest.mock import AsyncMock
 
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.adapters.knowledge_graph import KnowledgeGraph, PostgresKnowledgeGraph
 from app.config.personas import TraversalConfig
+from app.models.legacy_link import LegacyLink
+from app.services import knowledge as k
 from app.services.graph_traversal import GraphResult, GraphTraversalService
 from app.services.intent_analyzer import QueryIntent
+from tests.kg_support import World, find_claim
 
 
 # ---------------------------------------------------------------------------
@@ -42,11 +49,10 @@ def _make_graph_adapter(
     connections: list[dict[str, object]] | None = None,
     related_stories: list[dict[str, object]] | None = None,
 ) -> AsyncMock:
-    """Build a mock GraphAdapter with preconfigured return values."""
-    adapter = AsyncMock()
+    """Build a mock KnowledgeGraph with preconfigured return values."""
+    adapter = AsyncMock(spec=KnowledgeGraph)
     adapter.get_connections = AsyncMock(return_value=connections or [])
     adapter.get_related_stories = AsyncMock(return_value=related_stories or [])
-    adapter.query = AsyncMock(return_value=[])
     adapter.health_check = AsyncMock(return_value=True)
     return adapter
 
@@ -179,137 +185,6 @@ class TestGraphTraversalServiceRelational:
         call_kwargs = adapter.get_connections.call_args
         assert call_kwargs.kwargs["depth"] == 2
 
-    @pytest.mark.asyncio
-    async def test_relational_calls_get_related_stories_for_connected_person(
-        self,
-    ) -> None:
-        """Relational traversal should call get_related_stories for each connection."""
-        connected_person = {
-            "node_id": "person-2",
-            "label": "Person",
-            "name": "Uncle Jim",
-            "relationship": "FAMILY_OF",
-            "hop": 1,
-        }
-        adapter = _make_graph_adapter(
-            connections=[connected_person],
-            related_stories=[
-                {
-                    "story_id": "story-99",
-                    "legacy_id": "legacy-1",
-                    "relationship": "FAMILY_OF",
-                    "hop": 1,
-                }
-            ],
-        )
-        service = GraphTraversalService()
-        intent = _make_intent("relational", people=["Uncle Jim"])
-        config = _default_traversal_config()
-
-        results = await service.traverse(
-            graph_adapter=adapter,
-            intent=intent,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        adapter.get_related_stories.assert_called()
-        assert len(results) >= 1
-
-    @pytest.mark.asyncio
-    async def test_relational_returns_graph_results(self) -> None:
-        """Relational traversal should return GraphResult instances."""
-        connected_person = {
-            "node_id": "person-2",
-            "label": "Person",
-            "name": "Jane",
-            "relationship": "FAMILY_OF",
-            "hop": 1,
-        }
-        related = {
-            "story_id": "story-42",
-            "legacy_id": "legacy-1",
-            "relationship": "FAMILY_OF",
-            "hop": 1,
-        }
-        adapter = _make_graph_adapter(
-            connections=[connected_person],
-            related_stories=[related],
-        )
-        service = GraphTraversalService()
-        intent = _make_intent("relational")
-        config = _default_traversal_config()
-
-        results = await service.traverse(
-            graph_adapter=adapter,
-            intent=intent,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        assert all(isinstance(r, GraphResult) for r in results)
-
-    @pytest.mark.asyncio
-    async def test_relational_entity_match_bonus_applied(self) -> None:
-        """Entity name match should add relevance bonus."""
-        connected_person = {
-            "node_id": "person-2",
-            "label": "Person",
-            "name": "Uncle Jim",
-            "relationship": "FAMILY_OF",
-            "hop": 1,
-        }
-        related = {
-            "story_id": "story-50",
-            "legacy_id": "legacy-1",
-            "relationship": "FAMILY_OF",
-            "hop": 1,
-        }
-        adapter_match = _make_graph_adapter(
-            connections=[connected_person],
-            related_stories=[related],
-        )
-        adapter_no_match = _make_graph_adapter(
-            connections=[
-                {
-                    "node_id": "person-3",
-                    "label": "Person",
-                    "name": "Someone Else",
-                    "relationship": "FAMILY_OF",
-                    "hop": 1,
-                }
-            ],
-            related_stories=[related],
-        )
-
-        service = GraphTraversalService()
-        # Intent mentions "Uncle Jim" - should match the first adapter's person
-        intent_with_name = _make_intent("relational", people=["Uncle Jim"])
-        intent_without_name = _make_intent("relational")
-        config = _default_traversal_config()
-
-        results_match = await service.traverse(
-            graph_adapter=adapter_match,
-            intent=intent_with_name,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-        results_no_match = await service.traverse(
-            graph_adapter=adapter_no_match,
-            intent=intent_without_name,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        if results_match and results_no_match:
-            assert (
-                results_match[0].relevance_score > results_no_match[0].relevance_score
-            )
-
 
 class TestGraphTraversalServiceTemporal:
     """Tests for temporal intent traversal."""
@@ -372,37 +247,6 @@ class TestGraphTraversalServiceTemporal:
 
         assert isinstance(results, list)
 
-    @pytest.mark.asyncio
-    async def test_temporal_with_temporal_connection_returns_result(self) -> None:
-        """Temporal traversal should surface connections with temporal metadata."""
-        adapter = _make_graph_adapter(
-            connections=[
-                {
-                    "node_id": "story-10",
-                    "label": "Story",
-                    "relationship": "MENTIONS_PERIOD",
-                    "period": "1970s",
-                    "hop": 1,
-                    "story_id": "story-10",
-                    "legacy_id": "legacy-1",
-                }
-            ]
-        )
-        service = GraphTraversalService()
-        intent = _make_intent("temporal", time_periods=["1970s"])
-        config = _default_traversal_config()
-
-        results = await service.traverse(
-            graph_adapter=adapter,
-            intent=intent,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        assert isinstance(results, list)
-        assert all(isinstance(r, GraphResult) for r in results)
-
 
 class TestGraphTraversalServiceSpatial:
     """Tests for spatial intent traversal."""
@@ -428,67 +272,6 @@ class TestGraphTraversalServiceSpatial:
         assert call_kwargs.kwargs["label"] == "Person"
         assert call_kwargs.kwargs["node_id"] == "person-1"
 
-    @pytest.mark.asyncio
-    async def test_spatial_filters_place_nodes(self) -> None:
-        """Spatial traversal should look for Place nodes in connections."""
-        adapter = _make_graph_adapter(
-            connections=[
-                {
-                    "node_id": "place-1",
-                    "label": "Place",
-                    "name": "Chicago",
-                    "relationship": "LIVED_IN",
-                    "hop": 1,
-                    "story_id": "story-5",
-                    "legacy_id": "legacy-1",
-                }
-            ]
-        )
-        service = GraphTraversalService()
-        intent = _make_intent("spatial", places=["Chicago"])
-        config = _default_traversal_config()
-
-        results = await service.traverse(
-            graph_adapter=adapter,
-            intent=intent,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        assert isinstance(results, list)
-        assert all(isinstance(r, GraphResult) for r in results)
-
-    @pytest.mark.asyncio
-    async def test_spatial_with_no_matching_places_returns_empty_or_minimal(
-        self,
-    ) -> None:
-        """Spatial traversal with no place matches returns empty or minimal results."""
-        adapter = _make_graph_adapter(
-            connections=[
-                {
-                    "node_id": "person-2",
-                    "label": "Person",
-                    "name": "Bob",
-                    "relationship": "KNEW",
-                    "hop": 1,
-                }
-            ]
-        )
-        service = GraphTraversalService()
-        intent = _make_intent("spatial", places=["Tokyo"])
-        config = _default_traversal_config()
-
-        results = await service.traverse(
-            graph_adapter=adapter,
-            intent=intent,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        assert isinstance(results, list)
-
 
 class TestGraphTraversalServiceEntityFocused:
     """Tests for entity_focused intent traversal."""
@@ -513,37 +296,6 @@ class TestGraphTraversalServiceEntityFocused:
         call_kwargs = adapter.get_connections.call_args
         assert call_kwargs.kwargs["label"] == "Person"
         assert call_kwargs.kwargs["node_id"] == "person-1"
-
-    @pytest.mark.asyncio
-    async def test_entity_focused_returns_graph_results(self) -> None:
-        """Entity-focused traversal returns GraphResult instances."""
-        adapter = _make_graph_adapter(
-            connections=[
-                {
-                    "node_id": "entity-1",
-                    "label": "Person",
-                    "name": "Grandma Rose",
-                    "relationship": "FAMILY_OF",
-                    "hop": 1,
-                    "story_id": "story-7",
-                    "legacy_id": "legacy-1",
-                }
-            ]
-        )
-        service = GraphTraversalService()
-        intent = _make_intent("entity_focused", people=["Grandma Rose"])
-        config = _default_traversal_config()
-
-        results = await service.traverse(
-            graph_adapter=adapter,
-            intent=intent,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        assert isinstance(results, list)
-        assert all(isinstance(r, GraphResult) for r in results)
 
     @pytest.mark.asyncio
     async def test_entity_focused_uses_max_hops(self) -> None:
@@ -615,36 +367,6 @@ class TestGraphTraversalServiceCrossLegacy:
         assert len(legacy_calls) == 0
         assert results == []
 
-    @pytest.mark.asyncio
-    async def test_cross_legacy_returns_graph_results(self) -> None:
-        """Cross-legacy traversal returns GraphResult instances when connections exist."""
-        adapter = _make_graph_adapter(
-            connections=[
-                {
-                    "node_id": "legacy-2",
-                    "label": "Legacy",
-                    "relationship": "LINKED_TO",
-                    "hop": 1,
-                    "story_id": "story-cross-1",
-                    "legacy_id": "legacy-2",
-                }
-            ]
-        )
-        service = GraphTraversalService()
-        intent = _make_intent("cross_legacy")
-        config = _default_traversal_config(include_cross_legacy=True)
-
-        results = await service.traverse(
-            graph_adapter=adapter,
-            intent=intent,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        assert isinstance(results, list)
-        assert all(isinstance(r, GraphResult) for r in results)
-
 
 class TestGraphTraversalServiceGeneral:
     """Tests for general intent traversal."""
@@ -688,36 +410,6 @@ class TestGraphTraversalServiceGeneral:
         )
 
         assert results == []
-
-    @pytest.mark.asyncio
-    async def test_general_returns_graph_results_for_connections(self) -> None:
-        """General traversal returns GraphResult instances for found connections."""
-        adapter = _make_graph_adapter(
-            connections=[
-                {
-                    "node_id": "story-gen-1",
-                    "label": "Story",
-                    "relationship": "AUTHORED",
-                    "hop": 1,
-                    "story_id": "story-gen-1",
-                    "legacy_id": "legacy-1",
-                }
-            ]
-        )
-        service = GraphTraversalService()
-        intent = _make_intent("general")
-        config = _default_traversal_config()
-
-        results = await service.traverse(
-            graph_adapter=adapter,
-            intent=intent,
-            person_id="person-1",
-            legacy_id="legacy-1",
-            traversal_config=config,
-        )
-
-        assert isinstance(results, list)
-        assert all(isinstance(r, GraphResult) for r in results)
 
 
 class TestGraphTraversalResultCapping:
@@ -843,7 +535,7 @@ class TestGraphTraversalGracefulDegradation:
     ) -> None:
         """Graph adapter get_connections failure returns empty list."""
         adapter = AsyncMock()
-        adapter.get_connections = AsyncMock(side_effect=Exception("Neptune timeout"))
+        adapter.get_connections = AsyncMock(side_effect=Exception("graph timeout"))
         adapter.get_related_stories = AsyncMock(return_value=[])
         service = GraphTraversalService()
         intent = _make_intent("general")
@@ -877,7 +569,7 @@ class TestGraphTraversalGracefulDegradation:
             ]
         )
         adapter.get_related_stories = AsyncMock(
-            side_effect=Exception("Neptune connection lost")
+            side_effect=Exception("graph connection lost")
         )
         service = GraphTraversalService()
         intent = _make_intent("relational")
@@ -1044,3 +736,341 @@ class TestGraphTraversalScoringFormula:
             assert story_ids["story-h1"].hop_distance == 1
         if "story-h2" in story_ids:
             assert story_ids["story-h2"].hop_distance == 2
+
+
+# ---------------------------------------------------------------------------
+# Database-backed contract tests: every strategy against seeded knowledge rows
+# ---------------------------------------------------------------------------
+
+
+async def _traverse(
+    graph: PostgresKnowledgeGraph,
+    world: World,
+    intent: QueryIntent,
+    config: TraversalConfig | None = None,
+) -> list[GraphResult]:
+    return await GraphTraversalService().traverse(
+        graph_adapter=graph,
+        intent=intent,
+        person_id=str(world.legacy.person_id),
+        legacy_id=str(world.legacy.id),
+        traversal_config=config or _default_traversal_config(),
+    )
+
+
+def _ids(results: list[GraphResult]) -> set[str]:
+    return {r.story_id for r in results}
+
+
+class TestTraversalContract:
+    """The fixtures the old adapter mocks stood for, as real rows in the database."""
+
+    @pytest.mark.asyncio
+    async def test_relational_finds_the_named_persons_stories(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        results = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("relational", people=["Aunt Rose"]),
+        )
+
+        assert _ids(results) == {
+            str(kg_world.chicago_story.id),
+            str(kg_world.springfield_story.id),
+            str(kg_world.personal_story.id),
+        }
+        for r in results:
+            assert r.source_type == "FAMILY_OF"
+            assert r.hop_distance == 1
+            assert r.source_legacy_id == str(kg_world.legacy.id)
+            # hop 1 * FAMILY_OF 1.0 + entity match bonus 0.2
+            assert r.relevance_score == pytest.approx(1.2)
+
+    @pytest.mark.asyncio
+    async def test_relational_without_names_includes_members_and_ranks_by_weight(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        results = await _traverse(knowledge_graph, kg_world, _make_intent("relational"))
+
+        by_story = {r.story_id: r for r in results}
+        assert str(kg_world.member_story.id) in by_story
+        assert by_story[str(kg_world.member_story.id)].source_type == "FRIENDS_WITH"
+        assert by_story[str(kg_world.chicago_story.id)].source_type == "FAMILY_OF"
+        scores = [r.relevance_score for r in results]
+        assert scores == sorted(scores, reverse=True)
+        assert (
+            by_story[str(kg_world.chicago_story.id)].relevance_score
+            > by_story[str(kg_world.member_story.id)].relevance_score
+        )
+
+    @pytest.mark.asyncio
+    async def test_relational_entity_match_bonus_applied(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        named = await _traverse(
+            knowledge_graph, kg_world, _make_intent("relational", people=["Aunt Rose"])
+        )
+        unnamed = await _traverse(knowledge_graph, kg_world, _make_intent("relational"))
+
+        chicago = str(kg_world.chicago_story.id)
+        score = {r.story_id: r.relevance_score for r in named}[chicago]
+        base = {r.story_id: r.relevance_score for r in unnamed}[chicago]
+        assert score > base
+
+    @pytest.mark.asyncio
+    async def test_temporal_matches_the_time_period(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        config = _default_traversal_config(max_hops=2)
+
+        hit = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("temporal", time_periods=["1970s"]),
+            config,
+        )
+        miss = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("temporal", time_periods=["1990s"]),
+            config,
+        )
+
+        assert _ids(hit) == {str(kg_world.chicago_story.id)}
+        assert hit[0].source_type == "REFERENCES"
+        assert miss == []
+
+    @pytest.mark.asyncio
+    async def test_spatial_matches_the_place(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        config = _default_traversal_config(max_hops=2)
+
+        chicago = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("spatial", places=["Chicago"]),
+            config,
+        )
+        tokyo = await _traverse(
+            knowledge_graph, kg_world, _make_intent("spatial", places=["Tokyo"]), config
+        )
+        anywhere = await _traverse(
+            knowledge_graph, kg_world, _make_intent("spatial"), config
+        )
+
+        assert _ids(chicago) == {str(kg_world.chicago_story.id)}
+        assert chicago[0].source_type == "TOOK_PLACE_AT"
+        assert tokyo == []
+        assert _ids(anywhere) == {
+            str(kg_world.chicago_story.id),
+            str(kg_world.springfield_story.id),
+        }
+
+    @pytest.mark.asyncio
+    async def test_entity_focused_one_hop_returns_the_legacys_stories(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        results = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("entity_focused", people=["Aunt Rose"]),
+        )
+
+        assert _ids(results) == {
+            str(kg_world.chicago_story.id),
+            str(kg_world.springfield_story.id),
+            str(kg_world.member_story.id),
+            str(kg_world.personal_story.id),
+        }
+        assert {r.hop_distance for r in results} == {1}
+
+    @pytest.mark.asyncio
+    async def test_entity_focused_respects_max_hops_and_result_cap(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        results = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("entity_focused", people=["Aunt Rose"]),
+            _default_traversal_config(max_hops=2, max_graph_results=2),
+        )
+        assert len(results) == 2
+
+    @pytest.mark.asyncio
+    async def test_cross_legacy_returns_linked_legacy_stories(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        results = await _traverse(
+            knowledge_graph, kg_world, _make_intent("cross_legacy")
+        )
+
+        assert [(r.story_id, r.source_legacy_id, r.source_type) for r in results] == [
+            (
+                str(kg_world.linked_story.id),
+                str(kg_world.other_legacy.id),
+                "LINKED_TO",
+            )
+        ]
+
+    @pytest.mark.asyncio
+    async def test_cross_legacy_off_or_unlinked_returns_nothing(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        intent = _make_intent("cross_legacy")
+        off = await _traverse(
+            knowledge_graph,
+            kg_world,
+            intent,
+            _default_traversal_config(include_cross_legacy=False),
+        )
+        assert off == []
+
+        await db_session.execute(update(LegacyLink).values(status="pending"))
+        await db_session.commit()
+        assert await _traverse(knowledge_graph, kg_world, intent) == []
+
+    @pytest.mark.asyncio
+    async def test_general_returns_one_hop_neighbourhood(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        results = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("general"),
+            _default_traversal_config(max_hops=3),  # general ignores max_hops
+        )
+
+        assert _ids(results) == {
+            str(kg_world.chicago_story.id),
+            str(kg_world.springfield_story.id),
+            str(kg_world.member_story.id),
+            str(kg_world.personal_story.id),
+        }
+        assert {r.hop_distance for r in results} == {1}
+        assert {r.source_type for r in results} == {"WRITTEN_ABOUT"}
+
+    @pytest.mark.asyncio
+    async def test_unknown_subject_degrades_to_empty(
+        self, knowledge_graph: PostgresKnowledgeGraph, kg_world: World
+    ) -> None:
+        results = await GraphTraversalService().traverse(
+            graph_adapter=knowledge_graph,
+            intent=_make_intent("general"),
+            person_id="person-123",
+            legacy_id=str(kg_world.legacy.id),
+            traversal_config=_default_traversal_config(),
+        )
+        assert results == []
+
+
+class TestDisputedKnowledgeContributesNothing:
+    @pytest.mark.asyncio
+    async def test_disputed_relationship_drops_the_relational_result(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        family = await find_claim(db_session, "family_of", "Aunt Rose")
+        await k.dispute_claim(db_session, family.id, kg_world.owner.id)
+
+        results = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("relational", people=["Aunt Rose"]),
+        )
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_disputed_place_drops_the_spatial_result(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        identity = await find_claim(db_session, "is_a", "Chicago")
+        await k.dispute_claim(db_session, identity.id, kg_world.owner.id)
+
+        results = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("spatial", places=["Chicago"]),
+            _default_traversal_config(max_hops=2),
+        )
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_disputed_event_drops_the_temporal_result(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        identity = await find_claim(db_session, "is_a", "The Great Flood")
+        await k.dispute_claim(db_session, identity.id, kg_world.owner.id)
+
+        results = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("temporal", time_periods=["1970s"]),
+            _default_traversal_config(max_hops=2),
+        )
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_disputed_person_contributes_to_no_strategy(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        identity = await find_claim(db_session, "is_a", "Aunt Rose")
+        await k.dispute_claim(db_session, identity.id, kg_world.owner.id)
+        config = _default_traversal_config(max_hops=2)
+
+        relational = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("relational", people=["Aunt Rose"]),
+            config,
+        )
+        entity_focused = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("entity_focused", people=["Aunt Rose"]),
+            config,
+        )
+
+        assert relational == []
+        # Stories still belong to the legacy, but nothing arrives through her.
+        assert not any(r.source_type == "MENTIONS" for r in entity_focused)
+        personal = [
+            r.source_type
+            for r in entity_focused
+            if r.story_id == str(kg_world.personal_story.id)
+        ]
+        assert personal == ["WRITTEN_ABOUT"]
+
+    @pytest.mark.asyncio
+    async def test_dispute_then_withdraw_restores_the_result(
+        self,
+        knowledge_graph: PostgresKnowledgeGraph,
+        kg_world: World,
+        db_session: AsyncSession,
+    ) -> None:
+        identity = await find_claim(db_session, "is_a", "Chicago")
+        await k.dispute_claim(db_session, identity.id, kg_world.owner.id)
+        await k.withdraw_claim_vote(db_session, identity.id, kg_world.owner.id)
+
+        results = await _traverse(
+            knowledge_graph,
+            kg_world,
+            _make_intent("spatial", places=["Chicago"]),
+            _default_traversal_config(max_hops=2),
+        )
+        assert _ids(results) == {str(kg_world.chicago_story.id)}

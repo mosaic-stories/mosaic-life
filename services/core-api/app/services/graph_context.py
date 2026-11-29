@@ -14,11 +14,13 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from opentelemetry import trace
+from sqlalchemy import select
 
 from ..observability.metrics import (
     GRAPH_CONTEXT_LATENCY,
     GRAPH_CONTEXT_RESULTS,
 )
+from ..models.legacy import Legacy
 from ..schemas.retrieval import ChunkResult
 from ..services.retrieval import retrieve_context
 from .circuit_breaker import CircuitBreaker
@@ -30,7 +32,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from ..adapters.ai import LLMProvider
-    from ..adapters.graph_adapter import GraphAdapter
+    from ..adapters.knowledge_graph import KnowledgeGraph
     from ..config.personas import TraversalConfig
 
 logger = logging.getLogger(__name__)
@@ -109,7 +111,7 @@ class GraphContextService:
 
     def __init__(
         self,
-        graph_adapter: GraphAdapter | None,
+        graph_adapter: KnowledgeGraph | None,
         llm_provider: LLMProvider,
         intent_model_id: str,
         circuit_breaker: CircuitBreaker | None = None,
@@ -162,7 +164,8 @@ class GraphContextService:
             Human-readable name of the legacy subject, forwarded to the intent
             analyzer.
         person_id:
-            Graph node ID of the legacy subject Person node.
+            Id of the legacy subject (its person id or entity id). Resolved from
+            the legacy when omitted.
 
         Returns
         -------
@@ -195,6 +198,9 @@ class GraphContextService:
 
             if self._graph_adapter and self._should_attempt_graph():
                 try:
+                    person_id = person_id or await self._subject_person_id(
+                        db, legacy_id
+                    )
                     traversal_config = self._get_traversal_config(persona_type)
                     graph_results = await asyncio.wait_for(
                         self._graph_traversal.traverse(
@@ -323,6 +329,16 @@ class GraphContextService:
         if not self._circuit_breaker:
             return True
         return self._circuit_breaker.allow_request()
+
+    async def _subject_person_id(self, db: AsyncSession, legacy_id: UUID) -> str:
+        """Return the legacy subject's person id, or ``""`` if it cannot be read."""
+        try:
+            value = await db.scalar(
+                select(Legacy.person_id).where(Legacy.id == legacy_id)
+            )
+        except Exception:
+            return ""
+        return str(value) if isinstance(value, UUID) else ""
 
     async def _analyze_intent(
         self,

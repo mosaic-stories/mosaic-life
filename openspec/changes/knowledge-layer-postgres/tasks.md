@@ -26,10 +26,10 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 
 ## 4. Read interface for AI context (PR 4)
 
-- [ ] 4.1 Define the `KnowledgeGraph` read interface (connections, related stories, health check) and its PostgreSQL implementation over `kg_edges`, excluding `disputed` claims (D2); verify unit tests against seeded rows
-- [ ] 4.2 Point `ProviderRegistry.get_graph_adapter` and the type hints in `graph_traversal.py`, `graph_context.py` and `adapters/storytelling.py` at the new interface, still gated by `GRAPH_AUGMENTATION_ENABLED`; verify `just typecheck-backend` passes
-- [ ] 4.3 Port the fixtures in `tests/services/test_graph_traversal.py` and `tests/services/test_graph_context.py` to database-backed contract tests covering all six traversal strategies; verify each returns the stories the fixtures expect and that a disputed claim contributes nothing
-- [ ] 4.4 Gate: `just validate-backend` and `uv run pytest` pass
+- [x] 4.1 Define the `KnowledgeGraph` read interface (connections, related stories, health check) and its PostgreSQL implementation over `kg_edges`, excluding `disputed` claims (D2); verify unit tests against seeded rows
+- [x] 4.2 Point `ProviderRegistry.get_graph_adapter` and the type hints in `graph_traversal.py`, `graph_context.py` and `adapters/storytelling.py` at the new interface, still gated by `GRAPH_AUGMENTATION_ENABLED`; verify `just typecheck-backend` passes
+- [x] 4.3 Port the fixtures in `tests/services/test_graph_traversal.py` and `tests/services/test_graph_context.py` to database-backed contract tests covering all six traversal strategies; verify each returns the stories the fixtures expect and that a disputed claim contributes nothing
+- [x] 4.4 Gate: `just validate-backend` and `uv run pytest` pass
 
 ## 5. Remove Neptune and Gremlin from the backend and local stack (PR 5)
 

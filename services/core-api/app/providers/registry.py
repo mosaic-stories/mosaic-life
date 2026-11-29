@@ -16,7 +16,7 @@ if TYPE_CHECKING:
         StorytellingAgent,
         VectorStore,
     )
-    from ..adapters.graph_adapter import GraphAdapter
+    from ..adapters.knowledge_graph import KnowledgeGraph
     from ..config.settings import Settings
     from ..services.graph_context import GraphContextService
 
@@ -177,11 +177,18 @@ class ProviderRegistry:
             graph_context_service=self.get_graph_context_service(region=region),
         )
 
-    def get_graph_adapter(self) -> GraphAdapter | None:
-        """Return the configured graph adapter, or None if disabled."""
-        from ..adapters.graph_factory import create_graph_adapter
+    def get_graph_adapter(self) -> KnowledgeGraph | None:
+        """Return the knowledge graph read interface, or None if disabled.
 
-        return create_graph_adapter(self._settings)
+        Gated by ``GRAPH_AUGMENTATION_ENABLED``. The implementation reads the
+        PostgreSQL ``kg_edges`` view; no graph database is involved.
+        """
+        if not self._settings.graph_augmentation_enabled:
+            return None
+
+        from ..adapters.knowledge_graph import PostgresKnowledgeGraph
+
+        return PostgresKnowledgeGraph()
 
 
 _provider_registry: ProviderRegistry | None = None

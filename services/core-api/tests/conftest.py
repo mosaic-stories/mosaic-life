@@ -16,6 +16,7 @@ _test_media_dir = tempfile.mkdtemp(prefix="mosaic_test_media_")
 os.environ["LOCAL_MEDIA_PATH"] = _test_media_dir
 os.environ["STORAGE_BACKEND"] = "local"
 
+from app.adapters.knowledge_graph import PostgresKnowledgeGraph  # noqa: E402
 from app.auth.middleware import create_session_cookie  # noqa: E402
 from app.auth.models import SessionData  # noqa: E402
 from app.config import get_settings  # noqa: E402
@@ -31,13 +32,16 @@ from app.models.story_evolution import StoryEvolutionSession  # noqa: E402
 from app.models.story_version import StoryVersion  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.change_summary import fallback_summary  # noqa: E402
+from tests.kg_support import World, kg_edges_view_sql, seed_world  # noqa: E402
 
 # Clear the lru_cache on get_settings to pick up test env vars
 get_settings.cache_clear()
 
 
-# Test database URL (in-memory SQLite for speed)
-TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
+# Test database URL (in-memory SQLite for speed). Set TEST_DATABASE_URL to a
+# throwaway PostgreSQL database to run suites such as the knowledge-graph
+# contract tests against the real thing.
+TEST_DB_URL = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -69,13 +73,23 @@ async def db_engine():
 
     # Create all tables
     async with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":
+            await conn.exec_driver_sql("DROP SCHEMA IF EXISTS public CASCADE")
+            await conn.exec_driver_sql("CREATE SCHEMA public")
+            await conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
         await conn.run_sync(Base.metadata.create_all)
 
     yield engine
 
     # Drop all tables
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+        if engine.dialect.name == "postgresql":
+            # Foreign keys between ai_conversations and stories form a cycle
+            # that drop_all cannot order on PostgreSQL.
+            await conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+            await conn.exec_driver_sql("CREATE SCHEMA public")
+        else:
+            await conn.run_sync(Base.metadata.drop_all)
 
     await engine.dispose()
 
@@ -638,3 +652,32 @@ async def test_media(
     await db_session.commit()
     await db_session.refresh(media)
     return media
+
+
+@pytest_asyncio.fixture
+async def knowledge_graph(db_engine) -> AsyncGenerator[PostgresKnowledgeGraph, None]:
+    """A PostgresKnowledgeGraph over the test database's ``kg_edges`` view."""
+    async with db_engine.begin() as conn:
+        await conn.exec_driver_sql(kg_edges_view_sql(db_engine.dialect.name))
+
+    yield PostgresKnowledgeGraph(
+        async_sessionmaker(bind=db_engine, class_=AsyncSession, expire_on_commit=False)
+    )
+
+    async with db_engine.begin() as conn:
+        await conn.exec_driver_sql("DROP VIEW IF EXISTS kg_edges")
+
+
+@pytest_asyncio.fixture
+async def kg_world(
+    db_session: AsyncSession,
+    knowledge_graph: PostgresKnowledgeGraph,
+    test_user: User,
+    test_user_2: User,
+    test_legacy: Legacy,
+    test_legacy_2: Legacy,
+) -> World:
+    """Seeded knowledge world (see tests/kg_support.py)."""
+    return await seed_world(
+        db_session, test_user, test_user_2, test_legacy, test_legacy_2
+    )

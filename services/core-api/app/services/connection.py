@@ -72,29 +72,6 @@ async def remove_connection(
         extra={"connection_id": str(connection_id), "user_id": str(user_id)},
     )
 
-    # Best-effort graph sync - remove edge
-    try:
-        from ..providers.registry import get_provider_registry
-
-        registry = get_provider_registry()
-        graph_adapter = registry.get_graph_adapter()
-        if graph_adapter:
-            user_a_node = f"user-{conn.user_a_id}"
-            user_b_node = f"user-{conn.user_b_id}"
-            await graph_adapter.delete_relationship(
-                "Person",
-                user_a_node,
-                "CONNECTED_TO",
-                "Person",
-                user_b_node,
-            )
-    except Exception:
-        logger.warning(
-            "connection.graph_remove_failed",
-            extra={"connection_id": str(connection_id)},
-            exc_info=True,
-        )
-
 
 async def get_relationship(
     db: AsyncSession, connection_id: UUID, user_id: UUID
