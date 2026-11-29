@@ -218,7 +218,7 @@ async def start_session(
         )
         logger.info(
             "evolve.session.ensure",
-            extra={"trigger": trigger or "unknown", "created": True},
+            extra={"trigger": trigger or "unknown", "session_created": True},
         )
 
         return session

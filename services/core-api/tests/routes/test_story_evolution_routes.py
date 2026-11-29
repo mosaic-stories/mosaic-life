@@ -1,6 +1,7 @@
 """Tests for the retained story evolution session API."""
 
 import uuid
+from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient
@@ -21,15 +22,26 @@ class TestCreateEvolutionSession:
         auth_headers: dict[str, str],
         test_story: Story,
     ) -> None:
-        response = await client.post(
-            f"/api/stories/{test_story.id}/evolution",
-            json={"persona_id": "biographer"},
-            headers=auth_headers,
-        )
+        with patch("app.services.story_evolution.logger.info") as mock_info:
+            response = await client.post(
+                f"/api/stories/{test_story.id}/evolution",
+                json={"persona_id": "biographer"},
+                headers=auth_headers,
+            )
 
         assert response.status_code == 201
         assert response.json()["phase"] == "elicitation"
         assert response.json()["conversation_id"] is not None
+        ensure_calls = [
+            call
+            for call in mock_info.call_args_list
+            if call.args[0] == "evolve.session.ensure"
+        ]
+        assert len(ensure_calls) == 1
+        assert ensure_calls[0].kwargs["extra"] == {
+            "trigger": "unknown",
+            "session_created": True,
+        }
 
     @pytest.mark.asyncio
     async def test_start_session_requires_auth(
