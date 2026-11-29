@@ -105,7 +105,7 @@ class Settings(BaseModel):
 
     # Default chat model — fallback when no persona-specific model_id is available.
     # Set DEFAULT_CHAT_MODEL_ID in .env to switch providers without touching source code.
-    default_chat_model_id: str = os.getenv("DEFAULT_CHAT_MODEL_ID", "claude-sonnet-4-6")
+    default_chat_model_id: str = os.getenv("DEFAULT_CHAT_MODEL_ID", "claude-sonnet-5-5")
 
     # Context extraction model (falls back to default_chat_model_id when unset)
     context_extraction_model_id: str | None = os.getenv("CONTEXT_EXTRACTION_MODEL_ID")
@@ -140,14 +140,14 @@ class Settings(BaseModel):
     # Story evolution
     evolution_summarization_model_id: str = os.getenv(
         "EVOLUTION_SUMMARIZATION_MODEL_ID",
-        "claude-sonnet-4-6",
+        "claude-sonnet-5-5",
     )
 
     # Story versioning
     story_version_soft_cap: int = int(os.getenv("STORY_VERSION_SOFT_CAP", "50"))
     change_summary_model_id: str = os.getenv(
         "CHANGE_SUMMARY_MODEL_ID",
-        "claude-haiku-4-5",
+        "claude-haiku-5-5",
     )
     # How long without a save before an editing session is considered closed.
     story_edit_session_idle_seconds: int = int(
@@ -180,13 +180,13 @@ class Settings(BaseModel):
     # Intent analysis model (lightweight, fast)
     intent_analysis_model_id: str = os.getenv(
         "INTENT_ANALYSIS_MODEL_ID",
-        "claude-haiku-4-5",
+        "claude-haiku-5-5",
     )
 
     # Entity extraction model
     entity_extraction_model_id: str = os.getenv(
         "ENTITY_EXTRACTION_MODEL_ID",
-        "claude-haiku-4-5",
+        "claude-sonnet-5-5",
     )
 
     @model_validator(mode="after")

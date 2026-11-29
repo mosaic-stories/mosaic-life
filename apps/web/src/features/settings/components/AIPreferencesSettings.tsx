@@ -23,13 +23,13 @@ const AI_MODELS = [
     description: 'Most capable - Deep reasoning and nuance',
   },
   {
-    id: 'claude-sonnet-4.5',
-    name: 'Claude Sonnet 4.5',
+    id: 'claude-sonnet-5-5',
+    name: 'Claude Sonnet 5.5',
     description: 'Balanced - Great quality at faster speed',
   },
   {
-    id: 'claude-haiku-4.5',
-    name: 'Claude Haiku 4.5',
+    id: 'claude-haiku-5-5',
+    name: 'Claude Haiku 5.5',
     description: 'Fast - Quick responses for simple tasks',
   },
   {
@@ -60,7 +60,7 @@ export default function AIPreferencesSettings() {
   const { data: preferences, isLoading } = usePreferences();
   const updatePreferences = useUpdatePreferences();
 
-  const [defaultModel, setDefaultModel] = useState('claude-sonnet-4.5');
+  const [defaultModel, setDefaultModel] = useState('claude-sonnet-5-5');
   const [hiddenPersonas, setHiddenPersonas] = useState<string[]>([]);
   const [hasChanges, setHasChanges] = useState(false);
 

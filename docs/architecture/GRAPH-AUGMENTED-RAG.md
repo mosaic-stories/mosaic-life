@@ -56,8 +56,8 @@ The `GraphContextService` orchestrates the pipeline: parallel intent analysis an
 |----------|---------|-------------|
 | `KNOWLEDGE_EXTRACTION_ENABLED` | `true` | Gather entities and claims into the `kg_*` tables when a story is saved |
 | `GRAPH_AUGMENTATION_ENABLED` | `true` | AI context reads the knowledge layer |
-| `INTENT_ANALYSIS_MODEL_ID` | `claude-haiku-4-5` | Bedrock model for intent classification |
-| `ENTITY_EXTRACTION_MODEL_ID` | `claude-haiku-4-5` | Bedrock model for entity extraction |
+| `INTENT_ANALYSIS_MODEL_ID` | `claude-haiku-5-5` | Bedrock model for intent classification |
+| `ENTITY_EXTRACTION_MODEL_ID` | `claude-sonnet-5-5` | Bedrock model for entity extraction |
 
 ## Documentation
 

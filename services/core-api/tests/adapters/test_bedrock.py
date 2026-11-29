@@ -120,7 +120,7 @@ class TestBedrockAdapter:
             async for chunk in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                model_id="us.anthropic.claude-sonnet-5-5",
             ):
                 chunks.append(chunk)
 
@@ -157,7 +157,7 @@ class TestBedrockAdapter:
             async for chunk in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                model_id="us.anthropic.claude-sonnet-5-5",
             ):
                 chunks.append(chunk)
 
@@ -199,7 +199,7 @@ class TestBedrockAdapter:
             async for chunk in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                model_id="us.anthropic.claude-sonnet-5-5",
                 max_tokens=2048,
             ):
                 chunks.append(chunk)
@@ -286,7 +286,7 @@ class TestGuardrailIntegration:
             async for chunk in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                model_id="us.anthropic.claude-sonnet-5-5",
                 guardrail_id="gr-abc123",
                 guardrail_version="1",
             ):
@@ -335,7 +335,7 @@ class TestGuardrailIntegration:
             async for chunk in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                model_id="us.anthropic.claude-sonnet-5-5",
                 # No guardrail params
             ):
                 chunks.append(chunk)
@@ -374,7 +374,7 @@ class TestGuardrailIntegration:
                 async for _ in adapter.stream_generate(
                     messages=[{"role": "user", "content": "Harmful content"}],
                     system_prompt="You are helpful.",
-                    model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    model_id="us.anthropic.claude-sonnet-5-5",
                     guardrail_id="gr-abc123",
                     guardrail_version="1",
                 ):
@@ -427,7 +427,7 @@ class TestGuardrailIntegration:
             async for chunk in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                model_id="us.anthropic.claude-sonnet-5-5",
             ):
                 chunks.append(chunk)
 
@@ -436,7 +436,7 @@ class TestGuardrailIntegration:
             mock_span.set_attribute.assert_any_call(AI_OPERATION, "stream_generate")
             mock_span.set_attribute.assert_any_call(
                 AI_MODEL,
-                "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                "us.anthropic.claude-sonnet-5-5",
             )
 
     @pytest.mark.asyncio
@@ -489,7 +489,7 @@ class TestGuardrailIntegration:
                 async for _ in adapter.stream_generate(
                     messages=[{"role": "user", "content": "Harmful content"}],
                     system_prompt="You are helpful.",
-                    model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    model_id="us.anthropic.claude-sonnet-5-5",
                     guardrail_id="gr-abc123",
                     guardrail_version="1",
                 ):
@@ -653,13 +653,13 @@ class TestBedrockMetricsRecording:
             async for _ in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="You are helpful.",
-                model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                model_id="us.anthropic.claude-sonnet-5-5",
             ):
                 pass
 
             mock_hist.labels.assert_called_once_with(
                 provider="bedrock",
-                model="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                model="us.anthropic.claude-sonnet-5-5",
                 operation="stream_generate",
                 persona_id="",
             )
@@ -702,22 +702,22 @@ class TestModelResolution:
     """Tests for alias -> Bedrock model ID resolution."""
 
     def test_known_alias_resolves(self) -> None:
-        alias, resolved = resolve_model_id("claude-sonnet-4-6")
-        assert alias == "claude-sonnet-4-6"
-        assert resolved == "us.anthropic.claude-sonnet-4-6"
+        alias, resolved = resolve_model_id("claude-sonnet-5-5")
+        assert alias == "claude-sonnet-5-5"
+        assert resolved == "us.anthropic.claude-sonnet-5-5"
 
     def test_empty_resolves_to_default_chat_model(self) -> None:
-        settings = Mock(default_chat_model_id="claude-haiku-4-5")
+        settings = Mock(default_chat_model_id="claude-haiku-5-5")
         with patch("app.adapters.bedrock.get_settings", return_value=settings):
             for empty in ("", None, "  "):
                 alias, resolved = resolve_model_id(empty)
-                assert alias == "claude-haiku-4-5"
-                assert resolved == "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+                assert alias == "claude-haiku-5-5"
+                assert resolved == "us.anthropic.claude-haiku-5-5"
 
     def test_empty_with_raw_default_passes_through_without_log(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        raw = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+        raw = "us.anthropic.claude-haiku-5-5"
         settings = Mock(default_chat_model_id=raw)
         with (
             patch("app.adapters.bedrock.get_settings", return_value=settings),
@@ -729,8 +729,8 @@ class TestModelResolution:
     @pytest.mark.parametrize(
         "raw",
         [
-            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-sonnet-4-6",
+            "us.anthropic.claude-haiku-5-5",
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-sonnet-5-5",
             "some-unknown-model",
         ],
     )
@@ -791,13 +791,13 @@ class TestModelResolution:
             async for _ in adapter.stream_generate(
                 messages=[{"role": "user", "content": "Hi"}],
                 system_prompt="sys",
-                model_id="claude-sonnet-4-6",
+                model_id="claude-sonnet-5-5",
             ):
                 pass
 
-        resolved = "us.anthropic.claude-sonnet-4-6"
+        resolved = "us.anthropic.claude-sonnet-5-5"
         assert captured["modelId"] == resolved
-        mock_span.set_attribute.assert_any_call(AI_MODEL_ALIAS, "claude-sonnet-4-6")
+        mock_span.set_attribute.assert_any_call(AI_MODEL_ALIAS, "claude-sonnet-5-5")
         mock_span.set_attribute.assert_any_call(AI_MODEL_ID, resolved)
         mock_span.set_attribute.assert_any_call(AI_MODEL, resolved)
 
@@ -826,6 +826,27 @@ class TestModelResolution:
 
 class TestModelCatalogSync:
     """The Bedrock alias catalog must match the LiteLLM model_list."""
+
+    @pytest.mark.parametrize("family", ["sonnet", "haiku"])
+    def test_claude_55_profiles_match_local_and_helm(self, family: str) -> None:
+        import yaml
+
+        root = Path(__file__).resolve().parents[4]
+        alias = f"claude-{family}-5-5"
+        model_id = f"us.anthropic.{alias}"
+        assert resolve_model_id(alias) == (alias, model_id)
+        local = yaml.safe_load((root / "infra/compose/litellm-config.yaml").read_text())
+        helm = (root / "infra/helm/litellm/templates/configmap.yaml").read_text()
+        # Parse only the embedded config; metadata contains Helm templates.
+        config = "\n".join(
+            line[4:] for line in helm.split("  config.yaml: |\n", 1)[1].splitlines()
+        )
+        for catalog in (local, yaml.safe_load(config)):
+            models = {
+                entry["model_name"]: entry["litellm_params"]["model"]
+                for entry in catalog["model_list"]
+            }
+            assert models[alias] == f"bedrock/{model_id}"
 
     def test_alias_set_matches_litellm_model_list(self) -> None:
         configmap = (

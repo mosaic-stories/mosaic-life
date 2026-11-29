@@ -11,8 +11,8 @@ This page covers environment variables, local setup, persona tuning, and operati
 |----------|---------|-------------|
 | `KNOWLEDGE_EXTRACTION_ENABLED` | `true` (code default; `false` in prod/staging) | Gather people, places, events and relationships from saved stories into the `kg_*` tables. |
 | `GRAPH_AUGMENTATION_ENABLED` | `true` (code default; `false` in prod/staging) | AI context reads the knowledge layer. Set to `false` to fall back to embedding-only RAG. |
-| `INTENT_ANALYSIS_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model for query intent classification. Use a lightweight model for speed. |
-| `ENTITY_EXTRACTION_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model for entity extraction during story ingestion. |
+| `INTENT_ANALYSIS_MODEL_ID` | `claude-haiku-5-5` | Bedrock model alias for query intent classification. |
+| `ENTITY_EXTRACTION_MODEL_ID` | `claude-sonnet-5-5` | Bedrock model alias for entity extraction during story ingestion. |
 
 ## Local Development Setup
 

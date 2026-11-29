@@ -10,7 +10,7 @@ class UserPreferences(BaseModel):
 
     theme: str = Field(default="warm-amber", description="UI theme identifier")
     default_model: str = Field(
-        default="claude-sonnet-4.5", description="Default AI model for new chats"
+        default="claude-sonnet-5-5", description="Default AI model for new chats"
     )
     hidden_personas: list[str] = Field(
         default_factory=list, description="List of hidden agent persona IDs"

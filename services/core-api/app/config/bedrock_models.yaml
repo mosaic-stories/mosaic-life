@@ -11,10 +11,9 @@
 # Bedrock unchanged.
 models:
   # Anthropic Claude (cross-region inference profiles)
-  claude-sonnet-4-6: us.anthropic.claude-sonnet-4-6
+  claude-sonnet-5-5: us.anthropic.claude-sonnet-5-5
   claude-opus-4-6: us.anthropic.claude-opus-4-6-v1
-  claude-haiku-4-5: us.anthropic.claude-haiku-4-5-20251001-v1:0
-  claude-sonnet-5: us.anthropic.claude-sonnet-5
+  claude-haiku-5-5: us.anthropic.claude-haiku-5-5
   claude-opus-5: us.anthropic.claude-opus-5
 
   # Z.ai GLM (in-region only; no cross-region profile)

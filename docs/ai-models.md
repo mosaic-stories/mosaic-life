@@ -4,7 +4,7 @@ This document lists all AI models used by the Mosaic Life application, their con
 
 ## Architecture
 
-Production and staging (ECS Fargate) call **Amazon Bedrock directly** from core-api (`AI_LLM_PROVIDER=bedrock`, `AI_EMBEDDING_PROVIDER=bedrock` in `infra/config/runtime-env/{prod,staging}.yaml`). LiteLLM is **not deployed in AWS**. Core-api code uses **alias names** (e.g., `claude-sonnet-4-6`) and the alias catalog `services/core-api/app/config/bedrock_models.yaml` maps them to Bedrock model IDs. Model swaps are a catalog edit, not a code change.
+Production and staging (ECS Fargate) call **Amazon Bedrock directly** from core-api (`AI_LLM_PROVIDER=bedrock`, `AI_EMBEDDING_PROVIDER=bedrock` in `infra/config/runtime-env/{prod,staging}.yaml`). LiteLLM is **not deployed in AWS**. Core-api code uses **alias names** (e.g., `claude-sonnet-5-5`) and the alias catalog `services/core-api/app/config/bedrock_models.yaml` maps them to Bedrock model IDs. Model swaps are a catalog edit, not a code change.
 
 ```
 core-api (alias names) --> bedrock_models.yaml --> Amazon Bedrock   (prod, staging)
@@ -19,8 +19,12 @@ The code default in `settings.py` is still `AI_LLM_PROVIDER=litellm` (proxy at `
 
 | Alias | Underlying Model | Provider | Use Cases |
 |---------------|-----------------|----------|-----------|
-| `claude-sonnet-4-6` | `us.anthropic.claude-sonnet-4-6` | Bedrock (cross-region) | AI personas (biographer, friend, colleague, family), story evolution, story rewriting, context extraction, memory summarization |
-| `claude-haiku-4-5` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock (cross-region) | Intent analysis, change summaries, entity extraction |
+| `claude-sonnet-5-5` | `us.anthropic.claude-sonnet-5-5` | Bedrock (cross-region) | AI personas (biographer, friend, colleague, family), story evolution, story rewriting, context extraction, memory summarization, entity extraction |
+| `claude-haiku-5-5` | `us.anthropic.claude-haiku-5-5` | Bedrock (cross-region) | Intent analysis, change summaries |
+
+Production currently disables graph augmentation and knowledge extraction; staging enables both. Model upgrades do not change those flags. Explicit local model environment overrides continue to take precedence.
+
+The settings UI offers 5.5 choices, but persisted user model preferences do not currently route generation. Existing saved preferences are not migrated.
 
 ### Embedding Models
 
@@ -35,7 +39,6 @@ These models are in the alias catalog and available for future use:
 | Alias | Underlying Model | Provider |
 |---------------|-----------------|----------|
 | `claude-opus-4-6` | `us.anthropic.claude-opus-4-6-v1` | Bedrock |
-| `claude-sonnet-5` | `us.anthropic.claude-sonnet-5` (cross-region) / `anthropic.claude-sonnet-5` (local LiteLLM config) | Bedrock |
 | `claude-opus-5` | `us.anthropic.claude-opus-5` (cross-region) / `anthropic.claude-opus-5` (local LiteLLM config) | Bedrock |
 | `glm-5` | `zai.glm-5` (identical in all environments — no cross-region inference profile available) | Bedrock |
 | `qwen3-next-80b` | `qwen.qwen3-next-80b-a3b` | Bedrock |
@@ -53,11 +56,13 @@ These models are in the alias catalog and available for future use:
 
 | Setting | Default | File | Env Var Override |
 |---------|---------|------|------------------|
-| Persona model IDs | `claude-sonnet-4-6` | `services/core-api/app/config/personas.yaml` | N/A (edit YAML) |
-| Evolution summarization | `claude-sonnet-4-6` | `services/core-api/app/config/settings.py` | `EVOLUTION_SUMMARIZATION_MODEL_ID` |
-| Change summaries | `claude-haiku-4-5` | `services/core-api/app/config/settings.py` | `CHANGE_SUMMARY_MODEL_ID` |
-| Intent analysis | `claude-haiku-4-5` | `services/core-api/app/config/settings.py` | `INTENT_ANALYSIS_MODEL_ID` |
-| Entity extraction | `claude-haiku-4-5` | `services/core-api/app/config/settings.py` | `ENTITY_EXTRACTION_MODEL_ID` |
+| Persona model IDs (inherited) | `claude-sonnet-5-5` | `services/core-api/app/config/settings.py` | `DEFAULT_CHAT_MODEL_ID` |
+| Context extraction | inherits default chat model | `services/core-api/app/config/settings.py` | `CONTEXT_EXTRACTION_MODEL_ID` |
+| Conversation memory | inherits default chat model | `services/core-api/app/services/memory.py` | `DEFAULT_CHAT_MODEL_ID` |
+| Evolution summarization (reserved; no call sites) | `claude-sonnet-5-5` | `services/core-api/app/config/settings.py` | `EVOLUTION_SUMMARIZATION_MODEL_ID` |
+| Change summaries | `claude-haiku-5-5` | `services/core-api/app/config/settings.py` | `CHANGE_SUMMARY_MODEL_ID` |
+| Intent analysis | `claude-haiku-5-5` | `services/core-api/app/config/settings.py` | `INTENT_ANALYSIS_MODEL_ID` |
+| Entity extraction | `claude-sonnet-5-5` | `services/core-api/app/config/settings.py` | `ENTITY_EXTRACTION_MODEL_ID` |
 | Embedding model | `titan-embed-text-v2` | `services/core-api/app/adapters/litellm.py` | N/A (protocol default) |
 
 ### Where model mappings are defined
@@ -72,16 +77,12 @@ These models are in the alias catalog and available for future use:
 
 ## How to Swap a Model
 
-### Scenario: Replace Claude Sonnet 4.6 with a different model
+### Scenario: Replace Claude Sonnet 5.5 with a different model
 
-1. In `services/core-api/app/config/bedrock_models.yaml`, keep the alias and point it at the new Bedrock ID:
-
-   ```yaml
-   claude-sonnet-4-6: us.anthropic.claude-sonnet-4-7  # new model, same alias
-   ```
-
-2. Mirror the change in `infra/compose/litellm-config.yaml` (and the Helm configmap to keep the alias test green).
-3. Merge to `develop` (staging) then `main` (prod); the release workflow deploys core-api. No other code changes are needed.
+1. Add an explicit, versioned alias for the replacement model in the catalog and both LiteLLM configs.
+2. Update the appropriate task settings/defaults (or environment overrides) to select that alias; keep versioned aliases truthful.
+3. Validate streaming, guardrails, and task output limits. Claude 5.5 uses adaptive thinking by default; this application keeps provider-default inference settings.
+4. Merge to `develop` (staging) then `main` (prod); the release workflow deploys core-api.
 
 ### Scenario: Add a completely new model
 
