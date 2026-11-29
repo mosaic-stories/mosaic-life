@@ -1,11 +1,10 @@
 import { Button } from '@/components/ui/button';
-import type { KnowledgeNode, ReviewAction } from '@/features/knowledge/api/knowledge';
-import { identityClaim } from './describe';
+import type { Detail, ReviewAction } from '@/features/knowledge/selectors';
 
 export interface ReviewControlsProps {
-  node: KnowledgeNode;
+  node: Detail;
   /** Called with the action to apply to the detail. */
-  onReview: (node: KnowledgeNode, action: ReviewAction) => void;
+  onReview: (node: Detail, action: ReviewAction) => void;
 }
 
 /**
@@ -15,7 +14,7 @@ export interface ReviewControlsProps {
  * on its own.
  */
 export function ReviewControls({ node, onReview }: ReviewControlsProps) {
-  const mark = identityClaim(node)?.my_mark ?? null;
+  const mark = node.myMark;
   return (
     <div className="flex flex-wrap gap-2" role="group" aria-label={`Review ${node.name}`}>
       <Button
@@ -45,7 +44,7 @@ export function ReviewControls({ node, onReview }: ReviewControlsProps) {
 /** The single control for a detail in the "Marked as not right" group. */
 export function WithdrawControl({ node, onReview }: ReviewControlsProps) {
   // Only a mark the member made themselves can be taken back by them.
-  if (identityClaim(node)?.my_mark !== 'dispute') return null;
+  if (node.myMark !== 'dispute') return null;
   return (
     <Button
       type="button"

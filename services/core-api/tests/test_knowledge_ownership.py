@@ -13,11 +13,15 @@ from app.models.knowledge_graph import KgClaim, KgClaimEvidence, KgClaimVote, Kg
 from app.models.legacy import Legacy
 from app.models.story import Story
 from app.models.user import User
+from app.models.world import WorldChange
 from app.schemas.account import DeleteAccountRequest
 from app.services import knowledge as k
 from app.services import legacy as legacy_service
 from app.services import settings as settings_service
 from app.services.knowledge import EntityMention, RelationshipMention, StoryKnowledge
+from app.services.world_changes import note_change
+
+pytestmark = pytest.mark.usefixtures("knowledge_tripwire")
 
 
 def _rose() -> StoryKnowledge:
@@ -72,6 +76,21 @@ async def enforce_foreign_keys(
     yield
     await db_session.rollback()
     await db_session.execute(text("PRAGMA foreign_keys=OFF"))
+
+
+async def _log_after(db: AsyncSession, mark: int) -> list[tuple[str, UUID | None]]:
+    rows = await db.execute(
+        select(WorldChange.kind, WorldChange.ref_id)
+        .where(WorldChange.id > mark)
+        .order_by(WorldChange.id)
+    )
+    return [(kind, ref_id) for kind, ref_id in rows.all()]
+
+
+async def _log_mark(db: AsyncSession) -> int:
+    return (
+        await db.execute(select(func.coalesce(func.max(WorldChange.id), 0)))
+    ).scalar_one()
 
 
 async def _export(db: AsyncSession, user_id: UUID) -> dict[str, Any]:
@@ -209,8 +228,12 @@ class TestAccountDeletion:
         await k.confirm_claim(db_session, claim_id, test_user_2.id)
         assert (await _claim(db_session, "family_of")).status == "confirmed"
         deleted_id = test_user_2.id
+        mark = await _log_mark(db_session)
 
         await _delete_account(db_session, deleted_id)
+
+        # The claim whose mark went away is noted, named for its new status.
+        assert await _log_after(db_session, mark) == [("claim.updated", claim_id)]
 
         claim = (
             await db_session.execute(
@@ -237,8 +260,11 @@ class TestAccountDeletion:
         await k.confirm_claim(db_session, claim_id, test_user.id)
         await k.dispute_claim(db_session, claim_id, test_user_2.id)
         assert (await _claim(db_session, "family_of")).status == "disputed"
+        mark = await _log_mark(db_session)
 
         await _delete_account(db_session, test_user_2.id)
+
+        assert await _log_after(db_session, mark) == [("claim.confirmed", claim_id)]
 
         claim = (
             await db_session.execute(
@@ -265,9 +291,14 @@ class TestAccountDeletion:
         claim = await _claim(db_session, "family_of")
         claim.asserted_by_user_id = test_user_2.id
         claim_id = claim.id
+        note_change(db_session, test_legacy.id, "claim.updated", "claim", claim_id)
         await db_session.commit()
+        mark = await _log_mark(db_session)
 
         await _delete_account(db_session, test_user_2.id)
+
+        # The asserting user is part of the claim's source, so the claim changed.
+        assert await _log_after(db_session, mark) == [("claim.updated", claim_id)]
 
         kept = (
             await db_session.execute(

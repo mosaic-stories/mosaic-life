@@ -9,12 +9,23 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..models.legacy import LegacyMember
 from ..models.profile_settings import ProfileSettings, VisibilityTier
 from ..models.user import User
 from ..schemas.profile import ProfileSettingsResponse, ProfileUpdate
 from .username import validate_username
+from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
+
+
+async def note_user_updated(db: AsyncSession, user_id: UUID) -> None:
+    """Note ``user.updated`` in every legacy the user is a member of."""
+    legacy_ids = await db.execute(
+        select(LegacyMember.legacy_id).where(LegacyMember.user_id == user_id)
+    )
+    for legacy_id in legacy_ids.scalars().all():
+        note_change(db, legacy_id, "user.updated", "user", ref_id=user_id)
 
 
 async def update_username(db: AsyncSession, user_id: UUID, new_username: str) -> None:
@@ -49,6 +60,8 @@ async def update_profile(db: AsyncSession, user_id: UUID, data: ProfileUpdate) -
         raise HTTPException(status_code=404, detail="User not found")
 
     if data.name is not None:
+        if data.name != user.name:
+            await note_user_updated(db, user_id)
         user.name = data.name
     if data.bio is not None:
         user.bio = data.bio

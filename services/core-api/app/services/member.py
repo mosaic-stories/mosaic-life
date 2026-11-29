@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.legacy import LegacyMember
 from ..models.user import User
-from .legacy import can_manage_role, check_legacy_access
+from .legacy import can_manage_role, check_legacy_access, note_member_changed
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +151,7 @@ async def change_member_role(
             )
 
     target_member.role = new_role
+    note_member_changed(db, legacy_id, target_user_id)
     await db.commit()
 
     logger.info(
@@ -240,6 +241,7 @@ async def remove_member(
             )
 
     await db.delete(target_member)
+    note_member_changed(db, legacy_id, target_user_id)
     await db.commit()
 
     logger.info(
@@ -296,6 +298,7 @@ async def leave_legacy(
             )
 
     await db.delete(member)
+    note_member_changed(db, legacy_id, user_id)
     await db.commit()
 
     logger.info(

@@ -14,6 +14,9 @@ from app.models.story_version import StoryVersion
 from app.models.user import User
 from tests.conftest import create_auth_headers_for_user
 
+# Story writes must note a world change (see tests/world_tripwire.py).
+pytestmark = pytest.mark.usefixtures("story_tripwire")
+
 
 class TestCreateStory:
     """Tests for POST /api/stories."""

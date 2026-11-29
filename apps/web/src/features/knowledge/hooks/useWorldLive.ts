@@ -1,0 +1,49 @@
+// Keeps the held snapshot current while the section is open (design D6, D9).
+//
+// Every stream event, and every sync the SDK asks for (the tab came back, the
+// stream dropped, the stream is unavailable), refetches the snapshot, which is
+// a conditional request: 304 when nothing visible changed. Nothing here is
+// shown to the member. When live updates are off (503/429, no EventSource) the
+// SDK falls back to syncing when the tab regains focus, and the section simply
+// loads and refreshes as usual.
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { subscribeWorldEvents } from '@/sdk/world';
+import { worldQuery } from './useWorld';
+
+export function useWorldLive(legacyId: string, active: boolean): void {
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (!active) return;
+    let running = false;
+    let again = false;
+
+    // One sync at a time, plus one more if something arrived meanwhile: the
+    // running request may have been answered before that change.
+    const sync = async (): Promise<void> => {
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          again = false;
+          await queryClient.fetchQuery({ ...worldQuery(queryClient, legacyId), staleTime: 0 });
+        } while (again);
+      } finally {
+        running = false;
+      }
+    };
+
+    const stop = subscribeWorldEvents(legacyId, {
+      includeDisputed: true,
+      onEvent: () => void sync().catch(() => undefined),
+      onSyncNeeded: sync,
+    });
+    // Nothing syncs when the stream first opens, so cover the gap since the load.
+    void sync().catch(() => undefined);
+    return stop;
+  }, [queryClient, legacyId, active]);
+}

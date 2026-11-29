@@ -1,115 +1,102 @@
-import { useEffect, useRef } from 'react';
+import { useCallback } from 'react';
+import { getMessages } from '@/features/ai-chat/api/ai';
+import { useAIChatStore } from '@/features/ai-chat/store/aiChatStore';
 import { streamSeed } from '../api/seed';
-import { useAIChatStore, type ChatMessage } from '@/features/ai-chat/store/aiChatStore';
+import { useEnsureEvolveSession } from './useEnsureEvolveSession';
 import { useEvolveWorkspaceStore } from '../store/useEvolveWorkspaceStore';
 
-/**
- * Stream a seed opening message into the conversation when it's empty.
- * Fires once when conversationId is set and messages are empty.
- * Best-effort: errors are logged but don't break the workspace.
- */
+/** Explicit, workspace-owned initialization; mounting a chat never generates text. */
 export function useConversationSeed(
   conversationId: string | null,
   storyId: string,
-  seedMode: 'default' | 'evolve_summary' = 'default'
+  legacyId: string,
 ) {
-  const hasFiredRef = useRef(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const ensureSession = useEnsureEvolveSession(storyId, legacyId);
 
-  const {
-    getActiveMessages,
-    addMessage,
-    appendToLastMessage,
-    updateLastMessage,
-    setStreaming,
-  } = useAIChatStore();
+  return useCallback(async () => {
+    const workspace = useEvolveWorkspaceStore.getState();
+    const personaId = workspace.activePersonaId;
+    const previous = workspace.chatActivation[personaId];
+    if (previous?.status === 'starting' || previous?.status === 'ready') return;
 
-  useEffect(() => {
-    if (!conversationId || hasFiredRef.current) return;
-
-    // Wait a tick for useAIChat to finish loading messages
-    const timer = setTimeout(() => {
-      const messages = getActiveMessages();
-      // For evolve_summary, messages already exist from clone — that's expected.
-      // Only skip seeding for default mode when messages are present.
-      if (messages.length > 0 && seedMode !== 'evolve_summary') {
-        hasFiredRef.current = true;
-        return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let summaryMessageCount = previous?.summaryMessageCount;
+    const setActivation = (status: 'starting' | 'ready' | 'error', error?: string) => {
+      if (!signal.aborted) {
+        useEvolveWorkspaceStore.getState().setChatActivation(personaId, {
+          status, controller, error, summaryMessageCount,
+        });
       }
-
-      hasFiredRef.current = true;
-
-      // Add placeholder assistant message
-      const placeholder: ChatMessage = {
-        id: `seed-${Date.now()}`,
-        conversation_id: conversationId,
-        role: 'assistant',
-        content: '',
-        token_count: null,
-        created_at: new Date().toISOString(),
-        blocked: false,
-        status: 'streaming',
-      };
-      addMessage(conversationId, placeholder);
-      setStreaming(true);
-
-      abortRef.current = streamSeed(
-        conversationId,
-        storyId,
-        (chunk) => {
-          appendToLastMessage(conversationId, chunk);
-        },
-        (messageId) => {
-          updateLastMessage(conversationId, {
-            id: messageId,
-            status: 'complete',
-          });
-          setStreaming(false);
-
-          // After evolve_summary seed completes, highlight the writer tool
-          if (seedMode === 'evolve_summary') {
-            useEvolveWorkspaceStore.getState().setWriterToolHighlighted(true);
-            setTimeout(() => {
-              useEvolveWorkspaceStore.getState().setWriterToolHighlighted(false);
-            }, 10000);
-          }
-        },
-        (errorMsg) => {
-          console.error('Seed error:', errorMsg);
-          // Remove the empty placeholder on error
-          const current = getActiveMessages();
-          if (
-            current.length > 0 &&
-            current[current.length - 1].id.startsWith('seed-')
-          ) {
-            // Remove placeholder by setting messages without it
-            const store = useAIChatStore.getState();
-            const convState = store.conversations.get(conversationId);
-            if (convState) {
-              const filtered = convState.messages.filter(
-                (m) => !m.id.startsWith('seed-')
-              );
-              store.setMessages(conversationId, filtered);
-            }
-          }
-          setStreaming(false);
-        },
-        seedMode
-      );
-    }, 100);
-
-    return () => {
-      clearTimeout(timer);
-      abortRef.current?.abort();
     };
-  }, [
-    conversationId,
-    storyId,
-    seedMode,
-    getActiveMessages,
-    addMessage,
-    appendToLastMessage,
-    updateLastMessage,
-    setStreaming,
-  ]);
+    setActivation('starting');
+    let openingConversationId: string | undefined;
+    const placeholderId = `seed-${crypto.randomUUID()}`;
+
+    try {
+      const id = conversationId ?? (await ensureSession('chat', signal)).conversationId;
+      signal.throwIfAborted();
+      const chat = useAIChatStore.getState();
+      chat.setConversationLoading(id, true);
+      chat.setActiveConversation(id);
+      let { messages } = await getMessages(id);
+      signal.throwIfAborted();
+      chat.setMessages(id, messages);
+      chat.setConversationLoading(id, false);
+
+      const summary = workspace.seedMode === 'evolve_summary';
+      // Retain the pre-summary count on failure so a lost done event can be
+      // retried by reading the saved summary instead of generating it twice.
+      const summaryAlreadySaved = summaryMessageCount !== undefined && messages.length > summaryMessageCount;
+      if (summary && summaryMessageCount === undefined) summaryMessageCount = messages.length;
+      if ((!messages.length || summary) && !summaryAlreadySaved) {
+        setActivation('starting');
+        openingConversationId = id;
+        chat.addMessage(id, {
+          id: placeholderId, conversation_id: id, role: 'assistant', content: '',
+          token_count: null, created_at: new Date().toISOString(), blocked: false,
+          status: 'streaming',
+        });
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const stream = streamSeed(id, storyId, (chunk) => {
+            if (!signal.aborted && !settled) chat.appendToLastMessage(id, chunk);
+          }, () => {
+            settled = true;
+            resolve();
+          }, (message) => {
+            settled = true;
+            reject(new Error(message));
+          }, workspace.seedMode);
+          signal.addEventListener('abort', () => {
+            stream.abort();
+            reject(new DOMException('Chat start cancelled', 'AbortError'));
+          }, { once: true });
+        });
+        signal.throwIfAborted();
+        chat.updateLastMessage(id, { status: 'complete' });
+        ({ messages } = await getMessages(id));
+        signal.throwIfAborted();
+      }
+      if (!messages.some((message) => message.content.trim())) {
+        throw new Error('The opening response was empty. Please try again.');
+      }
+      chat.setMessages(id, messages);
+      if (summary) {
+        useEvolveWorkspaceStore.getState().setSeedMode('default');
+        useEvolveWorkspaceStore.getState().setWriterToolHighlighted(true);
+      }
+      setActivation('ready');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to start chat. Please try again.';
+      if (!signal.aborted && openingConversationId) {
+        const chat = useAIChatStore.getState();
+        const last = chat.conversations.get(openingConversationId)?.messages.at(-1);
+        if (last?.id === placeholderId) {
+          chat.updateLastMessage(openingConversationId, { status: 'error', error: message });
+        }
+      }
+      setActivation('error', message);
+    }
+  }, [conversationId, storyId, ensureSession]);
 }

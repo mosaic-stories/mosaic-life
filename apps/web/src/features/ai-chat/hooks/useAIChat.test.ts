@@ -110,3 +110,39 @@ describe('useAIChat lazy mode (autoCreate: false)', () => {
     });
   });
 });
+
+it('leaves externally managed Evolve history intact on mount', async () => {
+  useAIChatStore.getState().reset();
+  let requests = 0;
+  server.use(http.get(`/api/ai/conversations/${CONVERSATION_ID}/messages`, () => {
+    requests++;
+    return HttpResponse.json({ messages: [] });
+  }));
+  const store = useAIChatStore.getState();
+  store.setConversationLoading(CONVERSATION_ID, false);
+  store.setMessages(CONVERSATION_ID, [{
+    id: 'opening', conversation_id: CONVERSATION_ID, role: 'assistant',
+    content: 'A completed opening', token_count: null, blocked: false,
+    created_at: '2026-11-29T00:00:00Z',
+  }]);
+  const { result } = renderHook(() => useAIChat({
+    legacyId: LEGACY_ID, personaId: PERSONA_ID, conversationId: CONVERSATION_ID,
+    autoCreate: false, managedHistory: true,
+  }), { wrapper: createWrapper() });
+  await act(async () => {});
+  expect(requests).toBe(0);
+  expect(result.current.messages[0].content).toBe('A completed opening');
+});
+
+it('does not send after the workspace lifecycle has been cancelled', async () => {
+  useAIChatStore.getState().reset();
+  const controller = new AbortController();
+  controller.abort();
+  const { result } = renderHook(() => useAIChat({
+    legacyId: LEGACY_ID, personaId: PERSONA_ID, conversationId: CONVERSATION_ID,
+    autoCreate: false, managedHistory: true, streamSignal: controller.signal,
+  }), { wrapper: createWrapper() });
+  await act(async () => { await result.current.sendMessage('Do not send this'); });
+  expect(result.current.messages).toEqual([]);
+  expect(result.current.isStreaming).toBe(false);
+});

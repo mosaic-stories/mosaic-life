@@ -1,6 +1,7 @@
 """Tests for the retained story evolution session API."""
 
 import uuid
+from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -13,6 +14,27 @@ from tests.conftest import create_auth_headers_for_user
 
 
 class TestCreateEvolutionSession:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("trigger", ["chat", "context", "rewrite", "manual_save"])
+    async def test_session_creation_never_generates_chat_opening(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        test_story: Story,
+        trigger: str,
+    ) -> None:
+        with patch(
+            "app.services.story_evolution.generate_opening_message",
+            new_callable=AsyncMock,
+        ) as opening:
+            response = await client.post(
+                f"/api/stories/{test_story.id}/evolution",
+                json={"persona_id": "biographer", "trigger": trigger},
+                headers=auth_headers,
+            )
+        assert response.status_code == 201
+        opening.assert_not_awaited()
+
     @pytest.mark.asyncio
     async def test_start_session_success(
         self,

@@ -177,6 +177,28 @@ class Settings(BaseModel):
         os.getenv("KNOWLEDGE_EXTRACTION_ENABLED"), True
     )
 
+    # World API event stream (GET /api/world/v1/legacies/{id}/events). The flag
+    # turns the endpoint off (503) without touching any other World operation.
+    world_events_enabled: bool = _as_bool(os.getenv("WORLD_EVENTS_ENABLED"), True)
+    # How often the per-process watcher reads world_heads while a stream is open.
+    world_events_poll_interval_seconds: float = float(
+        os.getenv("WORLD_EVENTS_POLL_INTERVAL_SECONDS", "2")
+    )
+    # Keep-alive comment cadence; the spec requires at least one every 30 seconds.
+    world_events_heartbeat_seconds: float = float(
+        os.getenv("WORLD_EVENTS_HEARTBEAT_SECONDS", "25")
+    )
+    # A stream is ended with a reconnect hint after this long.
+    world_events_lifetime_seconds: float = float(
+        os.getenv("WORLD_EVENTS_LIFETIME_SECONDS", "600")
+    )
+    world_events_max_streams_per_user: int = int(
+        os.getenv("WORLD_EVENTS_MAX_STREAMS_PER_USER", "4")
+    )
+    world_events_max_streams_per_process: int = int(
+        os.getenv("WORLD_EVENTS_MAX_STREAMS_PER_PROCESS", "200")
+    )
+
     # Intent analysis model (lightweight, fast)
     intent_analysis_model_id: str = os.getenv(
         "INTENT_ANALYSIS_MODEL_ID",

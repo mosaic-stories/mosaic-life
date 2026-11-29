@@ -8,6 +8,7 @@ from app.models.legacy import Legacy, LegacyMember
 from app.models.user import User
 from app.schemas.legacy import LegacyCreate, LegacyUpdate
 from app.services import legacy as legacy_service
+from tests.legacy_tripwire import legacy_tripwire  # noqa: F401
 
 
 class TestCheckLegacyAccess:
@@ -83,6 +84,7 @@ class TestCheckLegacyAccess:
         )
         existing = result.scalar_one()
         existing.role = "advocate"
+        legacy_service.note_member_changed(db_session, test_legacy.id, test_user.id)
         await db_session.commit()
 
         # Now test that member cannot do creator actions

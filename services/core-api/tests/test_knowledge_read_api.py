@@ -26,7 +26,7 @@ from app.services.knowledge import EntityMention, StoryKnowledge
 from tests.conftest import create_auth_headers_for_user
 from tests.kg_support import World, find_claim, make_story
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("knowledge_tripwire")]
 
 
 def _url(legacy: Legacy, suffix: str = "") -> str:

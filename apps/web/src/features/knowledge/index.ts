@@ -1,3 +1,3 @@
 export { default as KnowledgeSection } from './components/KnowledgeSection';
-export { knowledgeKeys, useKnowledgeNodes, useKnowledgeNode } from './hooks/useKnowledge';
-export type * from './api/knowledge';
+export { useWorld, worldKeys } from './hooks/useWorld';
+export { selectDetails, type Detail, type Details } from './selectors';

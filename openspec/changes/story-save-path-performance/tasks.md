@@ -33,11 +33,11 @@ Each group below is sized to land as one PR (< 400 LOC). Groups are ordered by d
 
 ## 4. Verification in the running stack
 
-- [ ] 4.1 Bring up the compose stack and drive the real Edit page: type continuously, confirm autosave stays fast and version history gains no entries during the session
-- [ ] 4.2 Measure `PUT /api/stories/{id}` latency under a deliberately slow model and confirm it is unaffected — this is the issue #112 acceptance check
-- [ ] 4.3 Inspect `pg_stat_activity` during repeated saves and confirm no backend sits `idle in transaction` across a model call
-- [ ] 4.4 Idle past `story_edit_session_idle_seconds` (temporarily lowered), save again, and confirm exactly one version appears holding the pre-idle content with a real generated summary
-- [ ] 4.5 Confirm the story is re-indexed at the boundary and searchable with the session's final text
+- [x] 4.1 Bring up the compose stack and drive the real Edit page: type continuously, confirm autosave stays fast and version history gains no entries during the session
+- [x] 4.2 Measure `PUT /api/stories/{id}` latency under a deliberately slow model and confirm it is unaffected — this is the issue #112 acceptance check
+- [x] 4.3 Inspect `pg_stat_activity` during repeated saves and confirm no backend sits `idle in transaction` across a model call
+- [x] 4.4 Idle past `story_edit_session_idle_seconds` (temporarily lowered), save again, and confirm exactly one version appears holding the pre-idle content with a real generated summary
+- [x] 4.5 Confirm the story is re-indexed at the boundary and searchable with the session's final text
 
 ## 5. Collapse migration for existing versions (PR 4, runs after PRs 1–3 are deployed)
 

@@ -104,6 +104,14 @@ format-backend:
     uv run ruff format --check .
     echo "✓ Ruff formatting check passed"
 
+# Regenerate contracts/world-v1.openapi.json from the World API routes
+world-openapi:
+    cd services/core-api && uv run python ../../scripts/generate_world_openapi.py
+
+# Regenerate the SDK types (apps/web/src/sdk/world/schema.d.ts) from the contract
+world-sdk:
+    cd apps/web && npm run sdk:generate
+
 # Run mypy type checking on backend code
 typecheck-backend:
     #!/usr/bin/env bash

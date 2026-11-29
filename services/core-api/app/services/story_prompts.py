@@ -17,6 +17,7 @@ from ..models.legacy import Legacy, LegacyMember
 from ..models.story import Story
 from ..models.story_evolution import StoryEvolutionSession
 from ..models.story_prompt import StoryPrompt
+from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
 
@@ -360,6 +361,7 @@ async def _act_write_story(
             position=0,
         )
     )
+    note_change(db, prompt.legacy_id, "story.created", "story", story.id)
 
     # 3. Create evolution session
     evo_session = StoryEvolutionSession(

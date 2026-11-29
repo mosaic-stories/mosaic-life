@@ -20,7 +20,12 @@ from ..schemas.invitation import (
     InvitationResponse,
 )
 from .email import send_invitation_email
-from .legacy import can_invite_role, check_legacy_access, get_profile_image_url
+from .legacy import (
+    can_invite_role,
+    check_legacy_access,
+    get_profile_image_url,
+    note_member_changed,
+)
 from .notification import create_notification
 
 logger = logging.getLogger(__name__)
@@ -305,6 +310,7 @@ async def accept_invitation(
     # Mark invitation as accepted
     invitation.accepted_at = datetime.now(timezone.utc)
 
+    note_member_changed(db, invitation.legacy_id, user_id)
     await db.commit()
 
     logger.info(
