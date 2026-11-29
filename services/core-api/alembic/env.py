@@ -12,6 +12,8 @@ from app.database import Base
 from app.models import (  # noqa: F401
     AIConversation,
     AIMessage,
+    AppRegistration,
+    AppState,
     Connection,
     ConnectionRequest,
     ContextFact,
@@ -41,6 +43,8 @@ from app.models import (  # noqa: F401
     User,
     UserActivity,
     UserSession,
+    WorldChange,
+    WorldHead,
 )
 
 config = context.config

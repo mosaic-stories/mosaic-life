@@ -6,13 +6,14 @@ from typing import TypedDict
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..models.associations import StoryLegacy
 
 from ..adapters.storage import get_storage_adapter
+from ..models.app_state import AppState
 from ..models.legacy import Legacy, LegacyMember
 from ..models.person import Person
 from ..models.story import Story
@@ -24,6 +25,7 @@ from ..schemas.legacy import (
     LegacySearchResponse,
     LegacyUpdate,
 )
+from .world_changes import note_change
 
 
 class _ScopedCounts(TypedDict):
@@ -46,6 +48,18 @@ ROLE_LEVELS: dict[str, int] = {
     "advocate": 2,
     "admirer": 1,
 }
+
+
+def note_member_changed(db: AsyncSession, legacy_id: UUID, user_id: UUID) -> None:
+    """Note a membership change, addressed to the member it affects."""
+    note_change(
+        db,
+        legacy_id,
+        "member.changed",
+        "member",
+        ref_id=user_id,
+        audience_user_id=user_id,
+    )
 
 
 def can_manage_role(actor_role: str, target_role: str) -> bool:
@@ -303,6 +317,7 @@ async def create_legacy(
         role="creator",
     )
     db.add(member)
+    note_member_changed(db, legacy.id, user_id)
 
     await db.commit()
     await db.refresh(legacy)
@@ -975,6 +990,8 @@ async def update_legacy(
 
     # Update fields
     if data.name is not None:
+        if data.name != legacy.name:
+            note_change(db, legacy_id, "legacy.updated", "legacy", ref_id=legacy_id)
         legacy.name = data.name
     if data.birth_date is not None:
         legacy.birth_date = data.birth_date
@@ -1066,7 +1083,9 @@ async def delete_legacy(
 
     legacy_name = legacy.name
 
-    # Delete (cascade will handle members)
+    # Delete (cascade will handle members). App state is cleared explicitly
+    # as well, so it does not depend on the database enforcing the cascade.
+    await db.execute(delete(AppState).where(AppState.legacy_id == legacy_id))
     await db.delete(legacy)
     await db.commit()
 
@@ -1130,6 +1149,7 @@ async def remove_legacy_member(
 
     # Remove member
     await db.delete(member)
+    note_member_changed(db, legacy_id, user_id)
     await db.commit()
 
     logger.info(

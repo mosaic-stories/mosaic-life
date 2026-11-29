@@ -17,6 +17,10 @@ from app.models.user import User
 from app.schemas.associations import LegacyAssociationCreate
 from app.schemas.story import StoryCreate, StoryUpdate
 from app.services import story as story_service
+from tests.world_tripwire import WorldTripwire
+
+# Story writes must note a world change (see tests/world_tripwire.py).
+pytestmark = pytest.mark.usefixtures("story_tripwire")
 
 
 class TestCreateStory:
@@ -186,8 +190,10 @@ class TestListLegacyStories:
         db_session: AsyncSession,
         test_user_2: User,
         test_legacy_with_pending: Legacy,
+        story_tripwire: WorldTripwire,
     ):
         """Test pending member is treated as non-member."""
+        story_tripwire.armed = False  # rows are seeded directly
         # Create a public story
         public_story = Story(
             author_id=test_user_2.id,
@@ -606,8 +612,10 @@ class TestDeleteStory:
         db_session: AsyncSession,
         test_user: User,
         test_legacy: Legacy,
+        story_tripwire: WorldTripwire,
     ):
         """Test legacy creator can delete any story in their legacy."""
+        story_tripwire.armed = False  # rows are seeded directly
         # Create a story by user 2 (not creator)
         from app.models.legacy import LegacyMember
 
@@ -654,6 +662,7 @@ class TestDeleteStory:
         db_session.add(story_legacy)
         await db_session.commit()
         await db_session.refresh(story)
+        story_tripwire.armed = True
 
         # test_user (creator) should be able to delete it
         result = await story_service.delete_story(

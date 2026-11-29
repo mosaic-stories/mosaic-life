@@ -9,6 +9,8 @@ from app.models.connection import Connection
 from app.models.legacy import Legacy, LegacyMember
 from app.models.user import User
 from app.services import legacy_access_request as service
+from app.services.legacy import note_member_changed
+from tests.legacy_tripwire import legacy_tripwire  # noqa: F401
 
 
 async def _connect(db_session: AsyncSession, user_a: User, user_b: User) -> None:
@@ -159,6 +161,7 @@ class TestApproveRequest:
                 role="admirer",
             )
         )
+        note_member_changed(db_session, test_legacy.id, test_user_2.id)
         await db_session.commit()
 
         with pytest.raises(HTTPException) as exc_info:
@@ -274,6 +277,7 @@ class TestListPending:
                 legacy_id=test_legacy.id, user_id=test_user_3.id, role="admirer"
             )
         )
+        note_member_changed(db_session, test_legacy.id, test_user_2.id)
         await db_session.commit()
 
         # test_user is the creator/member of test_legacy already.

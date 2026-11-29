@@ -1,0 +1,43 @@
+// Public surface of the World SDK. Import from here, never from a sibling file.
+export {
+  createWorldClient,
+  unwrap,
+  WorldApiError,
+  WorldConflictError,
+  type WorldClient,
+  type WorldClientOptions,
+  type WorldResponse,
+} from './client';
+export {
+  createAppState,
+  type AppState,
+  type AppStateEntry,
+  type AppStateListItem,
+  type AppStateRef,
+  type AppStateScope,
+} from './appState';
+export type { paths, components, operations } from './schema';
+export {
+  applyWorldResponse,
+  fetchWorld,
+  type FetchWorldOptions,
+  type WorldClaim,
+  type WorldNode,
+  type WorldSnapshot,
+  type WorldState,
+  type WorldStory,
+  type WorldUser,
+} from './snapshotStore';
+export {
+  reviewClaim,
+  type ReviewAction,
+  type ReviewedClaim,
+} from './review';
+export {
+  subscribeWorldEvents,
+  WORLD_EVENT_TYPES,
+  type EventSourceLike,
+  type WorldEvent,
+  type WorldEventType,
+  type WorldSubscriptionOptions,
+} from './subscription';

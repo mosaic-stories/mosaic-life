@@ -6,7 +6,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
 import KnowledgeSection from './KnowledgeSection';
-import { makeClaim, makeList, makeNode } from '@/features/knowledge/testing';
+import type { WorldClaim } from '@/sdk/world';
+import { mswPath, worldPaths } from '@/sdk/world/testing';
+import { makeEntity, makeWorld } from '@/features/knowledge/testing';
+
+const SNAPSHOT = mswPath(worldPaths.snapshot);
 
 function renderSection(props: Partial<React.ComponentProps<typeof KnowledgeSection>> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -21,60 +25,45 @@ function renderSection(props: Partial<React.ComponentProps<typeof KnowledgeSecti
 
 function useNodes(response: Record<string, unknown> | object, status = 200) {
   server.use(
-    http.get('/api/world/v1/legacies/:legacyId/nodes', () =>
-      HttpResponse.json(response, { status }),
+    http.get(SNAPSHOT, () => HttpResponse.json(response, { status }),
     ),
   );
 }
 
-const person = makeNode({
-  claims: [
-    makeClaim({ id: 'c1' }),
-    makeClaim({
-      id: 'c2',
-      predicate: 'family_of',
-      qualifier: "mother's brother",
-      evidence: [{ story_id: 'story-2', title: 'The Wedding', role: 'mentions' }],
-    }),
-  ],
-});
-const place = makeNode({
-  id: 'node-2',
-  type: 'place',
-  name: 'Mill Street',
-  claims: [
-    makeClaim({
-      id: 'c3',
-      status: 'confirmed',
-      confirmed_by: [
-        { user_id: 'u1', name: 'Maya Lee' },
-        { user_id: 'u2', name: 'Sam Ortiz' },
-      ],
-    }),
-  ],
-});
-const keepsake = makeNode({ id: 'node-3', type: 'object', name: 'Pocket watch' });
-const event = makeNode({ id: 'node-4', type: 'event', name: 'Harvest Fair' });
+const person = makeEntity({}, [
+  { id: 'c1' },
+  {
+    id: 'c2',
+    predicate: 'family_of',
+    qualifier: "mother's brother",
+    evidence: [{ story_id: 'story-2', role: 'mentions' }],
+  },
+]);
+const place = makeEntity({ id: 'node-2', type: 'place', name: 'Mill Street' }, [
+  { id: 'c3', status: 'confirmed', confirmed_by: ['u1', 'u2'] },
+]);
+const keepsake = makeEntity({ id: 'node-3', type: 'object', name: 'Pocket watch' }, [{ id: 'c4' }]);
+const event = makeEntity({ id: 'node-4', type: 'event', name: 'Harvest Fair' }, [{ id: 'c5' }]);
+
+/** `count` people named "<prefix> 01", "<prefix> 02", ... */
+function crowd(prefix: string, count: number, claim: Partial<WorldClaim> = {}) {
+  return Array.from({ length: count }, (_, i) => {
+    const n = String(i + 1).padStart(2, '0');
+    return makeEntity({ id: `${prefix}-${n}`, name: `${prefix} ${n}` }, [{ id: `c-${prefix}-${n}`, ...claim }]);
+  });
+}
 
 describe('KnowledgeSection', () => {
-  it.each([false, true])('paginates marked details even when the first page is filtered (%s)', async (filtered) => {
-    const marked = makeNode({
-      id: 'marked-node',
-      name: 'Marked detail',
-      claims: [makeClaim({ status: 'disputed', my_mark: 'dispute' })],
-    });
-    server.use(
-      http.get('/api/world/v1/legacies/:legacyId/nodes', ({ request }) => {
-        const params = new URL(request.url).searchParams;
-        if (params.get('status') !== 'disputed') {
-          return HttpResponse.json(makeList([person], { can_review: true }));
-        }
-        return HttpResponse.json(params.get('cursor')
-          ? makeList([marked], { can_review: true })
-          : makeList(filtered ? [person] : [makeNode({ ...marked, id: 'first', name: 'First marked detail' })],
-            { can_review: true, has_more: true, next_cursor: 'next-marked' }));
-      }),
-    );
+  it.each([false, true])('pages marked details on the client even when the first page is filtered (%s)', async (filtered) => {
+    const marked = makeEntity({ id: 'marked-node', name: 'Marked detail' }, [
+      { id: 'c-marked', status: 'disputed', my_mark: 'dispute' },
+    ]);
+    const earlier = crowd('Earlier detail', 50, { status: 'disputed', my_mark: 'dispute' });
+    // A disputed relationship does not make its detail "not right".
+    const rosa = filtered
+      ? makeEntity({}, [{ id: 'c1' }, { id: 'c-rel', predicate: 'family_of', status: 'disputed' }])
+      : person;
+    useNodes(makeWorld([rosa, ...earlier, marked]));
     renderSection();
     await userEvent.setup().click(await screen.findByText('Marked as not right'));
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show more marked details' }));
@@ -84,7 +73,7 @@ describe('KnowledgeSection', () => {
   });
 
   it('groups details as People, Places, Events and Keepsakes', async () => {
-    useNodes(makeList([keepsake, place, event, person]));
+    useNodes(makeWorld([keepsake, place, event, person]));
     renderSection();
 
     const headings = await screen.findAllByRole('heading', { level: 3 });
@@ -101,14 +90,14 @@ describe('KnowledgeSection', () => {
   });
 
   it('omits groups with no details', async () => {
-    useNodes(makeList([person]));
+    useNodes(makeWorld([person]));
     renderSection();
     await screen.findByText('Aunt Rosa');
     expect(screen.queryByRole('heading', { name: 'Places' })).not.toBeInTheDocument();
   });
 
   it('labels suggested details with their source stories and links to them', async () => {
-    useNodes(makeList([person]));
+    useNodes(makeWorld([person]));
     renderSection();
 
     const card = (await screen.findByText('Aunt Rosa')).closest('[data-testid="detail-card"]')!;
@@ -124,14 +113,14 @@ describe('KnowledgeSection', () => {
   });
 
   it('labels confirmed details with who confirmed them', async () => {
-    useNodes(makeList([place]));
+    useNodes(makeWorld([place]));
     renderSection();
     expect(await screen.findByText(/Confirmed by Maya Lee, Sam Ortiz/)).toBeInTheDocument();
     expect(screen.queryByText(/Suggested from/)).not.toBeInTheDocument();
   });
 
   it('shows a warm empty state with a way to write a story', async () => {
-    useNodes(makeList([]));
+    useNodes(makeWorld([]));
     const onAddStory = vi.fn();
     renderSection({ canAddStory: true, onAddStory });
 
@@ -141,14 +130,14 @@ describe('KnowledgeSection', () => {
   });
 
   it('does not offer to write a story when the member cannot add one', async () => {
-    useNodes(makeList([]));
+    useNodes(makeWorld([]));
     renderSection({ canAddStory: false, onAddStory: vi.fn() });
     await screen.findByText(/will appear here as stories are shared/);
     expect(screen.queryByRole('button', { name: /Write a story/ })).not.toBeInTheDocument();
   });
 
   it('shows a loading state', () => {
-    server.use(http.get('/api/world/v1/legacies/:legacyId/nodes', () => new Promise(() => {})));
+    server.use(http.get(SNAPSHOT, () => new Promise(() => {})));
     renderSection();
     expect(screen.getByRole('status')).toHaveTextContent('Loading details');
   });
@@ -158,24 +147,16 @@ describe('KnowledgeSection', () => {
     renderSection();
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't load/);
 
-    useNodes(makeList([person]));
+    useNodes(makeWorld([person]));
     await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Aunt Rosa')).toBeInTheDocument();
   });
 
-  it('loads more details when there is another page', async () => {
-    server.use(
-      http.get('/api/world/v1/legacies/:legacyId/nodes', ({ request }) => {
-        const cursor = new URL(request.url).searchParams.get('cursor');
-        return HttpResponse.json(
-          cursor
-            ? makeList([place])
-            : makeList([person], { has_more: true, next_cursor: 'next' }),
-        );
-      }),
-    );
+  it('loads more details when there are more than a page', async () => {
+    useNodes(makeWorld([person, ...crowd('Friend', 49), place]));
     renderSection();
     await screen.findByText('Aunt Rosa');
+    expect(screen.queryByText('Mill Street')).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show more' }));
     expect(await screen.findByText('Mill Street')).toBeInTheDocument();
     await waitFor(() =>
@@ -184,7 +165,7 @@ describe('KnowledgeSection', () => {
   });
 
   it('renders an actions slot for each detail when provided', async () => {
-    useNodes(makeList([person]));
+    useNodes(makeWorld([person]));
     renderSection({
       renderActions: (node) => <button type="button">Act on {node.name}</button>,
     });
@@ -193,7 +174,7 @@ describe('KnowledgeSection', () => {
 
   it('uses everyday words only and shows no score or progress meter', async () => {
     useNodes(
-      makeList([
+      makeWorld([
         person,
         place,
         keepsake,
@@ -211,7 +192,7 @@ describe('KnowledgeSection', () => {
   });
 
   it('uses everyday words in the empty and error states too', async () => {
-    useNodes(makeList([]));
+    useNodes(makeWorld([]));
     const { container, unmount } = renderSection({ canAddStory: true, onAddStory: vi.fn() });
     await screen.findByText(/will appear here/);
     expect(container.textContent).not.toMatch(/claim|dispute|entity|entities/i);

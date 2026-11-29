@@ -13,6 +13,10 @@ from app.models.user import User
 from app.schemas.associations import LegacyAssociationCreate
 from app.schemas.story import StoryCreate, StoryUpdate
 from app.services import story as story_service
+from tests.world_tripwire import WorldTripwire
+
+# Story writes must note a world change (see tests/world_tripwire.py).
+pytestmark = pytest.mark.usefixtures("story_tripwire")
 
 
 @pytest.mark.asyncio
@@ -133,8 +137,10 @@ async def test_orphaned_story_listing_returns_unassigned_owned_story(
     db_session: AsyncSession,
     test_user: User,
     test_story_public: Story,
+    story_tripwire: WorldTripwire,
 ) -> None:
     """Orphaned listing returns a user's stories with no legacy links."""
+    story_tripwire.armed = False  # unlinking is seeded directly
     delete_result = await db_session.execute(
         select(StoryLegacy).where(StoryLegacy.story_id == test_story_public.id)
     )

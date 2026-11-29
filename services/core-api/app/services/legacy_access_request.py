@@ -21,6 +21,7 @@ from ..schemas.legacy_access_request import (
     LegacyAccessRequestResponse,
     OutgoingAccessRequestResponse,
 )
+from .legacy import note_member_changed
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +260,7 @@ async def approve_request(
             role=role,
         )
     )
+    note_member_changed(db, req.legacy_id, req.user_id)
     try:
         await db.commit()
     except IntegrityError:

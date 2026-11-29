@@ -140,6 +140,25 @@ def _statuses_in_scope(
     return list(CLAIM_STATUSES if detail else _DEFAULT_REVIEWER_STATUSES)
 
 
+def readable_story_filters(access: KnowledgeAccess) -> list[ColumnElement[bool]]:
+    """Conditions for a ``Story`` joined to this legacy's ``StoryLegacy`` row.
+
+    The one definition of "a story the caller can read in this legacy": used for
+    evidence here and for the World snapshot's story list, so the two never
+    disagree.
+    """
+    return [
+        visible_stories_criteria(
+            access.user_id,
+            legacy_id=access.legacy_id,
+            membership_role=access.role,
+            link_filters=[],
+        ),
+        # Only the author sees a draft.
+        or_(Story.status == "published", Story.author_id == access.user_id),
+    ]
+
+
 def _readable_evidence(access: KnowledgeAccess, *columns: Any) -> Select[Any]:
     """Evidence rows joined to stories the caller can read in this legacy."""
     return (
@@ -153,16 +172,7 @@ def _readable_evidence(access: KnowledgeAccess, *columns: Any) -> Select[Any]:
                 StoryLegacy.legacy_id == access.legacy_id,
             ),
         )
-        .where(
-            visible_stories_criteria(
-                access.user_id,
-                legacy_id=access.legacy_id,
-                membership_role=access.role,
-                link_filters=[],
-            ),
-            # Only the author sees a draft.
-            or_(Story.status == "published", Story.author_id == access.user_id),
-        )
+        .where(*readable_story_filters(access))
     )
 
 

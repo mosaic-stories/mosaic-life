@@ -27,7 +27,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from opentelemetry import trace
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.knowledge_graph import (
@@ -43,6 +43,7 @@ from ..models.legacy import Legacy
 from ..models.story import Story
 from ..observability.metrics import KNOWLEDGE_CLAIMS_UPSERTED, KNOWLEDGE_VOTES
 from .graph_sync import categorize_relationship
+from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.knowledge")
@@ -246,6 +247,7 @@ async def _ensure_subject_node(db: AsyncSession, legacy: Legacy) -> KgNode:
     if node is not None:
         # Extraction met the subject by name before the subject was declared.
         node.person_id = legacy.person_id
+        note_change(db, legacy.id, "node.updated", "node", node.id)
         return node
 
     node = KgNode(
@@ -257,6 +259,7 @@ async def _ensure_subject_node(db: AsyncSession, legacy: Legacy) -> KgNode:
         person_id=legacy.person_id,
     )
     db.add(node)
+    note_change(db, legacy.id, "node.created", "node", node.id)
     await db.flush()
     return node
 
@@ -307,6 +310,7 @@ async def _resolve_nodes(
             )
             db.add(node)
             created.add(node.id)
+            note_change(db, legacy_id, "node.created", "node", node.id)
         else:
             node = found
             new_attrs = {
@@ -314,6 +318,7 @@ async def _resolve_nodes(
             }
             if new_attrs:
                 node.attrs = {**node.attrs, **new_attrs}
+                note_change(db, legacy_id, "node.updated", "node", node.id)
         resolved[slot] = node
     return resolved, created
 
@@ -477,6 +482,8 @@ async def _replace(
         existing_claims = {c.claim_key: c for c in rows}
 
     claim_by_key: dict[str, KgClaim] = {}
+    changed_claim_ids: set[UUID] = set()
+    created_claim_ids: set[UUID] = set()
     for k, d in desired.items():
         claim = existing_claims.get(k)
         if claim is None:
@@ -495,12 +502,16 @@ async def _replace(
             )
             db.add(claim)
             result.claims_created += 1
+            created_claim_ids.add(claim.id)
+            note_change(db, legacy_id, "claim.proposed", "claim", claim.id)
         else:
             if claim.qualifier is None and d.qualifier:
                 claim.qualifier = d.qualifier
+                changed_claim_ids.add(claim.id)
             merged = _merge_confidence(claim.confidence, d.confidence)
             if merged != claim.confidence:
                 claim.confidence = merged
+                changed_claim_ids.add(claim.id)
         claim_by_key[k] = claim
         result.claims_upserted += 1
         KNOWLEDGE_CLAIMS_UPSERTED.labels(
@@ -530,6 +541,7 @@ async def _replace(
         kept_claim_ids.add(claim.id)
         row = old_evidence.get(claim.id)
         if row is None:
+            changed_claim_ids.add(claim.id)  # the evidence set grew
             db.add(
                 KgClaimEvidence(
                     claim_id=claim.id,
@@ -541,9 +553,13 @@ async def _replace(
         else:
             if row.role != d.role:
                 row.role = d.role
+                changed_claim_ids.add(claim.id)
             if row.confidence != d.confidence:
                 row.confidence = d.confidence
     result.evidence_rows = len(kept_claim_ids)
+    # A claim created in this call was noted as proposed; the rest changed.
+    for claim_id in changed_claim_ids - created_claim_ids:
+        note_change(db, legacy_id, "claim.updated", "claim", claim_id)
 
     dropped_claim_ids = [cid for cid in old_evidence if cid not in kept_claim_ids]
     for cid in dropped_claim_ids:
@@ -598,6 +614,11 @@ async def _sweep_orphans(
         .scalars()
         .all()
     )
+    # Every candidate lost evidence: deleted claims are removed, the rest changed.
+    deleted_ids = {c.id for c in deletable}
+    for claim_id in candidate_claim_ids:
+        kind = "claim.removed" if claim_id in deleted_ids else "claim.updated"
+        note_change(db, legacy_id, kind, "claim", claim_id)
     if not deletable:
         return
 
@@ -634,6 +655,7 @@ async def _sweep_orphans(
         if referenced == 0 and merge_target == 0:
             await db.delete(node)
             result.entities_deleted += 1
+            note_change(db, legacy_id, "node.removed", "node", node_id)
     await db.flush()
 
 
@@ -691,11 +713,23 @@ async def remove_story_knowledge(db: AsyncSession, story_id: UUID) -> ReplaceRes
 # ---------------------------------------------------------------------------
 
 
-async def recalculate_claim_status(db: AsyncSession, claim_id: UUID) -> str:
+_STATUS_KINDS = {"confirmed": "claim.confirmed", "disputed": "claim.disputed"}
+
+
+def note_claim_review_change(db: AsyncSession, claim: KgClaim) -> None:
+    """Note a change to a claim's marks, named for the status it now has."""
+    kind = _STATUS_KINDS.get(claim.status, "claim.updated")
+    note_change(db, claim.legacy_id, kind, "claim", claim.id)
+
+
+async def recalculate_claim_status(
+    db: AsyncSession, claim_id: UUID, *, note: bool = False
+) -> str:
     """Recompute and store a claim's status from its standing marks.
 
     Does not commit; callers that change marks (vote operations, account
-    deletion) call it inside their own transaction.
+    deletion) call it inside their own transaction. ``note=True`` also notes
+    the claim's change in the world log, for callers whose marks changed.
     """
     claim = (
         await db.execute(
@@ -714,10 +748,48 @@ async def recalculate_claim_status(db: AsyncSession, claim_id: UUID) -> str:
         .all()
     )
     status = derive_status(votes)
+    previous = claim.status
     if claim.status != status:
         claim.status = status
         claim.updated_at = datetime.now(timezone.utc)
+    if note:
+        note_claim_review_change(db, claim)
+        if claim.predicate == IDENTITY_PREDICATE and (previous == "disputed") != (
+            status == "disputed"
+        ):
+            await _note_entity_visibility_flipped(db, claim)
     return status
+
+
+async def _note_entity_visibility_flipped(db: AsyncSession, identity: KgClaim) -> None:
+    """Note every claim and entity that left or joined views with this entity.
+
+    An entity whose identity claim is disputed leaves the default view with all
+    its claims (and the entities those claims name); un-disputing brings them
+    back. Those claims' own marks did not change, so they need their own notes
+    (the D2 fan-out rule, applied to the entity instead of a story).
+    """
+    node_id = identity.subject_node_id
+    rows = (
+        await db.execute(
+            select(KgClaim.id, KgClaim.subject_node_id, KgClaim.object_node_id).where(
+                KgClaim.legacy_id == identity.legacy_id,
+                or_(
+                    KgClaim.subject_node_id == node_id,
+                    KgClaim.object_node_id == node_id,
+                ),
+            )
+        )
+    ).all()
+    node_ids = {node_id}
+    for claim_id, subject_id, object_id in rows:
+        if claim_id != identity.id:  # its own change is noted by the caller
+            note_change(db, identity.legacy_id, "claim.updated", "claim", claim_id)
+        node_ids.add(subject_id)
+        if object_id is not None:
+            node_ids.add(object_id)
+    for other_id in node_ids:
+        note_change(db, identity.legacy_id, "node.updated", "node", other_id)
 
 
 async def set_claim_vote(
@@ -761,7 +833,7 @@ async def set_claim_vote(
 
             await db.flush()
             previous = claim.status
-            await recalculate_claim_status(db, claim_id)
+            await recalculate_claim_status(db, claim_id, note=changed)
             await db.commit()
         except Exception:
             await db.rollback()
@@ -805,3 +877,56 @@ async def withdraw_claim_vote(
     return await set_claim_vote(
         db, claim_id=claim_id, user_id=user_id, vote=VOTE_WITHDRAW
     )
+
+
+# ---------------------------------------------------------------------------
+# Helpers for writers that change what a story evidences
+# ---------------------------------------------------------------------------
+
+
+async def story_evidenced_refs(
+    db: AsyncSession, story_id: UUID, legacy_ids: Iterable[UUID] | None = None
+) -> dict[UUID, tuple[set[UUID], set[UUID]]]:
+    """Claims and entities a story evidences, per legacy.
+
+    Returns ``{legacy_id: (claim_ids, node_ids)}``; the nodes are the subjects
+    and objects of the claims. ``legacy_ids`` limits the legacies.
+    """
+    stmt = (
+        select(
+            KgClaim.legacy_id,
+            KgClaim.id,
+            KgClaim.subject_node_id,
+            KgClaim.object_node_id,
+        )
+        .join(KgClaimEvidence, KgClaimEvidence.claim_id == KgClaim.id)
+        .where(KgClaimEvidence.story_id == story_id)
+    )
+    if legacy_ids is not None:
+        stmt = stmt.where(KgClaim.legacy_id.in_(list(legacy_ids)))
+    refs: dict[UUID, tuple[set[UUID], set[UUID]]] = {}
+    for legacy_id, claim_id, subject_id, object_id in (await db.execute(stmt)).all():
+        claims, nodes = refs.setdefault(legacy_id, (set(), set()))
+        claims.add(claim_id)
+        nodes.add(subject_id)
+        if object_id is not None:
+            nodes.add(object_id)
+    return refs
+
+
+async def note_story_evidence_changed(
+    db: AsyncSession, story_id: UUID, legacy_ids: Iterable[UUID] | None = None
+) -> None:
+    """Note ``claim.updated`` and ``node.updated`` for what a story evidences.
+
+    For a story whose visibility, status or legacy associations change, or
+    that is deleted: those claims and entities may have just become visible or
+    hidden to members (design D2). Call it before the evidence rows go.
+    """
+    for legacy_id, (claim_ids, node_ids) in (
+        await story_evidenced_refs(db, story_id, legacy_ids)
+    ).items():
+        for claim_id in claim_ids:
+            note_change(db, legacy_id, "claim.updated", "claim", claim_id)
+        for node_id in node_ids:
+            note_change(db, legacy_id, "node.updated", "node", node_id)

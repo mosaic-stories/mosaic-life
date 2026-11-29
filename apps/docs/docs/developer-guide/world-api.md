@@ -1,0 +1,254 @@
+# World API
+
+The World API is how an app reads what Mosaic Life knows about a legacy: the people, places, events and relationships gathered from its stories, the stories themselves, and a place for the app to keep its own state. It lives under `/api/world/v1/legacies/{legacy_id}` in core-api.
+
+This page is for developers who build a client or add a write path. The design is in the `world-api-foundation` OpenSpec change (`openspec/changes/world-api-foundation/`) and in [ADR 0003](https://github.com/mosaic-stories/mosaic-life/blob/main/docs/adr/0003-postgres-knowledge-store.md). The architecture summary is in `docs/architecture/MVP-SIMPLIFIED-ARCHITECTURE.md`.
+
+!!! warning "Experimental"
+    The contract is versioned `0.x` and every operation carries `x-experimental: true`. Paths, fields and event names can change until the contract is declared stable. The five knowledge operations shipped before this change (`listNodes`, `getNode` and the three review POSTs) keep their paths and behavior.
+
+## Operations
+
+Every operation has an explicit `operationId`, which is also the name a generated client uses. All of them need a session cookie and legacy membership.
+
+| operationId | Method and path (after `/api/world/v1/legacies/{legacy_id}`) | Purpose |
+|---|---|---|
+| `getWorld` | `GET /world` | Snapshot, conditional request or incremental sync |
+| `streamEvents` | `GET /events` | Server-Sent Events: tells a member that their view changed |
+| `listNodes` | `GET /nodes` | Paged list of gathered entities (first-slice endpoint) |
+| `getNode` | `GET /nodes/{node_id}` | One entity with its claims |
+| `confirmClaim` | `POST /claims/{claim_id}/confirm` | Mark a detail as right (`advocate` and above) |
+| `disputeClaim` | `POST /claims/{claim_id}/dispute` | Mark a detail as not right (`advocate` and above) |
+| `withdrawClaimMark` | `POST /claims/{claim_id}/withdraw` | Take the caller's mark back |
+| `listAppState` | `GET /apps/{app_id}/state/` | List documents (no values) |
+| `getSharedState` | `GET /apps/{app_id}/state/shared/{key}` | Read a shared document |
+| `putSharedState` | `PUT /apps/{app_id}/state/shared/{key}` | Create or replace a shared document |
+| `deleteSharedState` | `DELETE /apps/{app_id}/state/shared/{key}` | Remove a shared document |
+| `getMyState` | `GET /apps/{app_id}/state/me/{key}` | Read the caller's private document |
+| `putMyState` | `PUT /apps/{app_id}/state/me/{key}` | Create or replace a private document |
+| `deleteMyState` | `DELETE /apps/{app_id}/state/me/{key}` | Remove a private document |
+
+All World routes go through one access dependency (`world_access` in `app/routes/world_deps.py`). It answers 401 without a session and 403 for a caller who is not a member of the legacy. A legacy that does not exist also answers 403, so the two cases cannot be told apart. Bearer tokens will attach to this dependency later; today the session cookie is the only credential.
+
+## The snapshot
+
+`GET /world` returns everything the caller may see of one legacy in one response. It is not paged: a legacy holds hundreds to low thousands of entities.
+
+| Field | Contents |
+|---|---|
+| `mode` | `full` or `delta` (see [Syncing](#syncing)) |
+| `cursor` | The caller's position in the change log. Opaque; send it back as `since` |
+| `legacy` | `id`, `name`, `subject_node_id` (null until a visible claim refers to the subject) |
+| `viewer` | `role` and `can_review` |
+| `nodes` | `id`, `type`, `name`, `created_at` |
+| `claims` | `id`, `subject_node_id`, `predicate`, `object_node_id` or `object_value`, `qualifier`, `status`, `source`, `evidence`, `confirmed_by`, `my_mark` |
+| `stories` | `id`, `title`, `author_id`, `visibility`, `status`, `created_at` |
+| `users` | `id` and `name` for every user the items above refer to |
+| `present` | Delta only: the ids of everything visible now, per collection |
+
+Collections refer to each other by id, and every reference resolves inside the same response. There is no separate edge list: an edge is a claim whose `object_node_id` is set. A claim with `object_value` is a plain fact such as a date.
+
+What the caller sees follows the knowledge-read rules, applied to the whole legacy:
+
+- A claim is visible when the caller can read a story that evidences it. `evidence` lists only such stories.
+- An entity is visible when a visible claim names it as subject or object.
+- Members below `advocate` get `confirmed` claims only.
+- `disputed` claims are left out unless the caller passes `include=disputed` and can review (`advocate` and above). For anyone else the parameter is ignored.
+- Story bodies and media are not in the snapshot.
+
+### Conditional requests
+
+The response carries a weak `ETag` and `Cache-Control: private, no-cache`. The tag is a digest of the view the caller would receive, not of the legacy's version. Send it back as `If-None-Match`; if the caller's view is unchanged the answer is `304` with no body, whatever else happened in the legacy. This is deliberate: a change the caller cannot see must not be observable, so the tag is computed per caller. The cost is that a 304 still runs the snapshot queries.
+
+## Syncing
+
+A client that holds a snapshot asks for what changed instead of downloading it again.
+
+1. Load once with no parameters. Keep `cursor`, the `ETag` header, and the collections.
+2. To sync, call `GET /world?since=<cursor>` with `If-None-Match: <etag>`. Pass the same `include` as on the first load.
+3. `304`: nothing the caller can see changed. Keep what you hold.
+4. `mode: "full"`: replace everything you hold. The server answers `full` instead of an error when it cannot honor the cursor: unreadable or tampered, issued to another user or legacy, issued for a different `include`, ahead of the log, older than the oldest retained log row, or older than a change to the caller's own membership.
+5. `mode: "delta"`: apply it with `present`, as below.
+
+Applying a delta:
+
+- Each collection holds the current form of every visible item that the change log names after the cursor, plus the items they refer to (so a claim you never held arrives with its entities and stories). Insert or replace those by `id`.
+- `present` lists the ids of everything the caller can see now, in each of `nodes`, `claims`, `stories` and `users`. Keep exactly those ids and drop everything else you hold. This is how deletions and items that became hidden reach the client; a deleted item and a hidden one look the same, so a delta never says that a hidden thing existed.
+- Take `legacy`, `viewer` and the new `cursor` from the response, and the new `ETag` from the header. The tag on a delta is the digest of the full view, which is what a client holds after applying it.
+- If `present` names an id you do not hold and the delta did not send it, you are out of step. Fetch a full snapshot. The web SDK does this automatically, so a client stays correct even if a write path forgot to record its change.
+
+### Cursors
+
+A cursor is encrypted with a key derived from the session secret and carries the legacy, the user, the log version and the `include` setting. A client cannot read a counter out of it, and rotating the session secret invalidates every cursor (each client then pays for one full snapshot). Treat it as an opaque string of at most 1024 characters.
+
+## Events
+
+`GET /events` answers `text/event-stream`. It tells a member that their view of the legacy changed. It is meant to wake a client, not to carry the data.
+
+| Event | `data` | Sent when |
+|---|---|---|
+| `story.created`, `story.updated` | `{"ref": {"type": "story", "id": ...}}` | A story the member can read appeared or changed |
+| `claim.proposed`, `claim.confirmed`, `claim.disputed` | `{"ref": {"type": "claim", "id": ...}}` | A claim the member can see appeared or changed status |
+| `state.updated` | `{"ref": {"type": "state", "app": ..., "scope": ..., "key": ...}}` | An app-state document the member can read was written or removed |
+| `sync` | `{}` | The view changed in a way no visible reference describes: something left it, the member's role or membership changed, only a claim detail changed, or there were more than 20 typed events |
+
+Every event has an `id`, which is a cursor. EventSource remembers the last one and sends it as `Last-Event-ID` when it reconnects.
+
+**Treat every event as "sync now".** The simplest correct client ignores the event name and `ref` and calls `GET /world?since=...` with `If-None-Match`. Events can be coalesced into one `sync`, and a reconnect can arrive as a single `sync`, so a client that tries to patch itself from `ref` will miss cases. The conditional sync is cheap: it is a 304 when nothing visible changed.
+
+### What the server does
+
+- Each subscriber's view is evaluated separately. After a wake-up the server compares the member's view digest with the last one it evaluated. If it is unchanged, nothing is sent: a change the member cannot see, such as another member's `personal` story, produces no event.
+- `state.updated` is the exception to the digest check, since app state is outside the snapshot. Shared documents are announced to every member; a private document only to its owner.
+- A single process runs one watcher that reads `world_heads` for the subscribed legacies every 2 seconds while at least one stream is open. It starts with the first stream and stops with the last. No database session is held by an open stream between wake-ups.
+- The server sends `retry: 3000`, then a `: keepalive` comment every 25 seconds, and ends the stream after 10 minutes with a `: reconnect` comment. Membership is re-checked at every wake-up, and the stream is closed for a member who was removed. A closed connection is noticed at the next heartbeat and frees its slot.
+- Limits: 4 streams per user and 200 per process. Past either, the request answers `429` with `Retry-After: 30`.
+- `WORLD_EVENTS_ENABLED=false` makes the endpoint answer `503`. Tunables: `WORLD_EVENTS_POLL_INTERVAL_SECONDS` (2), `WORLD_EVENTS_HEARTBEAT_SECONDS` (25), `WORLD_EVENTS_LIFETIME_SECONDS` (600), `WORLD_EVENTS_MAX_STREAMS_PER_USER` (4), `WORLD_EVENTS_MAX_STREAMS_PER_PROCESS` (200).
+- Order of refusals: 401, 403, 503, 429. A non-member never learns whether streams are switched on.
+- The code default for `WORLD_EVENTS_ENABLED` is `true`. `infra/config/runtime-env/staging.yaml` and `prod.yaml` set it to `"false"` until it is enabled there.
+
+`include=disputed` on the stream makes it follow the view of a snapshot requested with `include=disputed` (honored for `advocate` and above). Use the same value on both.
+
+### Reconnecting
+
+- `EventSource` reconnects by itself after a dropped connection or the 10-minute end, after the `retry` delay, with `Last-Event-ID`. The server uses the id to compare the member's view with the one at that cursor, and sends a typed event, a `sync`, or nothing.
+- `EventSource` cannot read the status of a failed response. On an error, sync once. If the browser has given up (`readyState` is `CLOSED`), the SDK sends one probe request to read the status: 401 or 403 stops the subscription for good, anything else falls back to syncing when the tab regains focus.
+- A new `EventSource` cannot set `Last-Event-ID`, and the server reads only the header. Whenever you open a stream yourself, sync first or right after.
+- On 429 and 503, do not retry on a timer. Sync when the tab regains focus and try the stream again at most every few minutes (the SDK uses 5).
+- Close the stream while the tab is hidden. Over HTTP/1.1 a browser allows six connections per origin.
+
+## App state
+
+An app keeps JSON documents per legacy. The server never interprets a value, never writes into the knowledge tables (no foreign key runs between `app_state` and `kg_*` in either direction), and never uses a document's contents for access decisions.
+
+- **Apps** must be registered in `app_registrations`. The table is seeded with `web`; there is no endpoint for registering an app, so a new one is added by a migration. An unregistered `app_id` answers 404. Until tokens exist the app id is a namespace, not a security boundary; the boundary is the member.
+- **Scopes.** `shared` documents are readable by every member and writable by `advocate` and above. `me` documents are private: only their owner reads or writes them, in any role.
+- **Keys** match `^[A-Za-z0-9][A-Za-z0-9._:-]*$`, up to 200 characters. `app_id` is 1 to 64 characters.
+- **Limits.** A value is at most 64 KiB serialized as compact JSON. An app holds at most 100 documents per legacy and owner (the shared scope counts as one owner).
+- **Body.** `PUT` takes `{"value": <any JSON>}` and returns `{scope, key, version, updated_at}`. `GET` returns the same plus `value`. `listAppState` returns `{"items": [...]}` without values, for every shared document and the caller's own private ones.
+- **Version.** A new document is version 1 and each write adds one. `GET` and `PUT` return the version as a strong `ETag`, for example `"3"`.
+
+### Preconditions
+
+| Request | Effect |
+|---|---|
+| `PUT` with `If-Match: "3"` | Replaces only if the stored version is 3. A different version, or no document at all, answers 412 |
+| `PUT` with `If-None-Match: *` | Creates only. 412 if the key exists |
+| `PUT` with neither | Creates or replaces, last write wins |
+| `DELETE` | Unconditional. 404 if there is no such document |
+
+`If-Match` accepts `"3"`, `W/"3"` or a bare `3`. Any other value of `If-None-Match`, or sending both headers, answers 400. Two writers who both read version 3 cannot both succeed: the replace is a compare-and-set, and the loser gets 412 and should re-read.
+
+### Status codes
+
+| Code | Meaning |
+|---|---|
+| 401 | No session |
+| 403 | Not a member; or a role below `advocate` writing or deleting a shared document |
+| 404 | App not registered; or no document under the key (`GET`, `DELETE`) |
+| 409 | A new key when the owner already holds 100 documents for the app and legacy |
+| 412 | `If-Match` does not match, `If-Match` on a missing document, or `If-None-Match: *` on an existing one |
+| 413 | Serialized value over 64 KiB |
+| 422 | Malformed key or `app_id`, bad UUID, or a body without `value` |
+
+201 on create, 200 on replace, 204 on delete. 400 covers malformed precondition headers. The 401 response is not listed per operation in the contract document, because it comes from the shared access check.
+
+### Export and deletion
+
+The data export gains an `apps` section: the user's own documents in every legacy and the shared documents of legacies they created. A document is removed with its legacy or its owner's account. Deleting a legacy clears its app state explicitly, so it does not depend on the database enforcing the cascade.
+
+Every write and delete notes a `state.updated` change, addressed to its owner for `me` documents.
+
+## Adding a write path
+
+The change log is what drives incremental sync and events. It is filled by explicit calls, not by triggers or ORM events, so every code path that changes what a member can see of a legacy has to note its change.
+
+### The log
+
+`world_heads` holds one counter per legacy. `world_changes` holds one row per noted change: `legacy_id`, `version`, `kind`, `ref_type`, `ref_id` or `ref_key`, `audience_user_id` and `occurred_at`. A row says what kind of thing changed and which one. It holds no content and no actor.
+
+When a session commits, a hook on `before_commit` advances the head of each affected legacy by one, in legacy-id order, and inserts the noted rows with that version, inside the same transaction. A rolled-back change leaves no row, and readers never see version 6 before version 5. The log is not pruned; a cursor older than the oldest row is answered with a full snapshot, so pruning can be added later.
+
+### Calling `note_change`
+
+```python
+from app.services.world_changes import note_change
+
+note_change(db, legacy_id, "claim.confirmed", "claim", ref_id=claim.id)
+await db.commit()
+```
+
+Signature: `note_change(session, legacy_id, kind, ref_type, ref_id=None, ref_key=None, audience_user_id=None)`.
+
+- Call it next to the write and before the commit. It only notes the change on the session; the commit hook records it. Noting the same change twice in one transaction records it once. It raises `ValueError` for an unknown `ref_type`.
+- `ref_type` is one of `node`, `claim`, `story`, `user`, `legacy`, `member` or `state`. Use `ref_id` for rows with an id, and `ref_key` for references without one (an app-state document uses `"{app_id}:{scope}:{key}"`).
+- `kind` names the change. Existing kinds are `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed`, `claim.disputed`, `claim.updated`, `claim.removed`, `node.created`, `node.updated`, `node.removed`, `legacy.updated`, `user.updated`, `member.changed` and `state.updated`. Only `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed` and `claim.disputed` become typed events. Any other kind that changes a member's view reaches clients as a `sync`, which is correct.
+- Set `audience_user_id` only for a change that one member alone may ever see: their private app state, or their own membership (`note_member_changed` in `app/services/legacy.py` does the latter). A row with an audience is never sent to anyone else's stream or delta.
+- Note a change for each legacy it affects. A story can belong to several legacies through `story_legacies`.
+
+Two rules keep the log useful:
+
+- A content-only autosave notes nothing. Story content is not in the snapshot, and autosave runs at typing frequency. Note changes at version boundaries, where reindexing already happens.
+- When a story's visibility, status or legacy associations change, or it is deleted, the claims and entities it evidences can enter or leave members' views. Use the fan-out helper, which notes the story and then `claim.updated` and `node.updated` for everything the story evidences:
+
+```python
+from app.services.world_changes import note_story_fanout
+
+await note_story_fanout(
+    db, story.id, old_legacy_ids | new_legacy_ids, "story.updated"
+)
+```
+
+Call `note_story_fanout` before the evidence rows are deleted, and pass every legacy the change touches, old and new. Evidence written in the same transaction is only found once it has been flushed.
+
+### The test tripwire
+
+`services/core-api/tests/world_tripwire.py` is a session listener, active in tests only. It fails a commit that touches a tracked model without a noted change for that legacy. Opt in per test:
+
+```python
+def test_confirm_notes_a_change(world_tripwire):
+    world_tripwire.track(KgNode)   # reads instance.legacy_id
+    world_tripwire.track(Story, lambda s: legacy_ids_of(s))
+    ...
+```
+
+Fixtures such as `story_tripwire` and `knowledge_tripwire` in `tests/conftest.py` track the story and knowledge models. Use `paused()` to seed rows directly. Bulk statements (`update()`, `delete()`) never reach the ORM events and so are invisible to the tripwire; a path that uses them needs a direct test that asserts the noted change. The same goes for database cascades: `delete_user_account` notes the removals before it deletes.
+
+!!! note
+    A missed `note_change` does not corrupt anything. A full snapshot and its ETag never read the log, and the SDK falls back to a full fetch when `present` names an unknown item. What a miss costs is staleness: an open client does not hear about the change until its next focus or reconnect sync.
+
+## The contract and the TypeScript client
+
+### Regenerating
+
+```bash
+just world-openapi   # writes contracts/world-v1.openapi.json
+just world-sdk       # writes apps/web/src/sdk/world/schema.d.ts
+```
+
+- `just world-openapi` runs `scripts/generate_world_openapi.py` under the core-api `uv` environment. It builds the OpenAPI document from the routes whose path starts with `/api/world/v1/` and from nothing else, so a new World route is picked up without editing the script. It refuses to write a document if an operation has no `operationId` or is not marked `x-experimental`. Output is deterministic (sorted keys).
+- `just world-sdk` runs `npm run sdk:generate` in `apps/web`, which generates TypeScript types from the document with `openapi-typescript`. The runtime client is `openapi-fetch`.
+- Give every new World route an explicit `operation_id` and `openapi_extra={"x-experimental": True}`, and keep the `/api/world/v1` prefix.
+- Commit both generated files with the route change.
+
+### What CI checks
+
+The `world-contract` job in `.github/workflows/ci.yml` regenerates the document and the types, then fails when `contracts/` or `apps/web/src/sdk/world/schema.d.ts` differs from what is committed, or when there are untracked generated files. The error message names the command to run.
+
+### The SDK
+
+`apps/web/src/sdk/world/` holds the generated types and a small hand-written layer. Import from `index.ts` only.
+
+| Module | Provides |
+|---|---|
+| `client.ts` | `createWorldClient`, `unwrap` (ETag, 304 as `notModified`, `WorldApiError`, `WorldConflictError` for 412) |
+| `snapshotStore.ts` | `fetchWorld` (load or sync from the state you hold) and `applyWorldResponse` (merge a delta, with the full-fetch safety net) |
+| `subscription.ts` | `subscribeWorldEvents`: `EventSource` while the tab is visible, sync on focus when the stream is refused |
+| `appState.ts` | `createAppState`: read, write with `If-Match`, create with `If-None-Match: *`, overwrite, remove, list |
+| `review.ts` | `reviewClaim` for the three review POSTs |
+
+Two rules are enforced by ESLint in `apps/web/.eslintrc.cjs`: only files under `src/sdk/world/` may name a `/api/world` path, and that directory imports nothing from the rest of the app, so it can move to `packages/sdk` later.
+
+### The web consumer
+
+People & Places (`apps/web/src/features/knowledge/`) is the first client. `useWorld` holds the snapshot as TanStack Query data under `['world', legacyId]` and calls `fetchWorld`, so every refetch is a conditional sync. `useWorldLive` subscribes to events and refetches on every event, and when the SDK asks for a sync. `heldMarks` keeps a claim's optimistic mark when a sync arrives while it is being saved. `useNewSince` keeps the private document `details.last-seen` (app `web`, scope `me`) that drives the "New" label.

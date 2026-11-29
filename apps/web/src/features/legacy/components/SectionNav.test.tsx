@@ -123,4 +123,17 @@ describe('SectionNav', () => {
 
     expect(onMembersClick).toHaveBeenCalledTimes(1);
   });
+
+  it('marks nothing on the People & Places tab: no count, badge or "New"', () => {
+    render(
+      <MemoryRouter>
+        <SectionNav activeSection="stories" onSectionChange={vi.fn()} showDetails storyCount={3} />
+      </MemoryRouter>
+    );
+
+    const tab = screen.getByRole('button', { name: /People & Places/ });
+    expect(tab.textContent).toBe('People & Places');
+    expect(tab.querySelector('[class*="rounded-md"]')).toBeNull();
+    expect(tab.getAttribute('aria-label')).toBeNull();
+  });
 });

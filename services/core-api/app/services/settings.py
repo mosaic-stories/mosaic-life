@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
 from ..models.ai import AIConversation
+from ..models.app_state import AppState
 from ..models.associations import MediaLegacy, StoryLegacy
 from ..models.favorite import UserFavorite
 from ..models.knowledge_graph import KgClaim, KgClaimEvidence, KgClaimVote, KgNode
@@ -36,6 +37,8 @@ from ..schemas.stats import UserStatsResponse
 from .activity import clear_user_activity
 from .email import send_data_export_email
 from .knowledge import ClaimNotFound, recalculate_claim_status, remove_story_knowledge
+from .profile import note_user_updated
+from .world_changes import discard_noted_changes, note_change, note_story_fanout
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +158,8 @@ async def update_user_profile(
         raise ValueError(f"User {user_id} not found")
 
     if data.name is not None:
+        if data.name != user.name:
+            await note_user_updated(db, user_id)
         user.name = data.name
     if "bio" in data.model_fields_set:
         user.bio = data.bio
@@ -467,6 +472,23 @@ async def delete_user_account(
             .all()
         )
         await db.execute(delete(KgClaimVote).where(KgClaimVote.user_id == user_id))
+        # App state: private documents go, shared ones stay without naming the
+        # account (explicit for the same reason as the marks above).
+        await db.execute(delete(AppState).where(AppState.user_id == user_id))
+        await db.execute(
+            update(AppState)
+            .where(AppState.updated_by_user_id == user_id)
+            .values(updated_by_user_id=None)
+        )
+        # Claims the account asserted lose their asserting user (a visible change).
+        for claim_id, claim_legacy_id in (
+            await db.execute(
+                select(KgClaim.id, KgClaim.legacy_id).where(
+                    KgClaim.asserted_by_user_id == user_id
+                )
+            )
+        ).all():
+            note_change(db, claim_legacy_id, "claim.updated", "claim", claim_id)
         await db.execute(
             update(KgClaim)
             .where(KgClaim.asserted_by_user_id == user_id)
@@ -478,7 +500,35 @@ async def delete_user_account(
             .scalars()
             .all()
         )
+
+        # Note the removals before the user row goes. No member.changed is
+        # noted for the departing member: it is addressed to them alone, no one
+        # could read it, and its audience row is gone by commit time (foreign
+        # key). Legacies the account created are deleted with it (created_by
+        # cascades), so nothing may be noted for them; they are dropped from
+        # the notes before the commit below.
+        doomed_legacy_ids = set(
+            (await db.execute(select(Legacy.id).where(Legacy.created_by == user_id)))
+            .scalars()
+            .all()
+        )
+        if doomed_legacy_ids:
+            await db.execute(
+                delete(AppState).where(AppState.legacy_id.in_(doomed_legacy_ids))
+            )
         for story_id in story_ids:
+            story_legacy_ids = (
+                (
+                    await db.execute(
+                        select(StoryLegacy.legacy_id).where(
+                            StoryLegacy.story_id == story_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            await note_story_fanout(db, story_id, story_legacy_ids, "story.removed")
             await remove_story_knowledge(db, story_id)
 
         await db.delete(user)
@@ -486,10 +536,11 @@ async def delete_user_account(
 
         for claim_id in marked_claim_ids:
             try:
-                await recalculate_claim_status(db, claim_id)
+                await recalculate_claim_status(db, claim_id, note=True)
             except ClaimNotFound:
                 # The claim went away with the account's own content.
                 continue
+        discard_noted_changes(db, doomed_legacy_ids)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -623,6 +674,45 @@ async def _build_knowledge_export(
         for vote, claim, subj_name, obj_name in mark_rows
     ]
     return {"claims": list(claims.values()), "marks": marks}
+
+
+async def _build_apps_export(db: AsyncSession, user_id: UUID) -> list[dict[str, Any]]:
+    """App documents: the user's private ones and shared ones of legacies they created."""
+    created = select(Legacy.id).where(Legacy.created_by == user_id)
+    rows = (
+        (
+            await db.execute(
+                select(AppState)
+                .where(
+                    or_(
+                        AppState.user_id == user_id,
+                        (AppState.user_id.is_(None))
+                        & (AppState.legacy_id.in_(created)),
+                    )
+                )
+                .order_by(
+                    AppState.app_id,
+                    AppState.legacy_id,
+                    AppState.user_id.is_(None),
+                    AppState.key,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "app_id": row.app_id,
+            "legacy_id": str(row.legacy_id),
+            "scope": "shared" if row.user_id is None else "me",
+            "key": row.key,
+            "value": row.value,
+            "version": row.version,
+            "updated_at": row.updated_at.isoformat(),
+        }
+        for row in rows
+    ]
 
 
 async def get_user_data_export(
@@ -801,6 +891,7 @@ async def get_user_data_export(
         "knowledge": await _build_knowledge_export(
             db, user_id, [story.id for story in stories]
         ),
+        "apps": await _build_apps_export(db, user_id),
     }
 
     return export_data

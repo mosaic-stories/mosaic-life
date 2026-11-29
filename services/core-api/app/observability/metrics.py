@@ -174,3 +174,54 @@ KNOWLEDGE_READ_DURATION = Histogram(
     ["operation"],
     buckets=GRAPH_LATENCY_BUCKETS,
 )
+
+# --- World change log metrics ---
+
+WORLD_CHANGES = Counter(
+    "core_api_world_changes_total",
+    "World change log rows appended, by change kind",
+    ["kind"],
+)
+
+# --- World snapshot metrics ---
+
+WORLD_SNAPSHOT_DURATION = Histogram(
+    "core_api_world_snapshot_duration_seconds",
+    "World snapshot read latency in seconds, by mode (full, delta, not_modified)",
+    ["mode"],
+    buckets=GRAPH_LATENCY_BUCKETS,
+)
+
+WORLD_SNAPSHOT_BYTES = Histogram(
+    "core_api_world_snapshot_bytes",
+    "Size of a served World snapshot body in bytes",
+    buckets=(1_000, 5_000, 25_000, 100_000, 250_000, 500_000, 1_000_000, 5_000_000),
+)
+
+# --- World app-state metrics ---
+
+WORLD_STATE_WRITES = Counter(
+    "core_api_world_state_writes_total",
+    "World app-state writes and removals, by scope (shared, me) and outcome",
+    ["scope", "outcome"],
+)
+
+# --- World event stream metrics ---
+
+WORLD_EVENT_STREAMS = Gauge(
+    "core_api_world_event_streams",
+    "World event streams currently open in this process",
+)
+
+WORLD_STREAM_REFUSALS = Counter(
+    "core_api_world_stream_refusals_total",
+    "World event stream requests refused after access was granted "
+    "(disabled, user_limit, process_limit)",
+    ["reason"],
+)
+
+WORLD_EVENTS_SENT = Counter(
+    "core_api_world_events_sent_total",
+    "World events written to subscribers' streams, by event name",
+    ["event"],
+)

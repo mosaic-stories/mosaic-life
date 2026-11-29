@@ -24,6 +24,7 @@ from ..schemas.ai import (
     MessageResponse,
 )
 from ..schemas.associations import LegacyAssociationResponse
+from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.ai")
@@ -776,6 +777,7 @@ async def evolve_conversation(
             position=0,
         )
         db.add(story_legacy)
+        note_change(db, primary_legacy_id, "story.created", "story", story.id)
 
         # 4. Clone conversation
         cloned_conv = AIConversation(

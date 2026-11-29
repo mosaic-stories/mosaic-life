@@ -41,6 +41,7 @@ from .story_access import (
     visible_stories_criteria,
 )
 from .knowledge import remove_story_knowledge
+from .world_changes import note_change, note_story_fanout
 from .story_version import create_version as create_story_version
 from .story_version import get_draft_version, mint_version_at_boundary
 
@@ -437,6 +438,9 @@ async def create_story(
         user_id=user_id,
         change_summary="Initial version",
     )
+
+    for legacy_id in sorted(set(legacy_ids), key=str):
+        note_change(db, legacy_id, "story.created", "story", story.id)
 
     await db.commit()
     await db.refresh(story)
@@ -1366,6 +1370,14 @@ async def update_story(
 
     content_changed = new_title != story.title or new_content != story.content
 
+    # What the world change log cares about (design D2): title, visibility and
+    # legacy associations. A content-only save notes nothing.
+    old_legacy_ids = {assoc.legacy_id for assoc in story.legacy_associations}
+    title_changed = new_title != story.title
+    visibility_changed = (
+        data.visibility is not None and data.visibility != story.visibility
+    )
+
     story.title = new_title
     story.content = new_content
 
@@ -1379,20 +1391,39 @@ async def update_story(
         legacy_ids = [leg.legacy_id for leg in data.legacies]
         await _ensure_contributor_access(db, user_id, legacy_ids)
 
-        # Delete existing associations
-        await db.execute(select(StoryLegacy).where(StoryLegacy.story_id == story_id))
-        for assoc in story.legacy_associations:
-            await db.delete(assoc)
+        # Reconcile associations in place: keep rows for legacies that stay
+        # (role and position may change), drop the others, add the new ones.
+        existing = {assoc.legacy_id: assoc for assoc in story.legacy_associations}
+        wanted = {leg.legacy_id: leg for leg in data.legacies}
+        for legacy_id, assoc in existing.items():
+            if legacy_id not in wanted:
+                await db.delete(assoc)
+        for legacy_id, leg_assoc in wanted.items():
+            kept = existing.get(legacy_id)
+            if kept is not None:
+                kept.role = leg_assoc.role
+                kept.position = leg_assoc.position
+            else:
+                db.add(
+                    StoryLegacy(
+                        story_id=story.id,
+                        legacy_id=legacy_id,
+                        role=leg_assoc.role,
+                        position=leg_assoc.position,
+                    )
+                )
+        new_legacy_ids = set(wanted)
+    else:
+        new_legacy_ids = old_legacy_ids
 
-        # Create new associations
-        for leg_assoc in data.legacies:
-            story_legacy = StoryLegacy(
-                story_id=story.id,
-                legacy_id=leg_assoc.legacy_id,
-                role=leg_assoc.role,
-                position=leg_assoc.position,
-            )
-            db.add(story_legacy)
+    if visibility_changed or new_legacy_ids != old_legacy_ids:
+        # Claims the story evidences can enter or leave members' views.
+        await note_story_fanout(
+            db, story.id, old_legacy_ids | new_legacy_ids, "story.updated"
+        )
+    elif title_changed:
+        for legacy_id in sorted(old_legacy_ids, key=str):
+            note_change(db, legacy_id, "story.updated", "story", story.id)
 
     story.updated_at = datetime.now(timezone.utc)
 
@@ -1570,8 +1601,15 @@ async def delete_story(
 
     story_title = story.title
 
-    # Withdraw the story from the knowledge layer first (orphan rule, D4),
-    # then delete it; one transaction so neither happens without the other.
+    # Note the removal and what the story evidenced while the evidence rows
+    # still exist, then withdraw the story from the knowledge layer (orphan
+    # rule, D4) and delete it; one transaction so none happens without the others.
+    await note_story_fanout(
+        db,
+        story_id,
+        {assoc.legacy_id for assoc in story.legacy_associations},
+        "story.removed",
+    )
     await remove_story_knowledge(db, story_id)
 
     # Delete story (associations will cascade)

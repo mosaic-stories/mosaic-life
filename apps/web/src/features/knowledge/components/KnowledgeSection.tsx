@@ -1,12 +1,14 @@
-import type { ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, Loader2, PenLine, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { useKnowledgeNodes } from '@/features/knowledge/hooks/useKnowledge';
+import { useWorld } from '@/features/knowledge/hooks/useWorld';
 import { useKnowledgeReview } from '@/features/knowledge/hooks/useKnowledgeReview';
-import type { KnowledgeNode } from '@/features/knowledge/api/knowledge';
+import { useNewSince } from '@/features/knowledge/hooks/useNewSince';
+import { useWorldLive } from '@/features/knowledge/hooks/useWorldLive';
+import { selectDetails, type Detail } from '@/features/knowledge/selectors';
 import DetailCard from './DetailCard';
-import { DETAIL_GROUPS, identityClaim } from './describe';
+import { DETAIL_GROUPS } from './describe';
 import { ReviewControls, WithdrawControl } from './ReviewControls';
 
 export interface KnowledgeSectionProps {
@@ -14,16 +16,11 @@ export interface KnowledgeSectionProps {
   canAddStory?: boolean;
   onAddStory?: () => void;
   /** Replaces the built-in review controls for a detail. */
-  renderActions?: (node: KnowledgeNode, canReview: boolean) => ReactNode;
+  renderActions?: (node: Detail, canReview: boolean) => ReactNode;
 }
 
-/** One entry per detail, in name order (a detail can arrive on two pages). */
-function uniqueByName(nodes: KnowledgeNode[]): KnowledgeNode[] {
-  const seen = new Set<string>();
-  return nodes
-    .filter((node) => !seen.has(node.id) && seen.add(node.id))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
+/** How many details show at first, and how many each "Show more" adds. */
+const PAGE_SIZE = 50;
 
 export default function KnowledgeSection({
   legacyId,
@@ -31,20 +28,25 @@ export default function KnowledgeSection({
   onAddStory,
   renderActions,
 }: KnowledgeSectionProps) {
-  const query = useKnowledgeNodes(legacyId);
-  const nodes = uniqueByName(query.data?.pages.flatMap((page) => page.items) ?? []);
-  // The API says whether this member may review; roles are never inspected here.
-  const canReview = query.data?.pages[0]?.can_review ?? false;
+  const query = useWorld(legacyId);
+  // Details and reviews from elsewhere appear without a reload while this is open.
+  useWorldLive(legacyId, query.data !== undefined);
+  const newSince = useNewSince(legacyId);
+  const isNew = (detail: Detail) =>
+    newSince !== null && Date.parse(detail.createdAt) > newSince;
+  const details = useMemo(() => (query.data ? selectDetails(query.data) : undefined), [query.data]);
+  // The snapshot says whether this member may review; roles are never inspected here.
+  const canReview = details?.canReview ?? false;
   const { review, notice, dismiss } = useKnowledgeReview(legacyId);
+  const [shown, setShown] = useState(PAGE_SIZE);
+  const [shownNotRight, setShownNotRight] = useState(PAGE_SIZE);
+  const nodes = details?.main.slice(0, shown) ?? [];
   // Details marked not right stay recoverable for reviewers only.
-  const notRight = useKnowledgeNodes(legacyId, { status: 'disputed' }, canReview);
-  const notRightNodes = uniqueByName(
-    notRight.data?.pages.flatMap((page) => page.items) ?? [],
-  ).filter((node) => identityClaim(node)?.status === 'disputed');
+  const notRightNodes = details?.notRight.slice(0, shownNotRight) ?? [];
 
-  const actionsFor = (node: KnowledgeNode) => {
+  const actionsFor = (node: Detail) => {
     if (renderActions) return renderActions(node, canReview);
-    if (!canReview || !node.can_review) return undefined;
+    if (!canReview) return undefined;
     return <ReviewControls node={node} onReview={review} />;
   };
 
@@ -64,7 +66,8 @@ export default function KnowledgeSection({
         </div>
       )}
 
-      {query.isError && (
+      {/* A failed background sync is not shown: what is held stays. */}
+      {query.isError && query.data === undefined && (
         <Card className="p-6 border-red-200 bg-red-50" role="alert">
           <div className="flex items-center justify-between gap-3 text-red-800">
             <div className="flex items-center gap-3">
@@ -78,7 +81,7 @@ export default function KnowledgeSection({
         </Card>
       )}
 
-      {query.isSuccess && nodes.length === 0 && (
+      {details && details.main.length === 0 && (
         <Card className="p-8 text-center text-neutral-500">
           <Users className="size-12 mx-auto text-neutral-300 mb-4" aria-hidden="true" />
           <p>Nothing here yet.</p>
@@ -95,7 +98,7 @@ export default function KnowledgeSection({
         </Card>
       )}
 
-      {query.isSuccess &&
+      {details &&
         DETAIL_GROUPS.map((group) => {
           const groupNodes = nodes.filter((node) => node.type === group.type);
           if (groupNodes.length === 0) return null;
@@ -114,6 +117,7 @@ export default function KnowledgeSection({
                     key={node.id}
                     node={node}
                     legacyId={legacyId}
+                    isNew={isNew(node)}
                     actions={actionsFor(node)}
                   />
                 ))}
@@ -122,7 +126,7 @@ export default function KnowledgeSection({
           );
         })}
 
-      {query.isSuccess && canReview && (notRightNodes.length > 0 || notRight.hasNextPage) && (
+      {details && canReview && notRightNodes.length > 0 && (
         <details className="group rounded-lg border border-neutral-200 p-4">
           <summary className="cursor-pointer text-sm font-semibold text-neutral-600">
             Marked as not right
@@ -133,18 +137,12 @@ export default function KnowledgeSection({
                 key={node.id}
                 node={node}
                 legacyId={legacyId}
-                actions={
-                  node.can_review ? <WithdrawControl node={node} onReview={review} /> : undefined
-                }
+                actions={<WithdrawControl node={node} onReview={review} />}
               />
             ))}
-            {notRight.hasNextPage && (
-              <Button
-                variant="outline"
-                onClick={() => void notRight.fetchNextPage()}
-                disabled={notRight.isFetchingNextPage}
-              >
-                {notRight.isFetchingNextPage ? 'Loading…' : 'Show more marked details'}
+            {details.notRight.length > shownNotRight && (
+              <Button variant="outline" onClick={() => setShownNotRight((n) => n + PAGE_SIZE)}>
+                Show more marked details
               </Button>
             )}
           </div>
@@ -174,14 +172,10 @@ export default function KnowledgeSection({
         )}
       </div>
 
-      {query.hasNextPage && (
+      {details && details.main.length > shown && (
         <div className="text-center">
-          <Button
-            variant="outline"
-            onClick={() => void query.fetchNextPage()}
-            disabled={query.isFetchingNextPage}
-          >
-            {query.isFetchingNextPage ? 'Loading…' : 'Show more'}
+          <Button variant="outline" onClick={() => setShown((n) => n + PAGE_SIZE)}>
+            Show more
           </Button>
         </div>
       )}

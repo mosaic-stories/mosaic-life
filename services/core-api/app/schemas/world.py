@@ -1,0 +1,151 @@
+"""Schemas for the World API snapshot (``world-api-foundation`` design D3).
+
+``GET /api/world/v1/legacies/{legacy_id}/world`` returns flat collections that
+refer to each other by identifier. An edge is a claim whose object is an entity,
+so there is no separate edge list. Everything is already filtered for the caller:
+nothing here reveals an item the caller cannot see, and no count of hidden items
+is ever included.
+
+``WorldView`` is the part of the response that depends only on what the caller
+can see (it is what the entity tag digests); ``WorldSnapshot`` adds the request
+bookkeeping (``mode``, ``cursor`` and, for incremental sync, ``present``).
+Enumerations and field names are shared with ``app.schemas.knowledge``.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from .knowledge import (
+    ClaimSourceKind,
+    ClaimStatus,
+    EvidenceRole,
+    MarkValue,
+    NodeType,
+)
+
+SnapshotMode = Literal["full", "delta"]
+StoryVisibility = Literal["public", "private", "personal"]
+StoryStatus = Literal["draft", "published"]
+# Roles that can be members of a legacy and so appear in ``viewer.role``.
+MemberRole = Literal["creator", "admin", "advocate", "admirer"]
+
+
+class WorldLegacy(BaseModel):
+    id: UUID
+    name: str
+    subject_node_id: UUID | None = Field(
+        default=None,
+        description="The legacy's own entity. Null until a visible claim refers to it.",
+    )
+
+
+class WorldViewer(BaseModel):
+    role: MemberRole
+    can_review: bool = Field(
+        description="Whether the caller may confirm or dispute claims (advocate+)."
+    )
+
+
+class WorldNode(BaseModel):
+    id: UUID
+    type: NodeType
+    name: str
+    created_at: datetime
+
+
+class WorldClaimSource(BaseModel):
+    """What asserted a claim, and when."""
+
+    kind: ClaimSourceKind
+    model_id: str | None = None
+    confidence: float | None = None
+    asserted_at: datetime
+    asserted_by: UUID | None = Field(
+        default=None, description="Asserting member; resolves in `users`."
+    )
+
+
+class WorldEvidence(BaseModel):
+    story_id: UUID = Field(description="A story the caller can read; in `stories`.")
+    role: EvidenceRole
+
+
+class WorldClaim(BaseModel):
+    """One fact about an entity. Either an edge (`object_node_id`) or a value."""
+
+    id: UUID
+    subject_node_id: UUID
+    predicate: str
+    object_node_id: UUID | None = None
+    object_value: str | None = None
+    qualifier: str | None = None
+    status: ClaimStatus
+    source: WorldClaimSource
+    evidence: list[WorldEvidence] = Field(
+        description="Only stories the caller can read; never empty."
+    )
+    confirmed_by: list[UUID] = Field(
+        default_factory=list,
+        description="Members whose confirm marks stand (confirmed claims only).",
+    )
+    my_mark: MarkValue | None = None
+
+
+class WorldStory(BaseModel):
+    id: UUID
+    title: str
+    author_id: UUID
+    visibility: StoryVisibility
+    status: StoryStatus
+    created_at: datetime
+
+
+class WorldUser(BaseModel):
+    id: UUID
+    name: str
+
+
+class WorldView(BaseModel):
+    """What the caller can see of one legacy's world, independent of the request.
+
+    Collections are in a fixed order (nodes by name then id, claims and stories
+    by creation time then id, users by name then id) so identical views
+    serialize to identical bytes.
+    """
+
+    legacy: WorldLegacy
+    viewer: WorldViewer
+    nodes: list[WorldNode]
+    claims: list[WorldClaim]
+    stories: list[WorldStory]
+    users: list[WorldUser] = Field(
+        description="Every user any item above refers to, by id and name."
+    )
+
+
+class WorldPresent(BaseModel):
+    """Identifiers of everything the caller can currently see (delta only)."""
+
+    nodes: list[UUID]
+    claims: list[UUID]
+    stories: list[UUID]
+    users: list[UUID]
+
+
+class WorldSnapshot(WorldView):
+    """The snapshot response."""
+
+    mode: SnapshotMode = Field(
+        description="`full`: replace local state. `delta`: apply changes to it."
+    )
+    cursor: str = Field(description="The caller's position; opaque, send back as-is.")
+    present: WorldPresent | None = Field(
+        default=None,
+        description="Delta only: identifiers currently visible to the caller. "
+        "Null on a full snapshot.",
+    )

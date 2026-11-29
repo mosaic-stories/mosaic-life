@@ -200,6 +200,68 @@ jobs:
           flags: backend
           fail_ci_if_error: false
 
+  # World API contract: committed artifacts must match what the code generates.
+  # The TypeScript client types (apps/web/src/sdk/world/schema.d.ts) are
+  # regenerated from the document and included in the final diff check.
+  world-contract:
+    name: World API - Contract Up To Date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+        working-directory: services/core-api
+
+      - name: Regenerate World API document
+        run: uv run python ../../scripts/generate_world_openapi.py
+        working-directory: services/core-api
+        env:
+          ENVIRONMENT: test
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: apps/web
+
+      - name: Regenerate World SDK types
+        run: pnpm run sdk:generate
+        working-directory: apps/web
+
+      - name: Fail if committed World API artifacts are stale
+        run: |
+          if ! git diff --exit-code -- contracts/; then
+            echo "::error file=contracts/world-v1.openapi.json::contracts/world-v1.openapi.json is stale. Run 'just world-openapi' and commit the result."
+            exit 1
+          fi
+          if ! git diff --exit-code -- apps/web/src/sdk/world/schema.d.ts; then
+            echo "::error file=apps/web/src/sdk/world/schema.d.ts::The World SDK types are stale against contracts/world-v1.openapi.json. Run 'just world-sdk' (cd apps/web && npm run sdk:generate) and commit the result."
+            exit 1
+          fi
+          if [ -n "$(git ls-files --others --exclude-standard contracts/ apps/web/src/sdk/world/)" ]; then
+            echo "::error::Generated World API artifacts are not committed. Run 'just world-openapi' and 'just world-sdk' and commit the result."
+            exit 1
+          fi
+
   # Security Scanning
   security-scan:
     name: Security Scanning
@@ -316,6 +378,7 @@ jobs:
       - frontend-build
       - backend-lint
       - backend-test
+      - world-contract
       - security-scan
       - helm-template
     if: always()
