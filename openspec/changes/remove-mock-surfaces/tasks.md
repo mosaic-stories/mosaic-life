@@ -26,7 +26,7 @@
 
 ## 5. Delete the unreachable mock search (one PR; deletions only, about 700 lines)
 
-- [ ] 5.1 Delete `components/SearchBar.tsx`, `components/MyLegacies.tsx` and `components/MyLegacies.test.tsx`. Verify with a search showing no importer of either component remains, then `just validate-frontend` and `npm run test`.
+- [x] 5.1 Delete `components/SearchBar.tsx`, `components/MyLegacies.tsx` and `components/MyLegacies.test.tsx`. Verify with a search showing no importer of either component remains, then `just validate-frontend` and `npm run test`.
 
 ## 6. End-to-end verification
 
@@ -61,6 +61,13 @@
 - `RecentActivitySection.tsx` and `FavoritesSection.tsx` have no importer anywhere in `apps/web/src`. Their links were repointed for consistency and no test file was written for them. They are unreachable code outside this change's scope.
 - Reference sweep: the only remaining `/gallery` hits are the redirect route and its tests; nothing imports `mockData` or `MediaGallery`.
 - Not done: a real favorited photo or media activity entry opened against the real API (task 6.1). The local database has no public legacy, so a signed-out check against real data was not possible either.
+
+## Validation evidence: group 5, 2026-11-29
+
+- Importer check before deleting: the only references to `SearchBar` and `MyLegacies` were each other and `MyLegacies.test.tsx`; no barrel export, story or lazy import. After deleting, the sweep finds none.
+- Deleted `components/SearchBar.tsx`, `components/MyLegacies.tsx` and `components/MyLegacies.test.tsx` (677 lines). Nothing else changed.
+- `just validate-frontend`: ESLint and TypeScript passed. `npm run test` in `apps/web`: 95 files, 586 tests passed (one file and one test fewer, both from the deleted test). Playwright, whole suite against the compose dev server: 27 passed.
+- Newly orphaned and left in place: `features/legacy/components/LegacyMultiSelect.tsx` is now referenced only by its re-export in `features/legacy/index.ts` and a stale mock in `StoryReadPage.test.tsx`.
 
 ## Workflow follow-up
 
