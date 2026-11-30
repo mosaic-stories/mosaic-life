@@ -149,3 +149,33 @@ class WorldSnapshot(WorldView):
         description="Delta only: identifiers currently visible to the caller. "
         "Null on a full snapshot.",
     )
+
+
+class WorldWaitingDetail(BaseModel):
+    """A gathered detail no member has reviewed yet."""
+
+    id: UUID
+    type: NodeType
+    name: str
+
+
+class WorldWaitingDetails(BaseModel):
+    count: int = Field(
+        description="Details whose identity claim is still `proposed` for the caller."
+    )
+    newest_at: datetime | None = Field(
+        default=None,
+        description="When the newest waiting detail was gathered; null when none.",
+    )
+    sample: list[WorldWaitingDetail] = Field(
+        max_length=3,
+        description="Up to three waiting details, most recently gathered first, "
+        "then by name.",
+    )
+
+
+class WorldWaiting(BaseModel):
+    """What waits for the caller in one legacy (experimental)."""
+
+    viewer: WorldViewer
+    details: WorldWaitingDetails
