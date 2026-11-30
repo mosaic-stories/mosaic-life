@@ -1,63 +1,43 @@
 import { describe, it, expect } from 'vitest';
-import { SECTIONS, getActiveSection } from './navigation';
+import { MY_MOSAIC_HOME, MY_MOSAIC_ITEMS, isMyMosaicPath } from './navigation';
 
-describe('SECTIONS', () => {
-  it('has 2 top-level sections', () => {
-    expect(SECTIONS).toHaveLength(2);
+describe('MY_MOSAIC_ITEMS', () => {
+  it('lists the five My Mosaic destinations in order', () => {
+    expect(MY_MOSAIC_ITEMS.map((i) => [i.label, i.path])).toEqual([
+      ['Overview', '/my/overview'],
+      ['Legacies', '/my/legacies'],
+      ['Stories', '/my/stories'],
+      ['Media', '/my/media'],
+      ['Conversations', '/my/conversations'],
+    ]);
   });
 
-  it('defines My Mosaic and Explore sections', () => {
-    const keys = SECTIONS.map((s) => s.key);
-    expect(keys).toEqual(['my', 'explore']);
-  });
-
-  it('My Mosaic has 6 sub-items', () => {
-    const mySection = SECTIONS.find((s) => s.key === 'my');
-    expect(mySection?.items).toHaveLength(6);
-  });
-
-  it('Explore has 4 sub-items', () => {
-    const exploreSection = SECTIONS.find((s) => s.key === 'explore');
-    expect(exploreSection?.items).toHaveLength(4);
-  });
-
-  it('each section has key, label, icon, and path', () => {
-    for (const section of SECTIONS) {
-      expect(section.key).toBeTruthy();
-      expect(section.label).toBeTruthy();
-      expect(section.icon).toBeTruthy();
-      expect(section.path).toBeTruthy();
+  it('gives every item an icon', () => {
+    for (const item of MY_MOSAIC_ITEMS) {
+      expect(item.icon).toBeTruthy();
     }
   });
 
-  it('each sub-item has label, path, and icon', () => {
-    for (const section of SECTIONS) {
-      for (const item of section.items ?? []) {
-        expect(item.label).toBeTruthy();
-        expect(item.path).toBeTruthy();
-        expect(item.icon).toBeTruthy();
-      }
+  it('offers no Explore, Community or Personal destination', () => {
+    for (const item of MY_MOSAIC_ITEMS) {
+      expect(item.path).not.toMatch(/explore|community|personal/);
     }
+  });
+
+  it('leads home to Overview', () => {
+    expect(MY_MOSAIC_HOME).toBe('/my/overview');
   });
 });
 
-describe('getActiveSection', () => {
-  it('returns My Mosaic for /my paths', () => {
-    expect(getActiveSection('/my/overview')?.key).toBe('my');
-    expect(getActiveSection('/my/legacies')?.key).toBe('my');
+describe('isMyMosaicPath', () => {
+  it('is true for /my and paths under it', () => {
+    expect(isMyMosaicPath('/my')).toBe(true);
+    expect(isMyMosaicPath('/my/stories')).toBe(true);
   });
 
-  it('returns Explore for /explore paths', () => {
-    expect(getActiveSection('/explore/legacies')?.key).toBe('explore');
-    expect(getActiveSection('/explore/people')?.key).toBe('explore');
-  });
-
-  it('returns undefined for the retired /community path', () => {
-    expect(getActiveSection('/community')).toBeUndefined();
-  });
-
-  it('returns undefined for unknown paths', () => {
-    expect(getActiveSection('/settings')).toBeUndefined();
-    expect(getActiveSection('/legacy/123')).toBeUndefined();
+  it('is false for other paths', () => {
+    expect(isMyMosaicPath('/legacy/1')).toBe(false);
+    expect(isMyMosaicPath('/settings')).toBe(false);
+    expect(isMyMosaicPath('/mystery')).toBe(false);
   });
 });

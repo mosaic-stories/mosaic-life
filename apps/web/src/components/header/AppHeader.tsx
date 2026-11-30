@@ -5,7 +5,7 @@ import { useHeaderContext } from './HeaderContext';
 import HeaderLogo from './HeaderLogo';
 import HeaderUserMenu from './HeaderUserMenu';
 import HeaderOverflowMenu from './HeaderOverflowMenu';
-import SectionSwitcher from '@/components/navigation/SectionSwitcher';
+import MyMosaicLink from '@/components/navigation/MyMosaicLink';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAuthModal } from '@/lib/hooks/useAuthModal';
 
@@ -24,10 +24,10 @@ export default function AppHeader() {
         {/* Left: Logo */}
         <HeaderLogo onNavigateHome={() => navigate('/')} />
 
-        {/* Center: Nav links (authenticated desktop) or Slot content (public) */}
+        {/* Nav link (authenticated desktop) or Slot content (public) */}
         {user && !isMobile ? (
-          <div className="flex-1 flex items-center justify-center">
-            <SectionSwitcher />
+          <div className="flex-1 flex items-center">
+            <MyMosaicLink />
           </div>
         ) : isMobile ? (
           slotContent && <HeaderOverflowMenu>{slotContent}</HeaderOverflowMenu>
