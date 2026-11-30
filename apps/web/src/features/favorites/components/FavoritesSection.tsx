@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { legacyMediaPath } from '@/lib/navigation';
 import { Heart, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { useMyFavorites } from '../hooks/useFavorites';
@@ -84,7 +85,7 @@ export default function FavoritesSection() {
         break;
       case 'media':
         if (legacyId) {
-          navigate(`/legacy/${legacyId}/gallery`);
+          navigate(legacyMediaPath(legacyId));
         }
         break;
     }

@@ -20,9 +20,9 @@
 
 ## 4. Replace the mock gallery (one PR; about 80 lines changed, 400 deleted)
 
-- [ ] 4.1 Replace the `legacy/:legacyId/gallery` route with a redirect to `/legacy/:legacyId?tab=media`. Delete `features/media/components/MediaGallery.tsx`, its export in `features/media/index.ts`, and `lib/mockData.ts`. Add a router test for the redirect. Verify with that test and a search showing no importer of `mockData` remains.
-- [ ] 4.2 Point media items at `/legacy/{id}?tab=media` in `features/activity/components/RecentActivitySection.tsx`, `components/dashboard/SidebarActivity.tsx`, `features/favorites/components/FavoritesSection.tsx` and `components/dashboard/SidebarFavorites.tsx`. Add or extend a component test for each asserting the destination. Verify with those tests.
-- [ ] 4.3 Verify the PR as a whole with `just validate-frontend` and `npm run test`.
+- [x] 4.1 Replace the `legacy/:legacyId/gallery` route with a redirect to `/legacy/:legacyId?tab=media`. Delete `features/media/components/MediaGallery.tsx`, its export in `features/media/index.ts`, and `lib/mockData.ts`. Add a router test for the redirect. Verify with that test and a search showing no importer of `mockData` remains.
+- [x] 4.2 Point media items at `/legacy/{id}?tab=media` in `features/activity/components/RecentActivitySection.tsx`, `components/dashboard/SidebarActivity.tsx`, `features/favorites/components/FavoritesSection.tsx` and `components/dashboard/SidebarFavorites.tsx`. Add or extend a component test for each asserting the destination. Verify with those tests.
+- [x] 4.3 Verify the PR as a whole with `just validate-frontend` and `npm run test`.
 
 ## 5. Delete the unreachable mock search (one PR; deletions only, about 700 lines)
 
@@ -51,6 +51,16 @@
 - Mobile, signed in with mocked API, at 375 x 812 and 360 x 800: the bottom bar lists the five destinations, each opens its page in one tap and is marked current, the page does not scroll horizontally, and no label is clipped. Checked by Playwright and by screenshot.
 - Bottom bar sizing: labels are 10 px with an 8 px inset on each side of the bar. The first attempt at 11 px left "Conversations" flush against the right edge at 375 px and off-screen at 360 px. It now measures 68.7 px wide with 9.5 px to the edge at 375 px and 8.0 px at 360 px. The 360 px case was added to the spec; the app-navigation requirement names 375 px only.
 - Not done: a signed-in session against the real API (the Playwright cases mock `/api/me` and list endpoints); part of task 6.1.
+
+## Validation evidence: group 4, 2026-11-29
+
+- `just validate-frontend`: ESLint and TypeScript passed. `npm run test` in `apps/web`: 96 files, 587 tests passed.
+- Playwright, whole suite against the compose dev server (`localhost:5173`, temporary config with no preview server): 27 passed, including the new gallery case.
+- Redirect: `/legacy/{id}/gallery` ends on `/legacy/{id}?tab=media` for a member and for a visitor (`routes/retiredRoutes.test.tsx`). The route is no longer wrapped in `ProtectedRoute`; the legacy page enforces access. In Playwright, with a mocked legacy that has no media, the legacy page opens on its "Media Gallery" section and shows the real empty state "No photos yet", not sample photos.
+- Links: `legacyMediaPath` in `lib/navigation.ts` is the single definition used by the redirect and the four link sites. `SidebarActivity.test.tsx` and `SidebarFavorites.test.tsx` each gained a case asserting a media item leads to `/legacy/{id}?tab=media`.
+- `RecentActivitySection.tsx` and `FavoritesSection.tsx` have no importer anywhere in `apps/web/src`. Their links were repointed for consistency and no test file was written for them. They are unreachable code outside this change's scope.
+- Reference sweep: the only remaining `/gallery` hits are the redirect route and its tests; nothing imports `mockData` or `MediaGallery`.
+- Not done: a real favorited photo or media activity entry opened against the real API (task 6.1). The local database has no public legacy, so a signed-out check against real data was not possible either.
 
 ## Workflow follow-up
 

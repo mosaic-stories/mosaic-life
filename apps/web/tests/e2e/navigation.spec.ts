@@ -121,4 +121,31 @@ test.describe('Navigation', () => {
       await expect(page.getByRole('heading', { name: 'Explore Legacies' })).toBeVisible();
     }
   });
+
+  test('the old gallery URL opens the legacy Media section', async ({ page }) => {
+    await mockApi(page, true);
+    await page.route('**/api/legacies/legacy-1', (route) =>
+      route.fulfill({
+        json: {
+          id: 'legacy-1',
+          name: 'Margaret Ellis',
+          birth_date: '1940-01-01',
+          death_date: '2020-01-01',
+          biography: null,
+          visibility: 'private',
+          created_by: 'user-1',
+          created_at: '2025-01-01T00:00:00Z',
+          updated_at: '2025-01-01T00:00:00Z',
+          story_count: 0,
+          current_user_role: 'creator',
+          members: [],
+        },
+      }),
+    );
+
+    await page.goto('/legacy/legacy-1/gallery');
+    await expect(page).toHaveURL(/\/legacy\/legacy-1\?tab=media$/);
+    await expect(page.getByRole('heading', { name: 'Media Gallery', level: 2 })).toBeVisible();
+    await expect(page.getByText('No photos yet')).toBeVisible();
+  });
 });

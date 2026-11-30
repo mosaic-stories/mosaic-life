@@ -17,6 +17,10 @@ vi.mock('@/pages/PublicHomePage', () => ({
   default: () => <div data-testid="public-home-page" />,
 }));
 
+vi.mock('@/features/legacy/components/LegacyProfile', () => ({
+  default: ({ legacyId }: { legacyId: string }) => <div data-testid="legacy-page">{legacyId}</div>,
+}));
+
 import { routes } from './index';
 
 function renderAt(path: string) {
@@ -45,5 +49,17 @@ describe('retired routes', () => {
 
     expect(await screen.findByTestId('public-home-page')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/');
+  });
+
+  it.each([
+    ['a signed-in member', { id: 'u1', name: 'Member', email: 'member@example.com' }],
+    ['a visitor', null],
+  ])('sends the old gallery URL to the legacy Media section for %s', async (_who, user) => {
+    mockUser = user;
+    const router = renderAt('/legacy/abc/gallery');
+
+    expect(await screen.findByTestId('legacy-page')).toHaveTextContent('abc');
+    expect(router.state.location.pathname).toBe('/legacy/abc');
+    expect(router.state.location.search).toBe('?tab=media');
   });
 });

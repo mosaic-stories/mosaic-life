@@ -24,6 +24,11 @@ export const MY_MOSAIC_ITEMS: NavItem[] = [
   { label: 'Conversations', path: '/my/conversations', icon: MessageCircle },
 ];
 
+/** The legacy page's Media section; the target for media items and the old gallery URL. */
+export function legacyMediaPath(legacyId: string): string {
+  return `/legacy/${legacyId}?tab=media`;
+}
+
 /** True for `/my` and anything under `/my/`. */
 export function isMyMosaicPath(pathname: string): boolean {
   return pathname === '/my' || pathname.startsWith('/my/');

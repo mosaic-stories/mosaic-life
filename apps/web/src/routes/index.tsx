@@ -4,6 +4,7 @@ import { lazy, Suspense } from 'react';
 import RootLayout from './RootLayout';
 import ProtectedRoute from './ProtectedRoute';
 import PreserveSearchRedirect from './PreserveSearchRedirect';
+import LegacyGalleryRedirect from './LegacyGalleryRedirect';
 import ErrorPage from '@/components/ErrorPage';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -20,7 +21,6 @@ const StoryReadPage = lazy(() => import('@/features/story/components/StoryReadPa
 const StoryEditPage = lazy(() => import('@/features/story/components/StoryEditPage'));
 const LegacyCreation = lazy(() => import('@/features/legacy/components/LegacyCreation'));
 const LegacyEdit = lazy(() => import('@/features/legacy/components/LegacyEdit'));
-const MediaGallery = lazy(() => import('@/features/media/components/MediaGallery'));
 const InviteAcceptPage = lazy(() => import('@/features/members/components/InviteAcceptPage'));
 const NotificationHistory = lazy(() => import('@/features/notifications/components/NotificationHistory'));
 const StoryEvolution = lazy(() => import('@/features/evolve-workspace/EvolveWorkspace'));
@@ -204,11 +204,7 @@ export const routes: RouteObject[] = [
       },
       {
         path: 'legacy/:legacyId/gallery',
-        element: (
-          <ProtectedRoute>
-            <LazyPage><WithLegacyId Component={MediaGallery} /></LazyPage>
-          </ProtectedRoute>
-        ),
+        element: <LegacyGalleryRedirect />,
       },
       {
         path: 'settings',
