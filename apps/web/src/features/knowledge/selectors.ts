@@ -45,6 +45,21 @@ export interface Details {
 
 const byName = (a: Detail, b: Detail) => a.name.localeCompare(b.name);
 
+/** The main list in its two parts; each keeps the order it came in (by name). */
+export interface DetailParts {
+  /** Details whose identity claim stands as confirmed. */
+  confirmed: Detail[];
+  /** Details no member's mark stands on yet. */
+  suggested: Detail[];
+}
+
+export function splitDetails(main: readonly Detail[]): DetailParts {
+  return {
+    confirmed: main.filter((detail) => detail.status === 'confirmed'),
+    suggested: main.filter((detail) => detail.status !== 'confirmed'),
+  };
+}
+
 export function selectDetails(state: WorldState): Details {
   const users = new Map(state.users.map((user) => [user.id, user.name]));
   const titles = new Map(state.stories.map((story) => [story.id, story.title]));

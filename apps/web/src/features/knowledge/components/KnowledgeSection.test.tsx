@@ -80,10 +80,13 @@ describe('KnowledgeSection', () => {
     useNodes(makeWorld([keepsake, place, event, person]));
     renderSection();
 
-    const headings = await screen.findAllByRole('heading', { level: 3 });
+    // Confirmed details come first, then the suggested ones; each part is grouped by kind.
+    const headings = (await screen.findAllByRole('heading', { level: 4 })).filter((h) =>
+      ['People', 'Places', 'Events', 'Keepsakes'].includes(h.textContent ?? ''),
+    );
     expect(headings.map((h) => h.textContent)).toEqual([
-      'People',
       'Places',
+      'People',
       'Events',
       'Keepsakes',
     ]);
@@ -157,12 +160,12 @@ describe('KnowledgeSection', () => {
   });
 
   it('loads more details when there are more than a page', async () => {
-    useNodes(makeWorld([person, ...crowd('Friend', 49), place]));
+    useNodes(makeWorld([person, ...crowd('Friend', 50)]));
     renderSection();
     await screen.findByText('Aunt Rosa');
-    expect(screen.queryByText('Mill Street')).not.toBeInTheDocument();
+    expect(screen.queryByText('Friend 50')).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show more' }));
-    expect(await screen.findByText('Mill Street')).toBeInTheDocument();
+    expect(await screen.findByText('Friend 50')).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument(),
     );

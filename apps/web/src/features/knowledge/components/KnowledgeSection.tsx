@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AlertCircle, Loader2, PenLine, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -6,7 +6,7 @@ import { useWorld } from '@/features/knowledge/hooks/useWorld';
 import { useKnowledgeReview } from '@/features/knowledge/hooks/useKnowledgeReview';
 import { useNewSince } from '@/features/knowledge/hooks/useNewSince';
 import { useWorldLive } from '@/features/knowledge/hooks/useWorldLive';
-import { selectDetails, type Detail } from '@/features/knowledge/selectors';
+import { selectDetails, splitDetails, type Detail } from '@/features/knowledge/selectors';
 import DetailCard from './DetailCard';
 import { DETAIL_GROUPS } from './describe';
 import { ReviewControls, WithdrawControl } from './ReviewControls';
@@ -38,9 +38,14 @@ export default function KnowledgeSection({
   // The snapshot says whether this member may review; roles are never inspected here.
   const canReview = details?.canReview ?? false;
   const { review, notice, dismiss } = useKnowledgeReview(legacyId);
-  const [shown, setShown] = useState(PAGE_SIZE);
+  // The main list in two parts, each paging on its own so the second is
+  // on the page however many details the first holds.
+  const parts = useMemo(() => splitDetails(details?.main ?? []), [details]);
+  const [shownConfirmed, setShownConfirmed] = useState(PAGE_SIZE);
+  const [shownSuggested, setShownSuggested] = useState(PAGE_SIZE);
   const [shownNotRight, setShownNotRight] = useState(PAGE_SIZE);
-  const nodes = details?.main.slice(0, shown) ?? [];
+  const suggestedHeading = useRef<HTMLHeadingElement>(null);
+  const showJumpLine = canReview && parts.confirmed.length > 0 && parts.suggested.length > 0;
   // Details marked not right stay recoverable for reviewers only.
   const notRightNodes = details?.notRight.slice(0, shownNotRight) ?? [];
 
@@ -48,6 +53,79 @@ export default function KnowledgeSection({
     if (renderActions) return renderActions(node, canReview);
     if (!canReview) return undefined;
     return <ReviewControls node={node} onReview={review} />;
+  };
+
+  /** One part of the main list: its heading, its kinds, and its own "Show more". */
+  const renderPart = ({
+    id,
+    heading,
+    all,
+    shown,
+    onMore,
+    headingRef,
+  }: {
+    id: 'confirmed' | 'suggested';
+    heading?: string;
+    all: Detail[];
+    shown: number;
+    onMore: () => void;
+    headingRef?: RefObject<HTMLHeadingElement>;
+  }) => {
+    if (all.length === 0) return null;
+    const nodes = all.slice(0, shown);
+    // Kinds sit one level below a part heading.
+    const KindHeading = heading ? 'h4' : 'h3';
+    return (
+      <section
+        key={id}
+        aria-labelledby={heading ? `details-part-${id}` : undefined}
+        className="space-y-6"
+      >
+        {heading && (
+          <h3
+            id={`details-part-${id}`}
+            ref={headingRef}
+            tabIndex={-1}
+            className="font-serif text-lg font-semibold text-neutral-900"
+          >
+            {heading}
+          </h3>
+        )}
+        {DETAIL_GROUPS.map((group) => {
+          const groupNodes = nodes.filter((node) => node.type === group.type);
+          if (groupNodes.length === 0) return null;
+          const headingId = `details-${id}-group-${group.type}`;
+          return (
+            <section key={group.type} aria-labelledby={headingId} className="space-y-3">
+              <KindHeading
+                id={headingId}
+                className="text-sm font-semibold uppercase tracking-wide text-neutral-500"
+              >
+                {group.label}
+              </KindHeading>
+              <div className="space-y-3">
+                {groupNodes.map((node) => (
+                  <DetailCard
+                    key={node.id}
+                    node={node}
+                    legacyId={legacyId}
+                    isNew={isNew(node)}
+                    actions={actionsFor(node)}
+                  />
+                ))}
+              </div>
+            </section>
+          );
+        })}
+        {all.length > shown && (
+          <div className="text-center">
+            <Button variant="outline" onClick={onMore}>
+              Show more
+            </Button>
+          </div>
+        )}
+      </section>
+    );
   };
 
   return (
@@ -98,32 +176,40 @@ export default function KnowledgeSection({
         </Card>
       )}
 
+      {showJumpLine && (
+        <p className="text-sm text-neutral-600">
+          Some details further down haven&apos;t been looked at yet.{' '}
+          <a
+            href="#details-part-suggested"
+            className="text-theme-primary hover:underline"
+            onClick={(event) => {
+              event.preventDefault();
+              suggestedHeading.current?.focus();
+            }}
+          >
+            Go to them
+          </a>
+        </p>
+      )}
+
       {details &&
-        DETAIL_GROUPS.map((group) => {
-          const groupNodes = nodes.filter((node) => node.type === group.type);
-          if (groupNodes.length === 0) return null;
-          const headingId = `details-group-${group.type}`;
-          return (
-            <section key={group.type} aria-labelledby={headingId} className="space-y-3">
-              <h3
-                id={headingId}
-                className="text-sm font-semibold uppercase tracking-wide text-neutral-500"
-              >
-                {group.label}
-              </h3>
-              <div className="space-y-3">
-                {groupNodes.map((node) => (
-                  <DetailCard
-                    key={node.id}
-                    node={node}
-                    legacyId={legacyId}
-                    isNew={isNew(node)}
-                    actions={actionsFor(node)}
-                  />
-                ))}
-              </div>
-            </section>
-          );
+        renderPart({
+          id: 'confirmed',
+          // A member who cannot review receives confirmed details only: one list, no part heading.
+          heading: canReview ? 'Confirmed' : undefined,
+          all: parts.confirmed,
+          shown: shownConfirmed,
+          onMore: () => setShownConfirmed((n) => n + PAGE_SIZE),
+        })}
+
+      {details &&
+        renderPart({
+          id: 'suggested',
+          heading: 'Suggested from stories',
+          all: parts.suggested,
+          shown: shownSuggested,
+          onMore: () => setShownSuggested((n) => n + PAGE_SIZE),
+          headingRef: suggestedHeading,
         })}
 
       {details && canReview && notRightNodes.length > 0 && (
@@ -172,13 +258,6 @@ export default function KnowledgeSection({
         )}
       </div>
 
-      {details && details.main.length > shown && (
-        <div className="text-center">
-          <Button variant="outline" onClick={() => setShown((n) => n + PAGE_SIZE)}>
-            Show more
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

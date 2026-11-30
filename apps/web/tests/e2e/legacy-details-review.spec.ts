@@ -220,6 +220,27 @@ test.describe('People & Places review', () => {
     await expect(group).toHaveCount(0);
   });
 
+  test('confirmed details come first, and the line at the top leads to the suggested ones', async ({ page }) => {
+    await mockApp(page, 'advocate', [
+      makeFake('1', 'person', 'Aunt Rosa'),
+      makeFake('2', 'place', 'Mill Street', { status: 'confirmed', confirmed_by: ['u2'] }),
+    ]);
+
+    await page.goto(`/legacy/${LEGACY_ID}?tab=details`);
+    const confirmed = page.getByRole('region', { name: 'Confirmed' });
+    const suggested = page.getByRole('region', { name: 'Suggested from stories' });
+    await expect(confirmed.getByRole('heading', { name: 'Mill Street' })).toBeVisible();
+    await expect(suggested.getByRole('heading', { name: 'Aunt Rosa' })).toBeVisible();
+    // The confirmed part is drawn above the suggested one.
+    const above = (await confirmed.boundingBox())!;
+    const below = (await suggested.boundingBox())!;
+    expect(above.y).toBeLessThan(below.y);
+
+    await expect(page.getByText("Some details further down haven't been looked at yet.")).toBeVisible();
+    await page.getByRole('link', { name: 'Go to them' }).click();
+    await expect(page.getByRole('heading', { name: 'Suggested from stories' })).toBeFocused();
+  });
+
   test('an admirer sees confirmed details and no review controls', async ({ page }) => {
     await mockApp(page, 'admirer', [
       makeFake('1', 'person', 'Aunt Rosa', { status: 'confirmed', confirmed_by: ['u2'] }),
