@@ -116,4 +116,28 @@ describe('SidebarActivity', () => {
     renderActivity();
     expect(screen.getByRole('button', { name: /you updated/i })).toBeDisabled();
   });
+
+  it('opens the legacy Media section for a media item', async () => {
+    mocks.socialFeed = {
+      items: [
+        {
+          id: 'activity-4',
+          entity_type: 'media',
+          entity_id: 'media-1',
+          created_at: '2026-03-09T10:00:00Z',
+          action: 'created',
+          actor: { id: 'user-1', name: 'Joe', username: 'joe-x1y2', avatar_url: null },
+          entity: { title: 'Lake Day', legacy_id: 'legacy-5' },
+          metadata: null,
+          summary: 'You added the photo "Lake Day"',
+        },
+      ],
+      next_cursor: null,
+      has_more: false,
+    };
+
+    renderActivity();
+    await userEvent.click(screen.getByRole('button', { name: /you added/i }));
+    expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-5?tab=media');
+  });
 });

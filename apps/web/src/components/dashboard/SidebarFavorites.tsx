@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { legacyMediaPath } from '@/lib/navigation';
 import { Heart, Loader2 } from 'lucide-react';
 import { useMyFavorites } from '@/features/favorites/hooks/useFavorites';
 import type { EntityType, FavoriteItem } from '@/features/favorites/api/favorites';
@@ -32,7 +33,7 @@ export default function SidebarFavorites() {
         navigate(`/legacy/${item.entity_id}`);
         break;
       case 'media':
-        if (legacyId) navigate(`/legacy/${legacyId}/gallery`);
+        if (legacyId) navigate(legacyMediaPath(legacyId));
         break;
     }
   };
