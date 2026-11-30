@@ -30,16 +30,18 @@ describe('retired routes', () => {
     mockUser = null;
   });
 
-  it('sends /community to Overview for a signed-in member', async () => {
+  const retiredPaths = ['/community', '/explore', '/explore/people', '/my/personal'];
+
+  it.each(retiredPaths)('sends %s to Overview for a signed-in member', async (path) => {
     mockUser = { id: 'u1', name: 'Member', email: 'member@example.com' };
-    const router = renderAt('/community');
+    const router = renderAt(path);
 
     expect(await screen.findByTestId('overview-page')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/my/overview');
   });
 
-  it('sends /community to the public home page for a visitor', async () => {
-    const router = renderAt('/community');
+  it.each(retiredPaths)('sends %s to the public home page for a visitor', async (path) => {
+    const router = renderAt(path);
 
     expect(await screen.findByTestId('public-home-page')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/');

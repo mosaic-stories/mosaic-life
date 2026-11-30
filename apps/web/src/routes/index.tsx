@@ -32,15 +32,9 @@ const ProfilePage = lazy(() => import('@/features/profile/components/ProfilePage
 
 // Section layouts
 const MyMosaicLayout = lazy(() => import('./MyMosaicLayout'));
-const ExploreLayout = lazy(() => import('./ExploreLayout'));
 
 // New pages
 const MyMediaPage = lazy(() => import('@/pages/MyMediaPage'));
-const PersonalPage = lazy(() => import('@/pages/PersonalPage'));
-const ExploreLegaciesPage = lazy(() => import('@/pages/ExploreLegaciesPage'));
-const ExploreStoriesPage = lazy(() => import('@/pages/ExploreStoriesPage'));
-const ExploreMediaPage = lazy(() => import('@/pages/ExploreMediaPage'));
-const ExplorePeoplePage = lazy(() => import('@/pages/ExplorePeoplePage'));
 
 // Settings components
 const SettingsLayout = lazy(() => import('@/features/settings/components/SettingsLayout'));
@@ -131,20 +125,6 @@ export const routes: RouteObject[] = [
           { path: 'stories', element: <LazyPage><StoriesPage /></LazyPage> },
           { path: 'media', element: <LazyPage><MyMediaPage /></LazyPage> },
           { path: 'conversations', element: <LazyPage><ConnectionsPage /></LazyPage> },
-          { path: 'personal', element: <LazyPage><PersonalPage /></LazyPage> },
-        ],
-      },
-
-      // ── Explore section ──
-      {
-        path: 'explore',
-        element: <LazyPage><ExploreLayout /></LazyPage>,
-        children: [
-          { index: true, element: <Navigate to="legacies" replace /> },
-          { path: 'legacies', element: <LazyPage><ExploreLegaciesPage /></LazyPage> },
-          { path: 'stories', element: <LazyPage><ExploreStoriesPage /></LazyPage> },
-          { path: 'media', element: <LazyPage><ExploreMediaPage /></LazyPage> },
-          { path: 'people', element: <LazyPage><ExplorePeoplePage /></LazyPage> },
         ],
       },
 

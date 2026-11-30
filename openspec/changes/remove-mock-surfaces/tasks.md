@@ -12,11 +12,11 @@
 
 ## 3. Remove Explore and Personal, reshape navigation (one PR; about 250 lines changed, 160 deleted)
 
-- [ ] 3.1 Delete `pages/Explore{Legacies,Stories,Media,People}Page.tsx`, `routes/ExploreLayout.tsx`, `pages/PersonalPage.tsx`, and their routes and lazy imports. Extend the router test: `/explore`, `/explore/people` and `/my/personal` resolve to home for a signed-in member and for a visitor. Verify with that test and with `pages/PublicHomePage.test.tsx` still passing (the Explore Legacies grid stays).
-- [ ] 3.2 Replace the section model in `lib/navigation.ts` with the five My Mosaic destinations per design decision 1, point `routes/MyMosaicLayout.tsx` at it, and rewrite `lib/navigation.test.ts`. Verify with that test.
-- [ ] 3.3 Replace the desktop `SectionSwitcher` with a single My Mosaic link shown to signed-in members and active on `/my/*`. Update `components/header/AppHeader.test.tsx` to cover the link, its active state, and its absence for visitors. Verify with that test.
-- [ ] 3.4 Rewrite `BottomTabBar` to list the five destinations with an active state, and delete `MobileNavSheet.tsx`. Rewrite `BottomTabBar.test.tsx`. Add a Playwright case (mocking `/api/me` as the existing specs do) at 375 × 812: the bar does not overflow, all five labels are visible, and each item opens its page. Verify with the Vitest file and the Playwright spec.
-- [ ] 3.5 Verify the PR as a whole with `just validate-frontend`, `npm run test` and `npm run test:e2e`.
+- [x] 3.1 Delete `pages/Explore{Legacies,Stories,Media,People}Page.tsx`, `routes/ExploreLayout.tsx`, `pages/PersonalPage.tsx`, and their routes and lazy imports. Extend the router test: `/explore`, `/explore/people` and `/my/personal` resolve to home for a signed-in member and for a visitor. Verify with that test and with `pages/PublicHomePage.test.tsx` still passing (the Explore Legacies grid stays).
+- [x] 3.2 Replace the section model in `lib/navigation.ts` with the five My Mosaic destinations per design decision 1, point `routes/MyMosaicLayout.tsx` at it, and rewrite `lib/navigation.test.ts`. Verify with that test.
+- [x] 3.3 Replace the desktop `SectionSwitcher` with a single My Mosaic link shown to signed-in members and active on `/my/*`. Update `components/header/AppHeader.test.tsx` to cover the link, its active state, and its absence for visitors. Verify with that test.
+- [x] 3.4 Rewrite `BottomTabBar` to list the five destinations with an active state, and delete `MobileNavSheet.tsx`. Rewrite `BottomTabBar.test.tsx`. Add a Playwright case (mocking `/api/me` as the existing specs do) at 375 × 812: the bar does not overflow, all five labels are visible, and each item opens its page. Verify with the Vitest file and the Playwright spec.
+- [x] 3.5 Verify the PR as a whole with `just validate-frontend`, `npm run test` and `npm run test:e2e`.
 
 ## 4. Replace the mock gallery (one PR; about 80 lines changed, 400 deleted)
 
@@ -41,6 +41,16 @@
 - Running compose stack, signed out: `http://localhost:5173/community` lands on `/` with the public home page and its Explore Legacies grid; How It Works shows no Community section, member counts or Digital Twin, and lists three personas under "Three Unique Conversation Styles"; the footer's Platform column holds only Create a Legacy and How It Works. After restarting `core-api` (it was serving stale source), `/robots.txt` and `/sitemap.xml` on `localhost:8080` no longer mention `/community`.
 - Not driven in the running app: the signed-in redirect to Overview (covered by the router test; part of task 6.1).
 - Beyond the task text: `AppHeader.test.tsx` had one assertion that expected a Community button; it now asserts its absence. The persona heading count changed from "Four" to "Three".
+
+## Validation evidence: group 3, 2026-11-29
+
+- `just validate-frontend`: ESLint and TypeScript passed. `npm run test` in `apps/web`: 96 files, 582 tests passed.
+- Playwright, whole suite against the compose dev server (`localhost:5173`, temporary config with no preview server): 26 passed, including the four new cases in `tests/e2e/navigation.spec.ts`.
+- Retired URLs: `/community`, `/explore`, `/explore/people` and `/my/personal` reach Overview for a member and the public home page for a visitor through the existing catch-all; no route was added (`routes/retiredRoutes.test.tsx`, and the visitor case in Playwright).
+- Desktop, signed in with mocked API: the header shows one My Mosaic link beside the logo, marked current under `/my`; from `/settings/profile` it returns to Overview. The sidebar lists Overview, Legacies, Stories, Media and Conversations. Checked by Playwright and by screenshot.
+- Mobile, signed in with mocked API, at 375 x 812 and 360 x 800: the bottom bar lists the five destinations, each opens its page in one tap and is marked current, the page does not scroll horizontally, and no label is clipped. Checked by Playwright and by screenshot.
+- Bottom bar sizing: labels are 10 px with an 8 px inset on each side of the bar. The first attempt at 11 px left "Conversations" flush against the right edge at 375 px and off-screen at 360 px. It now measures 68.7 px wide with 9.5 px to the edge at 375 px and 8.0 px at 360 px. The 360 px case was added to the spec; the app-navigation requirement names 375 px only.
+- Not done: a signed-in session against the real API (the Playwright cases mock `/api/me` and list endpoints); part of task 6.1.
 
 ## Workflow follow-up
 
