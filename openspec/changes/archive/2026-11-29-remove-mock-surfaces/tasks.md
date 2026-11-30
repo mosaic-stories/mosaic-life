@@ -30,7 +30,7 @@
 
 ## 6. End-to-end verification
 
-- [ ] 6.1 Drive the running compose stack and record here what was observed. Signed out: `/community` and `/explore/legacies` show the public home page; How It Works and the footer do not mention Community; `/sitemap.xml` and `/robots.txt` do not list `/community`; the home page still lists public legacies. Signed in at desktop width: the header shows one My Mosaic link, the sidebar lists five destinations, the link returns to Overview from a legacy page, and `/community`, `/explore/people` and `/my/personal` land on Overview. Signed in at 375 px: the bottom bar shows five items and each opens its page. With a legacy that has uploaded media: favorite a photo, open it from Overview favorites and from recent activity, and open `/legacy/{id}/gallery` directly; each shows that legacy's real Media section.
+- [x] 6.1 Drive the running compose stack and record here what was observed. Signed out: `/community` and `/explore/legacies` show the public home page; How It Works and the footer do not mention Community; `/sitemap.xml` and `/robots.txt` do not list `/community`; the home page still lists public legacies. Signed in at desktop width: the header shows one My Mosaic link, the sidebar lists five destinations, the link returns to Overview from a legacy page, and `/community`, `/explore/people` and `/my/personal` land on Overview. Signed in at 375 px: the bottom bar shows five items and each opens its page. With a legacy that has uploaded media: favorite a photo, open it from Overview favorites and from recent activity, and open `/legacy/{id}/gallery` directly; each shows that legacy's real Media section.
 
 ## Validation evidence: group 2, 2026-11-29
 
@@ -68,6 +68,28 @@
 - Deleted `components/SearchBar.tsx`, `components/MyLegacies.tsx` and `components/MyLegacies.test.tsx` (677 lines). Nothing else changed.
 - `just validate-frontend`: ESLint and TypeScript passed. `npm run test` in `apps/web`: 95 files, 586 tests passed (one file and one test fewer, both from the deleted test). Playwright, whole suite against the compose dev server: 27 passed.
 - Newly orphaned and left in place: `features/legacy/components/LegacyMultiSelect.tsx` is now referenced only by its re-export in `features/legacy/index.ts` and a stale mock in `StoryReadPage.test.tsx`.
+
+## Validation evidence: task 6.1, signed-out part, 2026-11-29
+
+Driven in the running compose stack on branch `chore/remove-unreachable-search`, which contains groups 2 to 5.
+
+- `localhost:5173/community`, `/explore/legacies` and `/my/personal` each land on `/` and show the public home page. The header holds only the logo and Sign In.
+- The home page still has its Explore Legacies section. The local database has no public legacy, so it shows "No legacies to explore yet"; a populated grid was not observed here (covered by `PublicHomePage.test.tsx` and `responsive-overflow.spec.ts`).
+- How It Works shows no Community section, member counts or Digital Twin, and lists three personas under "Three Unique Conversation Styles". The footer's Platform column holds only Create a Legacy and How It Works.
+- `localhost:8080/robots.txt` and `/sitemap.xml` do not mention `/community`.
+- `/legacy/{unknown id}/gallery` redirects to `/legacy/{id}?tab=media` and shows the real "Legacy Not Found" page, not sample photos.
+- The signed-in checks could not be driven from the desktop app's browser pane: the app's signed-in address, `https://mosaic.m5.build-it.xyz`, serves its scripts (curl gets 200) but the pane blocks them (`net::ERR_BLOCKED_BY_CLIENT`), and Claude in Chrome was not connected. The owner ran them instead; see the next section.
+
+## Validation evidence: task 6.1, signed-in part, 2026-11-29
+
+Checked by the owner in their own browser, signed in at `https://mosaic.m5.build-it.xyz`, with the compose dev server serving branch `chore/remove-unreachable-search` (groups 2 to 5). The owner reported that all six checks pass; no further detail was given, so the list below is the checklist that was confirmed, not separately observed output.
+
+- Desktop header and sidebar: one My Mosaic link beside the logo; the sidebar lists Overview, Legacies, Stories, Media and Conversations.
+- Way back: from a legacy page, the My Mosaic link returns to Overview.
+- Retired URLs: `/community`, `/explore/people` and `/my/personal` each land on Overview.
+- Mobile bar at 375 px: five items, and each opens its page.
+- Favorites and activity: on a legacy with an uploaded photo, the favorited photo opened from Overview favorites and from recent activity shows that legacy's Media section.
+- Gallery URL: `/legacy/{id}/gallery` for that legacy opens the same Media section with its real photos.
 
 ## Workflow follow-up
 
