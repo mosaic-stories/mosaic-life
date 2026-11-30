@@ -21,6 +21,20 @@ async def test_robots_txt(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_robots_txt_omits_community(client: AsyncClient) -> None:
+    """Test robots.txt does not name /community and keeps the other routes."""
+    response = await client.get("/robots.txt")
+
+    assert response.status_code == 200
+
+    content = response.text
+    assert not any("/community" in line for line in content.splitlines())
+    assert "Allow: /about" in content
+    assert "Allow: /how-it-works" in content
+    assert "Allow: /legacy/" in content
+
+
+@pytest.mark.asyncio
 async def test_sitemap_xml(client: AsyncClient) -> None:
     """Test sitemap.xml returns valid XML."""
     response = await client.get("/sitemap.xml")
@@ -44,7 +58,7 @@ async def test_sitemap_contains_static_pages(client: AsyncClient) -> None:
     # Check for static pages (URL may vary based on APP_URL config)
     assert "/about" in content or "about</loc>" in content
     assert "/how-it-works" in content or "how-it-works</loc>" in content
-    assert "/community" in content or "community</loc>" in content
+    assert "/community" not in content
 
 
 @pytest.mark.asyncio

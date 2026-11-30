@@ -52,12 +52,6 @@ export const SECTIONS: Section[] = [
       { label: 'People', path: '/explore/people', icon: Users },
     ],
   },
-  {
-    key: 'community',
-    label: 'Community',
-    icon: Users,
-    path: '/community',
-  },
 ];
 
 /** Helper: find which section the current path belongs to */

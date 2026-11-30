@@ -93,21 +93,6 @@ export interface PersonaDetail {
   };
 }
 
-export interface CommunityGuideline {
-  icon: LucideIcon;
-  iconColorClass: string;
-  title: string;
-  description: string;
-}
-
-export interface ExampleCommunity {
-  emoji: string;
-  title: string;
-  description: string;
-  visibility: 'public' | 'private';
-  members: number;
-}
-
 export const features: Feature[] = [
   {
     icon: BookHeart,
@@ -553,68 +538,5 @@ export const personaDetails: PersonaDetail[] = [
     },
     conversationStyle:
       'Warm \u2022 Supportive \u2022 Emotionally attuned \u2022 Gentle \u2022 Non-judgmental',
-  },
-  {
-    id: 'digital-twin',
-    emoji: '\u{1F916}',
-    title: 'The Digital Twin',
-    badge: 'Immersive',
-    badgeClasses: 'bg-violet-100 text-violet-700 border-violet-200',
-    headerGradient: 'bg-gradient-to-br from-violet-50 to-purple-50',
-    headerBorderClass: 'border-violet-100',
-    iconBgClass: 'bg-violet-500',
-    tagline:
-      '"Let me help you imagine their voice, perspective, and wisdom"',
-    personality:
-      'The Digital Twin is unique\u2014it helps you explore how the person being honored might have thought, spoken, or responded to situations. Based on all the stories and information in the Legacy, it creates an immersive way to keep their voice and perspective alive.',
-    checkColorClass: 'text-violet-500',
-    bestFor: [
-      "Preserving someone's unique voice and mannerisms",
-      'Exploring "What would they say about this?"',
-      'Dementia care and memory preservation',
-      'Creating an interactive legacy for future generations',
-    ],
-    callout: {
-      bgClass: 'bg-violet-50',
-      borderClass: 'border-violet-100',
-      textClass: 'text-violet-900',
-      label: 'Example Interactions:',
-      text: '"Based on everything you\'ve shared, here\'s how I think they might have told this story..." \u2022 "They often said things like..." \u2022 "If they were here now, they might say..." \u2022 "Let me share a memory the way they would have told it."',
-    },
-    conversationStyle:
-      'Immersive \u2022 Voice-preserving \u2022 Perspective-taking \u2022 Interactive \u2022 Legacy-extending',
-    extraNote: {
-      bgClass: 'bg-violet-100',
-      borderClass: 'border-violet-200',
-      textClass: 'text-violet-900',
-      text: 'The Digital Twin becomes more accurate and authentic as more stories and details are added to the Legacy. It learns from all contributions to better capture the person\'s unique essence.',
-    },
-  },
-];
-
-export const exampleCommunities: ExampleCommunity[] = [
-  {
-    emoji: '\u{1F396}\uFE0F',
-    title: 'Remembering Our Veterans',
-    description:
-      'A space to honor and share stories of military veterans and their service.',
-    visibility: 'public',
-    members: 342,
-  },
-  {
-    emoji: '\u{1F54A}\uFE0F',
-    title: 'Grief Support Circle',
-    description:
-      'A private, compassionate space for those navigating loss. Share your journey and find comfort.',
-    visibility: 'private',
-    members: 127,
-  },
-  {
-    emoji: '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}',
-    title: 'Preserving Family History',
-    description:
-      'Tips, tools, and stories for documenting your family legacy for future generations.',
-    visibility: 'public',
-    members: 423,
   },
 ];

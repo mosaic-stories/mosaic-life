@@ -71,7 +71,6 @@ async def sitemap(db: AsyncSession = Depends(get_db)) -> Response:
             "priority": "0.8",
             "changefreq": "monthly",
         },
-        {"loc": f"{base_url}/community", "priority": "0.7", "changefreq": "weekly"},
     ]
 
     # Query public legacies
@@ -111,7 +110,6 @@ User-agent: *
 Allow: /
 Allow: /about
 Allow: /how-it-works
-Allow: /community
 Allow: /legacy/
 
 # Disallow authenticated/private routes

@@ -2,13 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { SECTIONS, getActiveSection } from './navigation';
 
 describe('SECTIONS', () => {
-  it('has 3 top-level sections', () => {
-    expect(SECTIONS).toHaveLength(3);
+  it('has 2 top-level sections', () => {
+    expect(SECTIONS).toHaveLength(2);
   });
 
-  it('defines My Mosaic, Explore, and Community sections', () => {
+  it('defines My Mosaic and Explore sections', () => {
     const keys = SECTIONS.map((s) => s.key);
-    expect(keys).toEqual(['my', 'explore', 'community']);
+    expect(keys).toEqual(['my', 'explore']);
   });
 
   it('My Mosaic has 6 sub-items', () => {
@@ -19,11 +19,6 @@ describe('SECTIONS', () => {
   it('Explore has 4 sub-items', () => {
     const exploreSection = SECTIONS.find((s) => s.key === 'explore');
     expect(exploreSection?.items).toHaveLength(4);
-  });
-
-  it('Community has no sub-items', () => {
-    const communitySection = SECTIONS.find((s) => s.key === 'community');
-    expect(communitySection?.items).toBeUndefined();
   });
 
   it('each section has key, label, icon, and path', () => {
@@ -57,8 +52,8 @@ describe('getActiveSection', () => {
     expect(getActiveSection('/explore/people')?.key).toBe('explore');
   });
 
-  it('returns Community for /community', () => {
-    expect(getActiveSection('/community')?.key).toBe('community');
+  it('returns undefined for the retired /community path', () => {
+    expect(getActiveSection('/community')).toBeUndefined();
   });
 
   it('returns undefined for unknown paths', () => {

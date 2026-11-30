@@ -33,22 +33,6 @@ export default function Footer() {
               </li>
               <li>
                 <button
-                  onClick={() => navigate('/')}
-                  className="text-neutral-600 hover:text-neutral-900 transition-colors"
-                >
-                  Explore Legacies
-                </button>
-              </li>
-              <li>
-                <button
-                  onClick={() => navigate('/community')}
-                  className="text-neutral-600 hover:text-neutral-900 transition-colors"
-                >
-                  Community
-                </button>
-              </li>
-              <li>
-                <button
                   onClick={() => navigate('/how-it-works')}
                   className="text-neutral-600 hover:text-neutral-900 transition-colors"
                 >
