@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { MY_MOSAIC_HOME, MY_MOSAIC_ITEMS, isMyMosaicPath, legacyMediaPath } from './navigation';
+import { MY_MOSAIC_HOME, MY_MOSAIC_ITEMS, isMyMosaicPath, legacyDetailsPath, legacyMediaPath } from './navigation';
 
 describe('MY_MOSAIC_ITEMS', () => {
   it('lists the five My Mosaic destinations in order', () => {
@@ -45,5 +45,11 @@ describe('isMyMosaicPath', () => {
 describe('legacyMediaPath', () => {
   it('opens the legacy page on its Media section', () => {
     expect(legacyMediaPath('abc')).toBe('/legacy/abc?tab=media');
+  });
+});
+
+describe('legacyDetailsPath', () => {
+  it('opens the legacy page on its People & Places section', () => {
+    expect(legacyDetailsPath('abc-123')).toBe('/legacy/abc-123?tab=details');
   });
 });

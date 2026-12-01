@@ -29,6 +29,11 @@ export function legacyMediaPath(legacyId: string): string {
   return `/legacy/${legacyId}?tab=media`;
 }
 
+/** The legacy page's People & Places section, as every member opens it; the target for a waiting-details entry. */
+export function legacyDetailsPath(legacyId: string): string {
+  return `/legacy/${legacyId}?tab=details`;
+}
+
 /** True for `/my` and anything under `/my/`. */
 export function isMyMosaicPath(pathname: string): boolean {
   return pathname === '/my' || pathname.startsWith('/my/');

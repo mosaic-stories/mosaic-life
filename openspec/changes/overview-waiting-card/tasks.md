@@ -36,10 +36,10 @@ Written to the owner's decisions of 2026-11-29 (proposal.md, Open Questions 1 to
 
 ## 6. Overview: the card (one PR; about 380 lines)
 
-- [ ] 6.1 Add `legacyDetailsPath(legacyId)` (`/legacy/{id}?tab=details`) to `src/lib/navigation.ts` next to `legacyMediaPath`, with a unit test. Verify with `npm run test -- navigation`.
-- [ ] 6.2 Add `src/features/knowledge/components/WaitingCard.tsx` per design D6, without "Not now": nothing rendered while loading, on failure or when nothing is waiting; the heading "Gathered from stories" and its line; per legacy its picture, name, up to three detail names and "and others" when there are more; the link "Take a look" from `legacyDetailsPath`; three legacies at first with "Show more"; a labelled section whose links name their legacy. Add `WaitingCard.test.tsx` covering each of those, that no number is shown, and that the rendered text contains none of `claim`, `dispute` or `entity`. Verify with that Vitest file.
-- [ ] 6.3 Place the card in `src/pages/DashboardPage.tsx` directly below `StoryPromptCard`. Extend `DashboardPage.test.tsx`: the card appears there when something is waiting, and the page renders as before when nothing is. Verify with `npm run test -- DashboardPage`.
-- [ ] 6.4 Verify the PR as a whole with `just validate-frontend` and `npm run test`.
+- [x] 6.1 Add `legacyDetailsPath(legacyId)` (`/legacy/{id}?tab=details`) to `src/lib/navigation.ts` next to `legacyMediaPath`, with a unit test. Verify with `npm run test -- navigation`.
+- [x] 6.2 Add `src/features/knowledge/components/WaitingCard.tsx` per design D6, without "Not now": nothing rendered while loading, on failure or when nothing is waiting; the heading "Gathered from stories" and its line; per legacy its picture, name, up to three detail names and "and others" when there are more; the link "Take a look" from `legacyDetailsPath`; three legacies at first with "Show more"; a labelled section whose links name their legacy. Add `WaitingCard.test.tsx` covering each of those, that no number is shown, and that the rendered text contains none of `claim`, `dispute` or `entity`. Verify with that Vitest file.
+- [x] 6.3 Place the card in `src/pages/DashboardPage.tsx` directly below `StoryPromptCard`. Extend `DashboardPage.test.tsx`: the card appears there when something is waiting, and the page renders as before when nothing is. Verify with `npm run test -- DashboardPage`.
+- [x] 6.4 Verify the PR as a whole with `just validate-frontend` and `npm run test`.
 
 ## 7. Overview: "Not now" and the browser test (one PR; about 320 lines)
 
