@@ -19,6 +19,7 @@ import { worldClient } from '@/features/knowledge/worldClient';
 import { applyActionToClaim, findClaim, fromReviewed, patchClaim } from './worldPatch';
 import { beginSave, endSave } from './heldMarks';
 import { worldKeys, worldQuery } from './useWorld';
+import { waitingKeys } from './useWaiting';
 
 export type ReviewNotice =
   | { kind: 'done'; text: string; undo: () => void }
@@ -119,6 +120,8 @@ export function useKnowledgeReview(legacyId: string) {
       }
     },
     onSettled: (_data, _error, vars) => {
+      // Overview's "waiting" answer for this legacy is out of date now.
+      void queryClient.invalidateQueries({ queryKey: waitingKeys.legacy(legacyId) });
       // If a sync held this claim back, the store may differ from the server
       // (rollback, or the ETag describing the server's view): load it afresh.
       if (endSave(queryClient, vars.claimId)) {

@@ -29,10 +29,10 @@ Written to the owner's decisions of 2026-11-29 (proposal.md, Open Questions 1 to
 
 ## 5. Overview: asking each legacy (one PR; about 350 lines)
 
-- [ ] 5.1 Add `src/sdk/world/waiting.ts` with one function that calls `getWaiting` through the generated client, export it and its types from `src/sdk/world/index.ts`, and add `waiting.test.ts` for the request path and the error mapping. Verify with `npm run test -- sdk/world/waiting`.
-- [ ] 5.2 Add `src/features/knowledge/hooks/useWaiting.ts` per design D4 and D5: takes the legacy list Overview already loads, skips entries marked `admirer`, asks for at most 24 (newest created first), one query per legacy with a 60 second stale time, and returns the legacies that have something waiting for a member who can review, newest waiting detail first, each with its items tagged by kind (design D8). A failed request leaves that legacy out. Add `useWaiting.test.ts` covering order, the cap, the skipped hint, `can_review: false`, a failure, and nothing waiting. Verify with that Vitest file.
-- [ ] 5.3 In `src/features/knowledge/hooks/useKnowledgeReview.ts`, mark that legacy's waiting answer stale when a review action settles. Add a case to `components/ReviewActions.test.tsx` asserting it. Verify with `npm run test -- ReviewActions`.
-- [ ] 5.4 Verify the PR as a whole with `just validate-frontend` and `npm run test`.
+- [x] 5.1 Add `src/sdk/world/waiting.ts` with one function that calls `getWaiting` through the generated client, export it and its types from `src/sdk/world/index.ts`, and add `waiting.test.ts` for the request path and the error mapping. Verify with `npm run test -- sdk/world/waiting`.
+- [x] 5.2 Add `src/features/knowledge/hooks/useWaiting.ts` per design D4 and D5: takes the legacy list Overview already loads, skips entries marked `admirer`, asks for at most 24 (newest created first), one query per legacy with a 60 second stale time, and returns the legacies that have something waiting for a member who can review, newest waiting detail first, each with its items tagged by kind (design D8). A failed request leaves that legacy out. Add `useWaiting.test.ts` covering order, the cap, the skipped hint, `can_review: false`, a failure, and nothing waiting. Verify with that Vitest file.
+- [x] 5.3 In `src/features/knowledge/hooks/useKnowledgeReview.ts`, mark that legacy's waiting answer stale when a review action settles. Add a case to `components/ReviewActions.test.tsx` asserting it. Verify with `npm run test -- ReviewActions`.
+- [x] 5.4 Verify the PR as a whole with `just validate-frontend` and `npm run test`.
 
 ## 6. Overview: the card (one PR; about 380 lines)
 
