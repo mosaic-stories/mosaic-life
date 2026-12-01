@@ -1,8 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { WaitingLegacy } from '../hooks/useWaiting';
+
+// A new user per test: what was put away is remembered for the page session.
+const auth = { user: { id: 'user-0', email: 'me@test.com' } };
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));
+let users = 0;
 
 const state: { legacies: WaitingLegacy[]; isLoading: boolean } = { legacies: [], isLoading: false };
 vi.mock('../hooks/useWaiting', () => ({ useWaiting: () => state }));
@@ -12,19 +17,19 @@ import WaitingCard from './WaitingCard';
 function entry(
   id: string,
   names: string[],
-  { count = names.length, image = `https://img.test/${id}.png` } = {},
+  { count = names.length, image = `https://img.test/${id}.png`, newestAt = '2026-11-20T00:00:00Z' } = {},
 ): WaitingLegacy {
   return {
     legacyId: id,
     name: `Legacy ${id}`,
     profileImageId: image ? `img-${id}` : null,
     profileImageUrl: image || null,
-    newestAt: '2026-11-20T00:00:00Z',
+    newestAt,
     items: [
       {
         kind: 'details',
         count,
-        newestAt: '2026-11-20T00:00:00Z',
+        newestAt,
         sample: names.map((name, i) => ({ id: `${id}-${i}`, type: 'person', name })),
       },
     ],
@@ -40,6 +45,8 @@ function renderCard() {
 }
 
 beforeEach(() => {
+  auth.user = { id: `user-${++users}`, email: 'me@test.com' };
+  localStorage.clear();
   state.legacies = [];
   state.isLoading = false;
 });
@@ -143,5 +150,82 @@ describe('WaitingCard', () => {
     for (const el of container.querySelectorAll('[aria-label]')) {
       expect(el.getAttribute('aria-label')).not.toMatch(/\d|claim|dispute|entity/i);
     }
+  });
+
+  describe('"Not now"', () => {
+    it('hides an entry at once and keeps it hidden when Overview is opened again', async () => {
+      state.legacies = [entry('a', ['Aunt Rose']), entry('b', ['Uncle Bo'])];
+      const first = renderCard();
+      await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
+      expect(screen.queryByText('Legacy a')).not.toBeInTheDocument();
+      expect(screen.getByText('Legacy b')).toBeInTheDocument();
+
+      first.unmount();
+      renderCard();
+      expect(screen.queryByText('Legacy a')).not.toBeInTheDocument();
+      expect(screen.getByText('Legacy b')).toBeInTheDocument();
+    });
+
+    it('shows the entry again when newer details are gathered, or more of them', async () => {
+      state.legacies = [entry('a', ['Aunt Rose'])];
+      renderCard();
+      await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
+      cleanup();
+
+      state.legacies = [entry('a', ['Uncle Bo', 'Aunt Rose'], { newestAt: '2026-11-25T00:00:00Z' })];
+      renderCard();
+      expect(screen.getByText('Legacy a')).toBeInTheDocument();
+      // Put away again at that time with two waiting, then a third arrives.
+      await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
+      cleanup();
+
+      state.legacies = [entry('a', ['Aunt Rose'], { newestAt: '2026-11-25T00:00:00Z', count: 3 })];
+      renderCard();
+      expect(screen.getByText('Legacy a')).toBeInTheDocument();
+    });
+
+    it('hides the card when the only entry is put away', async () => {
+      state.legacies = [entry('a', ['Aunt Rose'])];
+      const { container } = renderCard();
+      await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    it('counts only the entries still showing when deciding on "Show more"', async () => {
+      state.legacies = ['a', 'b', 'c', 'd'].map((id) => entry(id, ['Aunt Rose']));
+      renderCard();
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
+      // Three left: the fourth has moved up and nothing more is offered.
+      expect(screen.getAllByRole('listitem')).toHaveLength(3);
+      expect(screen.getByText('Legacy d')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    });
+
+    it('keeps keyboard focus in the card when an entry is put away', async () => {
+      state.legacies = [entry('a', ['Aunt Rose']), entry('b', ['Uncle Bo'])];
+      renderCard();
+      await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
+      expect(screen.getByRole('heading', { name: 'Gathered from stories' })).toHaveFocus();
+    });
+
+    it('asks nothing of the server and leaves the details alone', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      state.legacies = [entry('a', ['Aunt Rose']), entry('b', ['Uncle Bo'])];
+      renderCard();
+      await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
+      expect(fetchSpy).not.toHaveBeenCalled();
+      // The other entry, and the card's own words, are as they were.
+      expect(screen.getByRole('link', { name: 'Take a look at Legacy b' })).toBeInTheDocument();
+      expect(screen.getByText(/Uncle Bo/)).toBeInTheDocument();
+      fetchSpy.mockRestore();
+    });
+
+    it('labels each control with its legacy and adds no number', () => {
+      state.legacies = [entry('a', ['Aunt Rose'], { count: 9 })];
+      const { container } = renderCard();
+      expect(screen.getByRole('button', { name: 'Not now for Legacy a' })).toHaveTextContent('Not now');
+      expect(container.textContent).not.toMatch(/\d/);
+    });
   });
 });
