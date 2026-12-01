@@ -14,6 +14,7 @@ Every operation has an explicit `operationId`, which is also the name a generate
 | operationId | Method and path (after `/api/world/v1/legacies/{legacy_id}`) | Purpose |
 |---|---|---|
 | `getWorld` | `GET /world` | Snapshot, conditional request or incremental sync |
+| `getWaiting` | `GET /waiting` | What is waiting for the caller to look at: a count and a few names (reviewers only) |
 | `streamEvents` | `GET /events` | Server-Sent Events: tells a member that their view changed |
 | `listNodes` | `GET /nodes` | Paged list of gathered entities (first-slice endpoint) |
 | `getNode` | `GET /nodes/{node_id}` | One entity with its claims |
@@ -80,6 +81,24 @@ Applying a delta:
 ### Cursors
 
 A cursor is encrypted with a key derived from the session secret and carries the legacy, the user, the log version and the `include` setting. A client cannot read a counter out of it, and rotating the session secret invalidates every cursor (each client then pays for one full snapshot). Treat it as an opaque string of at most 1024 characters.
+
+## What is waiting
+
+`GET /waiting` tells an app, in a few hundred bytes, whether anything in one legacy is waiting for the caller, so it can invite the member without downloading the legacy's whole world. Today it reports one kind of thing: gathered details no one has reviewed.
+
+A detail is **waiting** when it is a person, place, event or other entity of the legacy (not the legacy's own subject) whose identity claim the caller can see and that is still `proposed`. These are the details the legacy page labels "Suggested" and offers "Looks right" and "Not right" on. A detail that any member has confirmed or marked not right is no longer waiting.
+
+| Field | Contents |
+|---|---|
+| `viewer` | `role` and `can_review`, as in the snapshot |
+| `details.count` | How many details are waiting |
+| `details.newest_at` | When the newest waiting detail was gathered; null when none |
+| `details.sample` | Up to three waiting details (`id`, `type`, `name`), most recently gathered first, then by name |
+
+- **Only reviewers are told anything.** For a member who cannot review (`admirer`, or `can_review: false`) the count is zero and the sample is empty. Members below `advocate` cannot see proposed claims at all, so nothing is disclosed.
+- **Same visibility as the snapshot.** The read is built from the helpers the snapshot uses, so for the same caller its count equals the non-subject entities with a `proposed` identity claim in the snapshot, and every name is one of them. A change the caller cannot see (another member's personal story, someone else's draft) does not alter the answer.
+- **Read-only.** The read writes nothing and notes no change, so a sync cursor and an open event stream are unaffected by asking.
+- The response carries `Cache-Control: private, no-cache`. There is no `ETag` and no cursor; ask again when you need a fresh answer.
 
 ## Events
 
