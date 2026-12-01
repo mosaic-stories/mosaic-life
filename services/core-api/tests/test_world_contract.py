@@ -27,6 +27,7 @@ WORLD_PREFIX = "/api/world/v1"
 # (operation id, HTTP method, path relative to /api/world/v1/legacies/{legacy_id})
 WORLD_OPERATIONS: list[tuple[str, str, str]] = [
     ("getWorld", "GET", "/world"),
+    ("getWaiting", "GET", "/waiting"),
     ("streamEvents", "GET", "/events"),
     ("listNodes", "GET", "/nodes"),
     ("getNode", "GET", f"/nodes/{uuid4()}"),

@@ -965,6 +965,91 @@
         ],
         "title": "WorldViewer",
         "type": "object"
+      },
+      "WorldWaiting": {
+        "description": "What waits for the caller in one legacy (experimental).",
+        "properties": {
+          "details": {
+            "$ref": "#/components/schemas/WorldWaitingDetails"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/WorldViewer"
+          }
+        },
+        "required": [
+          "viewer",
+          "details"
+        ],
+        "title": "WorldWaiting",
+        "type": "object"
+      },
+      "WorldWaitingDetail": {
+        "description": "A gathered detail no member has reviewed yet.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "person",
+              "place",
+              "event",
+              "object"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name"
+        ],
+        "title": "WorldWaitingDetail",
+        "type": "object"
+      },
+      "WorldWaitingDetails": {
+        "properties": {
+          "count": {
+            "description": "Details whose identity claim is still `proposed` for the caller.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "newest_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the newest waiting detail was gathered; null when none.",
+            "title": "Newest At"
+          },
+          "sample": {
+            "description": "Up to three waiting details, most recently gathered first, then by name.",
+            "items": {
+              "$ref": "#/components/schemas/WorldWaitingDetail"
+            },
+            "maxItems": 3,
+            "title": "Sample",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "sample"
+        ],
+        "title": "WorldWaitingDetails",
+        "type": "object"
       }
     }
   },
@@ -2116,6 +2201,58 @@
         "summary": "Get one gathered detail (experimental)",
         "tags": [
           "world-knowledge",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/waiting": {
+      "get": {
+        "description": "**Experimental.** What waits for the caller in one legacy, without downloading its world. A detail is waiting when it is an entity other than the legacy's subject whose identity claim the caller can see and is still `proposed`: the details the legacy page labels as suggested. `details.count` is how many are waiting, `details.newest_at` is when the newest was gathered, and `details.sample` names up to three of them, most recently gathered first, then by name. Only reviewers are told anything: for other members `viewer.can_review` is false, the count is zero and the sample is empty. Members only. Read-only: it notes no change, so sync and event streams are unaffected. Carries `Cache-Control: private, no-cache`.",
+        "operationId": "getWaiting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldWaiting"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read what is waiting in a legacy (experimental)",
+        "tags": [
+          "world-waiting",
           "experimental"
         ],
         "x-experimental": true
