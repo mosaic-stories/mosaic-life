@@ -1,14 +1,16 @@
 // Overview: where gathered details are waiting for the member to look at.
 // Renders nothing while loading, on failure and when nothing is waiting, so
 // the rest of Overview never waits on it. Names only, never a number.
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { legacyDetailsPath } from '@/lib/navigation';
 import { rewriteBackendUrlForDev } from '@/lib/url';
+import { useAuth } from '@/contexts/AuthContext';
 import type { Legacy } from '@/features/legacy/api/legacies';
 import { useWaiting, type WaitingItem, type WaitingLegacy } from '../hooks/useWaiting';
+import { isPutAway, putAway, type WaitingSeen } from '../hooks/putAway';
 
 const FIRST_LEGACIES = 3;
 
@@ -35,8 +37,16 @@ function viewItem(legacyId: string, item: WaitingItem): ItemView | null {
   }
 }
 
+/** What the member is looking at for a legacy, as remembered by "Not now". */
+function seenOf(legacy: WaitingLegacy): WaitingSeen {
+  return {
+    newestAt: legacy.newestAt,
+    count: legacy.items.reduce((total, item) => total + item.count, 0),
+  };
+}
+
 /** One legacy: its picture, then one line per kind of waiting item. */
-function Entry({ legacy }: { legacy: WaitingLegacy }) {
+function Entry({ legacy, onNotNow }: { legacy: WaitingLegacy; onNotNow: () => void }) {
   const views = legacy.items.flatMap((item) => {
     const view = viewItem(legacy.legacyId, item);
     return view ? [{ kind: item.kind, ...view }] : [];
@@ -67,13 +77,24 @@ function Entry({ legacy }: { legacy: WaitingLegacy }) {
             <p className="min-w-0 flex-1 break-words text-sm text-neutral-700">
               <span className="font-medium text-neutral-900">{legacy.name}</span>: {view.text}
             </p>
-            <Link
-              to={view.href}
-              aria-label={`Take a look at ${legacy.name}`}
-              className="shrink-0 text-sm font-medium text-theme-primary hover:underline"
-            >
-              Take a look
-            </Link>
+            <div className="flex shrink-0 items-center gap-3">
+              <Link
+                to={view.href}
+                aria-label={`Take a look at ${legacy.name}`}
+                className="text-sm font-medium text-theme-primary hover:underline"
+              >
+                Take a look
+              </Link>
+              {/* Hides this entry on this device; nothing changes on the server. */}
+              <button
+                type="button"
+                onClick={onNotNow}
+                aria-label={`Not now for ${legacy.name}`}
+                className="text-sm text-neutral-500 hover:text-neutral-700 hover:underline"
+              >
+                Not now
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -84,9 +105,27 @@ function Entry({ legacy }: { legacy: WaitingLegacy }) {
 export default function WaitingCard({ legacies }: { legacies: Legacy[] | undefined }) {
   const headingId = useId();
   const [showAll, setShowAll] = useState(false);
-  const { legacies: waiting, isLoading } = useWaiting(legacies);
+  const { user } = useAuth();
+  const userId = user?.id ?? '';
+  // Putting an entry away is remembered by putAway; this counter only redraws.
+  const [putAwayCount, redraw] = useState(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const { legacies: allWaiting, isLoading } = useWaiting(legacies);
 
-  if (isLoading || waiting.length === 0) return null;
+  // The "Not now" button just chosen is gone, so keep keyboard focus in the
+  // card (its heading) rather than letting it fall back to the page start.
+  useEffect(() => {
+    if (putAwayCount > 0) headingRef.current?.focus();
+  }, [putAwayCount]);
+
+  if (isLoading) return null;
+  const waiting = allWaiting.filter((legacy) => !isPutAway(userId, legacy.legacyId, seenOf(legacy)));
+  if (waiting.length === 0) return null;
+
+  const notNow = (legacy: WaitingLegacy) => {
+    putAway(userId, legacy.legacyId, seenOf(legacy));
+    redraw((n) => n + 1);
+  };
 
   const shown = showAll ? waiting : waiting.slice(0, FIRST_LEGACIES);
 
@@ -94,7 +133,12 @@ export default function WaitingCard({ legacies }: { legacies: Legacy[] | undefin
     <section aria-labelledby={headingId}>
       <Card className="gap-4 border-neutral-200 p-6">
         <div>
-          <h2 id={headingId} className="font-serif text-lg font-medium tracking-tight">
+          <h2
+            id={headingId}
+            ref={headingRef}
+            tabIndex={-1}
+            className="font-serif text-lg font-medium tracking-tight focus:outline-none"
+          >
             Gathered from stories
           </h2>
           <p className="mt-1 text-sm text-neutral-600">
@@ -103,7 +147,7 @@ export default function WaitingCard({ legacies }: { legacies: Legacy[] | undefin
         </div>
         <ul className="space-y-4">
           {shown.map((legacy) => (
-            <Entry key={legacy.legacyId} legacy={legacy} />
+            <Entry key={legacy.legacyId} legacy={legacy} onNotNow={() => notNow(legacy)} />
           ))}
         </ul>
         {!showAll && waiting.length > FIRST_LEGACIES && (
