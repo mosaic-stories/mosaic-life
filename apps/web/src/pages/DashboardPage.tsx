@@ -6,6 +6,7 @@ import { useLegacies } from '@/features/legacy/hooks/useLegacies';
 import ContextualGreeting from '@/components/dashboard/ContextualGreeting';
 import LegacyCard from '@/components/legacy/LegacyCard';
 import StoryPromptCard from '@/features/story-prompts/components/StoryPromptCard';
+import WaitingCard from '@/features/knowledge/components/WaitingCard';
 import RecentStoriesList from '@/components/dashboard/RecentStoriesList';
 import QuickActions from '@/components/dashboard/QuickActions';
 import SidebarActivity from '@/components/dashboard/SidebarActivity';
@@ -27,6 +28,7 @@ export default function DashboardPage() {
           {/* LEFT COLUMN */}
           <div className="min-w-0 space-y-8">
             <StoryPromptCard />
+            <WaitingCard legacies={myLegacies} />
 
             {/* My Legacies */}
             <section>
