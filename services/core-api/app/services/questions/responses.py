@@ -14,6 +14,8 @@ from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...models.question_response import (
@@ -49,25 +51,40 @@ async def upsert_response(
     reply sets ``story_id`` and ``conversation_id`` to what it carries.
     """
     moment = now if now is not None else datetime.now(timezone.utc)
-    row = await db.get(QuestionResponse, (user_id, legacy_id, question_key))
-    if row is None:
-        row = QuestionResponse(
-            user_id=user_id,
-            legacy_id=legacy_id,
-            question_key=question_key,
-            response=response,
-            story_id=story_id,
-            conversation_id=conversation_id,
-            created_at=moment,
-            updated_at=moment,
+    values = {
+        "user_id": user_id,
+        "legacy_id": legacy_id,
+        "question_key": question_key,
+        "response": response,
+        "story_id": story_id,
+        "conversation_id": conversation_id,
+        "created_at": moment,
+        "updated_at": moment,
+    }
+    # One native upsert, so two devices replying first at the same moment both
+    # succeed and the later write wins, instead of one hitting the primary key.
+    insert_fn = (
+        pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    )
+    stmt = insert_fn(QuestionResponse).values(**values)
+    await db.execute(
+        stmt.on_conflict_do_update(
+            index_elements=["user_id", "legacy_id", "question_key"],
+            set_={
+                "response": response,
+                "story_id": story_id,
+                "conversation_id": conversation_id,
+                "updated_at": moment,
+            },
         )
-        db.add(row)
-    else:
-        row.response = response
-        row.story_id = story_id
-        row.conversation_id = conversation_id
-        row.updated_at = moment
-    await db.flush()
+    )
+    row = await db.get(
+        QuestionResponse,
+        (user_id, legacy_id, question_key),
+        populate_existing=True,
+    )
+    if row is None:  # pragma: no cover - the upsert above just wrote it
+        raise RuntimeError("question response missing after upsert")
     return row
 
 
