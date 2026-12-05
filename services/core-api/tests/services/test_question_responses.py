@@ -53,6 +53,36 @@ class TestUpsert:
         assert rows[0].updated_at.replace(tzinfo=timezone.utc) == later
         assert rows[0].created_at.replace(tzinfo=timezone.utc) == T0
 
+    async def test_a_row_written_by_another_device_is_replaced_not_duplicated(
+        self, db_session: AsyncSession, test_user: User, test_legacy: Legacy
+    ) -> None:
+        """The other device's insert landed first; this reply must still win."""
+        await db_session.execute(
+            QuestionResponse.__table__.insert().values(
+                user_id=test_user.id,
+                legacy_id=test_legacy.id,
+                question_key="k1",
+                response="put_away",
+                created_at=T0,
+                updated_at=T0,
+            )
+        )
+        later = T0 + timedelta(minutes=1)
+        row = await upsert_response(
+            db_session,
+            user_id=test_user.id,
+            legacy_id=test_legacy.id,
+            question_key="k1",
+            response="answered",
+            now=later,
+        )
+        await db_session.commit()
+
+        assert row.response == "answered"
+        rows = (await db_session.execute(select(QuestionResponse))).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].response == "answered"
+
     async def test_updates_story_and_conversation_references(
         self,
         db_session: AsyncSession,
