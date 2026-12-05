@@ -117,7 +117,10 @@ test.describe('Overview: gathered details', () => {
     await page.goto('/my/overview');
 
     await card(page).getByRole('link', { name: `Take a look at ${LEGACY_NAME}` }).click();
-    await expect(page).toHaveURL(new RegExp(`/legacy/${LEGACY_ID}\\?tab=details$`));
+    // The link names the waiting details so the section can reveal them.
+    await expect(page).toHaveURL(
+      new RegExp(`/legacy/${LEGACY_ID}\\?tab=details&waiting=node-2%2Cnode-3$`),
+    );
     // Confirmed first, at the top.
     await expect(page.getByRole('region', { name: 'Confirmed' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Confirmed' }).getByRole('heading', { name: 'Mill Street' })).toBeVisible();
