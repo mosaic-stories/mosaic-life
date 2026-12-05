@@ -85,7 +85,7 @@
     "zustand": "^5.0.11"
   },
   "devDependencies": {
-    "@playwright/test": "^1.58.2",
+    "@playwright/test": "^1.65.2",
     "@storybook/addon-a11y": "^10.6.10",
     "@storybook/addon-docs": "^10.6.10",
     "@storybook/addon-themes": "^10.6.10",
