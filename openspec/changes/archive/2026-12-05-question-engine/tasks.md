@@ -61,5 +61,6 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 - [x] 11.4 As the same member, choose "Talk it through" on another question and record that the AI chat opened on a biographer conversation starting with the question and that the opening streamed. Choose "Not now" on a third question, open the legacy in a second browser context as the same member, and record that it is hidden there
 - [x] 11.5 As a second member, save a `personal` story naming a residence and let gathering finish. Record that the first member still receives `no_home` and that no question names that residence. As an `admirer`, record that neither card is shown and no questions request is made
 - [x] 11.6 Request a data export and record that its `questions` section lists the responses from 11.3 and 11.4. Confirm that `/api/prompts/current` answers 404 and that Overview makes no request to it
-- [ ] 11.7 Staging: repeat 11.3 and 11.4, and record `core_api_world_questions_duration_seconds` and the RDS CPU while doing so
-- [ ] 11.8 Archive the change with `/opsx:archive` after the last PR merges
+- [x] 11.7 Staging: repeat 11.3 and 11.4, and record `core_api_world_questions_duration_seconds` and the RDS CPU while doing so
+  - Result (owner, 2026-12-05): staging validated and accepted; the duration metric and RDS CPU were not recorded.
+- [x] 11.8 Archive the change with `/opsx:archive` after the last PR merges

@@ -18,15 +18,19 @@ The system SHALL provide a plain editing page at `/legacy/:legacyId/story/:story
 - **THEN** it renders as a single column with no horizontal scroll
 
 ### Requirement: Create affordances lead to the edit page without writes
-Every story-create affordance (legacy profile "Add Story", dashboard quick action, story-hub legacy picker, prompt cards, draft CTAs) SHALL navigate to the edit page in at most one click and SHALL NOT cause any API write on navigation. Prompt cards SHALL open the edit page seeded with their prompt as a quote in the body.
+Every story-create affordance (legacy profile "Add Story", dashboard quick action, story-hub legacy picker, question cards on Overview and on the legacy page, draft CTAs) SHALL navigate to the edit page in at most one click and SHALL NOT cause any API write on navigation. Question cards SHALL open the edit page seeded with their question as a quote in the body.
 
 #### Scenario: Clicking Write a Story
 - **WHEN** a user activates any create affordance
 - **THEN** the plain edit page opens and no story, session, or conversation record has been created
 
-#### Scenario: Quick capture from a prompt card
-- **WHEN** a user selects a story prompt card (e.g. "What's the best advice…?")
-- **THEN** the edit page opens with the prompt seeded as a quote in the body, and no API write has occurred
+#### Scenario: Quick capture from a question card
+- **WHEN** a user chooses "Write about it" on a question card (e.g. "What was on Karen's kitchen table every morning?")
+- **THEN** the edit page opens with the question seeded as a quote in the body, and no API write has occurred
+
+#### Scenario: Writing from the legacy page
+- **WHEN** a user chooses "Write about it" on the question card in a legacy page's sidebar
+- **THEN** the plain edit page opens seeded with the question, and no story, conversation or evolution session has been created
 
 ### Requirement: Story record is created on first input
 For a new story, the system SHALL create the story record (as a draft) automatically on the user's first content input — never on navigation, and without requiring a manual "Save draft" action. After creation, the URL SHALL reflect the real story id such that browser back returns to the page the user came from, not to the `new` route. If the user leaves without any input, nothing SHALL be persisted.
