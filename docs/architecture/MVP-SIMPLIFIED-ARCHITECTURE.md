@@ -98,7 +98,7 @@ These features are **deferred** until we have proven user demand. See [Migration
 - Built-in data validation (Pydantic)
 - Fast performance (~20k req/sec with Uvicorn)
 
-**Runtime**: Python 3.12
+**Runtime**: Python 3.15.2
 - Modern language features
 - Type hints for safety
 - Excellent library ecosystem
@@ -1029,7 +1029,7 @@ test('create legacy and write story', async ({ page }) => {
 
 **Prerequisites**:
 - Docker Desktop
-- Python 3.12+
+- Python 3.15.2
 - nvm with Node.js 26.14.0 active from the repo root
 - pnpm 9+
 
