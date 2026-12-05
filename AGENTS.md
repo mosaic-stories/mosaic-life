@@ -120,6 +120,12 @@ python -m pytest
 python -m app.main
 ```
 
+**Python exception syntax:** Always use a parenthesized exception tuple for multiple
+exception types, for example `except (ValueError, AttributeError, TypeError):`.
+Do not use PEP 758 comma-separated exception syntax such as
+`except ValueError, AttributeError, TypeError:`; parenthesized tuples remain
+clear across supported runtimes and prevent reviewer/build ambiguity.
+
 ### Production Deployment: ECS release workflow + CDK
 
 Production runs on ECS Fargate (moved from EKS on 2026-11-28; see [infra/LEAN-RUNTIME.md](infra/LEAN-RUNTIME.md)). Production changes flow through the repository:

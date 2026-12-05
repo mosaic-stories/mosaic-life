@@ -81,9 +81,11 @@
 * **Stylelint** only if CSS modules are used (prefer Tailwind/Tokens for styling).
 
 ### 3.3 Python
-
 * **Black** for formatting, **Ruff** for linting (includes import sorting) and simple checks.
 * **MyPy** with strict settings on services and SDKs.
+* Use parenthesized exception tuples for multiple exception types:
+  `except (ValueError, AttributeError, TypeError):`. Do not use PEP 758
+  comma-separated exception syntax.
 
 ---
 

@@ -193,7 +193,7 @@ def parse_summary_response(raw: str) -> SummarizeExtractResponse | None:
     """
     try:
         data = json_mod.loads(raw)
-    except json_mod.JSONDecodeError, TypeError:
+    except (json_mod.JSONDecodeError, TypeError):  # fmt: skip
         logger.warning("memory.parse_summary.malformed_json")
         return None
 
