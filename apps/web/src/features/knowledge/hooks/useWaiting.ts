@@ -79,7 +79,7 @@ export function useWaiting(legacies: Legacy[] | undefined): UseWaiting {
 
   const entries: WaitingLegacy[] = [];
   asked.forEach((legacy, i) => {
-    const answer = results[i]?.data;
+    const answer = results[i]?.isError ? undefined : results[i]?.data;
     const entry = answer && toEntry(legacy, answer);
     if (entry) entries.push(entry);
   });

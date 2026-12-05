@@ -150,13 +150,14 @@ export default function WaitingCard({ legacies }: { legacies: Legacy[] | undefin
             <Entry key={legacy.legacyId} legacy={legacy} onNotNow={() => notNow(legacy)} />
           ))}
         </ul>
-        {!showAll && waiting.length > FIRST_LEGACIES && (
+        {waiting.length > FIRST_LEGACIES && (
           <button
             type="button"
-            onClick={() => setShowAll(true)}
+            aria-expanded={showAll}
+            onClick={() => setShowAll((expanded) => !expanded)}
             className="self-start text-sm font-medium text-theme-primary hover:underline"
           >
-            Show more
+            {showAll ? 'Show fewer' : 'Show more'}
           </button>
         )}
       </Card>
