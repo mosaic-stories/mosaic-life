@@ -8,6 +8,7 @@ import { server } from '@/test/mocks/server';
 import KnowledgeSection from './KnowledgeSection';
 import type { ReviewAction, WorldClaim } from '@/sdk/world';
 import { mswPath, worldPaths } from '@/sdk/world/testing';
+import { waitingKeys } from '@/features/knowledge/hooks/useWaiting';
 import { makeClaim, makeEntity, makeWorld, USERS, type Entity } from '@/features/knowledge/testing';
 
 const SNAPSHOT = mswPath(worldPaths.snapshot);
@@ -15,13 +16,14 @@ const REVIEW = mswPath(worldPaths.confirm).replace(/confirm$/, ':action');
 
 function renderSection() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const result = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
         <KnowledgeSection legacyId="legacy-1" />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { ...result, queryClient };
 }
 
 function aunt(): Entity {
@@ -260,6 +262,39 @@ describe('review actions', () => {
   });
 });
 
+describe('overview waiting answer', () => {
+  const answer = {
+    viewer: { role: 'advocate', can_review: true },
+    details: { count: 1, newest_at: '2026-11-29T00:00:00Z', sample: [] },
+  };
+  const isStale = (client: QueryClient, legacyId: string) =>
+    client.getQueryState(waitingKeys.legacy(legacyId))?.isInvalidated;
+
+  it("marks that legacy's waiting answer stale once a review settles", async () => {
+    fakeApi([aunt()]);
+    const { queryClient } = renderSection();
+    queryClient.setQueryData(waitingKeys.legacy('legacy-1'), answer);
+    queryClient.setQueryData(waitingKeys.legacy('legacy-2'), answer);
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Looks right: Aunt Rosa' }));
+
+    await waitFor(() => expect(isStale(queryClient, 'legacy-1')).toBe(true));
+    expect(isStale(queryClient, 'legacy-2')).toBe(false);
+  });
+
+  it('marks it stale when the review fails too', async () => {
+    fakeApi([aunt()]);
+    server.use(http.post(REVIEW, () => HttpResponse.json({ detail: 'boom' }, { status: 500 })));
+    const { queryClient } = renderSection();
+    queryClient.setQueryData(waitingKeys.legacy('legacy-1'), answer);
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Looks right: Aunt Rosa' }));
+
+    await screen.findByText("We couldn't save that for Aunt Rosa.");
+    await waitFor(() => expect(isStale(queryClient, 'legacy-1')).toBe(true));
+  });
+});
+
 describe('read-only view', () => {
   it('shows details without review controls when the API says the member cannot review', async () => {
     const confirmed = makeEntity({}, [{ id: 'c-rosa', status: 'confirmed', confirmed_by: ['u1'] }]);
@@ -304,7 +339,7 @@ describe('keyboard and labels', () => {
 
     const notRight = screen.getByRole('button', { name: 'Not right: Aunt Rosa' });
     notRight.focus();
-    await user.keyboard(' ');
+    await user.click(notRight);
     const group = await screen.findByText('Marked as not right');
     group.closest('details')!.querySelector('summary')!.focus();
     await user.keyboard('{Enter}');

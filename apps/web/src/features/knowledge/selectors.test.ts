@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { WorldState } from '@/sdk/world';
 import { makeEntity, makeWorld, type Entity, type WorldOptions } from './testing';
-import { selectDetails } from './selectors';
+import { selectDetails, splitDetails } from './selectors';
 
 function stateOf(entities: Entity[], options: WorldOptions = {}): WorldState {
   const { mode: _mode, present: _present, ...rest } = makeWorld(entities, options);
@@ -69,5 +69,45 @@ describe('selectDetails', () => {
     const admirer = selectDetails(stateOf([marked], { canReview: false }));
     expect(admirer.canReview).toBe(false);
     expect(admirer.notRight).toEqual([]);
+  });
+});
+
+describe('splitDetails', () => {
+  const named = (id: string, name: string, status: 'proposed' | 'confirmed') =>
+    makeEntity({ id: `n-${id}`, name }, [{ id: `c-${id}`, status }]);
+
+  it('puts confirmed details in one part and the rest in the other, each by name', () => {
+    const { main } = selectDetails(
+      stateOf([
+        named('1', 'Zed', 'confirmed'),
+        named('2', 'Mia', 'proposed'),
+        named('3', 'Abe', 'confirmed'),
+        named('4', 'Cy', 'proposed'),
+      ]),
+    );
+    const { confirmed, suggested } = splitDetails(main);
+    expect(confirmed.map((d) => d.name)).toEqual(['Abe', 'Zed']);
+    expect(suggested.map((d) => d.name)).toEqual(['Cy', 'Mia']);
+  });
+
+  it('leaves a part empty when every detail is in the other', () => {
+    const allConfirmed = splitDetails(
+      selectDetails(stateOf([named('1', 'Abe', 'confirmed')])).main,
+    );
+    expect(allConfirmed.suggested).toEqual([]);
+    const noneConfirmed = splitDetails(
+      selectDetails(stateOf([named('1', 'Abe', 'proposed')])).main,
+    );
+    expect(noneConfirmed.confirmed).toEqual([]);
+    expect(splitDetails([])).toEqual({ confirmed: [], suggested: [] });
+  });
+
+  it('keeps details marked not right out of both parts', () => {
+    const marked = makeEntity({ id: 'n-m', name: 'Marked' }, [
+      { id: 'c-m', status: 'disputed', my_mark: 'dispute' },
+    ]);
+    const { main } = selectDetails(stateOf([marked, named('1', 'Abe', 'proposed')]));
+    const { confirmed, suggested } = splitDetails(main);
+    expect([...confirmed, ...suggested].map((d) => d.name)).toEqual(['Abe']);
   });
 });

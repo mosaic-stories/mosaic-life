@@ -1,10 +1,15 @@
 # Spec 03: Navigation & IA — Honest Surfaces
 
-**Status:** SEED — awaiting owner second pass
+**Status:** PARTLY DONE — owner decisions for Q1, Q2 and Q5 recorded 2026-11-29; mock-surface gating shipped as OpenSpec change [`remove-mock-surfaces`](../../../../openspec/changes/archive/2026-11-29-remove-mock-surfaces/proposal.md) (archived; living spec [`app-navigation`](../../../../openspec/specs/app-navigation/spec.md)). Q3 and Q4 still await the owner. See Progress below.
 **Priority:** P0 for mock-surface gating; P1 for the rest
 **Evidence:** [`../00-review-summary.md`](../00-review-summary.md) §C · screenshots `03-community.jpg`, `15-my-conversations.jpg`, `12-my-legacies.jpg`
 **Depends on:** nothing (independent of specs 01/02)
 **Blocks:** nothing
+
+## Progress
+
+- **Done 2026-11-29** (`remove-mock-surfaces`): problem items 1 (Community deleted), 2 (Explore removed rather than wired, per Q2), 3 (the mock gallery is now a redirect to the legacy's Media section) and the Personal part of item 6. This covers PR 1 of the breakdown below and supersedes PR 2. From item 5, only the footer's Community and Explore Legacies links were removed.
+- **Still open:** item 4 (Conversations / Connections), the rest of item 5 (in-app footer, dead social icons, hardcoded year), the hub-control part of item 6, and questions Q3 and Q4.
 
 ## Context capsule
 
@@ -53,26 +58,26 @@ For a product asking families to trust it with memories, a fake button is worse 
 ## Open questions (owner second pass)
 
 1. **Community disposition.** Remove entirely (delete code), hide behind a flag, or replace the page with an honest "coming soon" waitlist card kept out of primary nav?
-   → Decision:
+   → Decision: Remove entirely and delete the code (2026-11-29).
 2. **Explore scope.** Which tabs ship: Legacies only? Legacies + People? All four (requires backend endpoints for public stories/media)?
-   → Decision:
+   → Decision: None for the MVP. The Explore section is removed; the public home page keeps its Explore Legacies grid (2026-11-29).
 3. **AI conversations placement.** (a) Own sidebar item "AI Conversations", (b) folded into each legacy/story context with no global list, or (c) keep a global list but under Stories?
    → Decision:
 4. **In-app footer.** One-line version or none?
    → Decision:
 5. **Explore for signed-out visitors.** Explore routes are currently public. Keep public (good for SEO/discovery) or gate behind auth?
-   → Decision:
+   → Decision: Moot while the Explore section is removed (2026-11-29).
 
 ## Acceptance criteria
 
-- [ ] No route reachable from primary navigation renders mock data or non-functional primary actions.
-- [ ] Signed-out visitors never see personalized fabrications ("My Communities (4)").
+- [x] No route reachable from primary navigation renders mock data or non-functional primary actions. *(The surfaces this review listed, Community, Explore, Personal and the gallery, are gone.)*
+- [x] Signed-out visitors never see personalized fabrications ("My Communities (4)").
 - [ ] Sidebar/nav labels are identical to the page titles they open.
 - [ ] Human connections and AI persona chats do not share a tab bar.
 - [ ] Authenticated pages show no marketing footer; no dead links/buttons anywhere in header or footer.
 - [ ] A user with one legacy sees their legacy card and a primary action — no search/sort/filter chrome.
-- [ ] `/legacy/:id/gallery` no longer exists; media is reachable only via the legacy Media tab.
-- [ ] Old bookmarked URLs (`/community`, `/my/personal`, gallery) redirect sensibly (home or legacy page), not 404.
+- [x] `/legacy/:id/gallery` no longer exists; media is reachable only via the legacy Media tab. *(The URL remains as a redirect to that tab.)*
+- [x] Old bookmarked URLs (`/community`, `/my/personal`, gallery) redirect sensibly (home or legacy page), not 404.
 
 ## Suggested PR breakdown (<400 LOC each)
 

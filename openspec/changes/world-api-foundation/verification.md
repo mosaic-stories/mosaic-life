@@ -34,3 +34,35 @@
   - one `personal` story by `hewjoe`.
 - Their stub knowledge remains (qualifier text "stub").
 - There are `web` app-state documents for both users.
+
+## Staging (task 18.8), 2026-11-29
+
+### Deploy
+
+- PR #178 merged as `61fdb3a`. The release job registered `mosaic-staging-core-api:31` with the new image `staging-61fdb3a`. About 90 s later, the CDK deploy triggered by the same merge registered `:32` with the previous image `staging-ca67490`. It had read `/mosaiclife/staging/image-tag` before the release job updated it, so staging ran the old app code on the new schema.
+- Commit `750b394` set `WORLD_EVENTS_ENABLED: "true"` for staging. Its CDK deploy finished before the release job, so `:34` came up with `staging-750b394` and the flag on.
+- **The same race will happen on any merge to `main` that touches `infra/cdk`. Fix it before 18.9.**
+
+### Check
+
+- One member (the owner's Google account) used two tabs on stage.mosaiclife.me, from 19:04 to 19:30 UTC. Server-side evidence comes from `/mosaic/staging/core-api` and CloudWatch.
+- **Confirmations:** seven "Looks right" marks, between 19:14:45 and 19:15:07. Each committed its claim with `world.changes.appended` (versions 2–8). The open stream sent 7 events and closed `disconnected` after 102 s. The owner saw each mark reflected in the other tab.
+- **Story to screen:**
+  - The story was created at 19:16:20. Its first extraction (19:16:22) found nothing, because the content was typed afterwards.
+  - Autosaves while the title was being typed (19:16:42–19:17:10) each recorded `story.updated`. Later content-only autosaves recorded nothing.
+  - The edit session closed at 19:20:44.6, and Bedrock extraction finished at 19:20:49.1: 4 people, 3 places, 3 events, 11 claims and 7 entities created. `claim.proposed` and `node.created` were appended in the same transaction (19:20:49.16).
+  - The stream open since 19:20:48 sent 11 events, and the owner saw the details appear in the other tab without a reload.
+- **Evolve accept:** accepting an Evolve draft at 19:21:51 appended `story.updated`, `claim.updated` and `node.updated` (the fan-out). Re-extraction at 19:21:56 appended `claim.proposed`, `claim.removed`, `claim.updated`, `node.created` and `node.removed`, followed by a confirmation at 19:22:04.
+- **Tab switching:** at 19:25:08–19:25:11 there were three hide/show cycles. Each closed the stream (`disconnected`), refetched notifications on focus, synced (snapshot `not_modified`, 304) and opened a new stream (`resumed: false`, since a manual reopen can't send `Last-Event-ID`). The cycles stopped when the tab closed.
+- **Load** in 5-minute averages:
+
+  | Measure | Before | During |
+  |---|---|---|
+  | RDS `DatabaseConnections` (shared instance) | 2 | 7, steady (staging pool) |
+  | RDS CPU | 4.2–4.7% | 4.2–4.7%, maximum 5.7% |
+  | Staging core-api CPU | — | average 0.3–3.1%, peak 18% at the story save and extraction |
+
+### Not covered in staging
+
+- **Two-member scenarios:** another member's mark, and a `personal` story giving that member no event and a 304. Only one account was available, so these were verified locally only (18.2, 18.3).
+- **10-minute hold:** the longest single stream was 180 s, so neither a 10-minute hold nor the 600 s lifetime close was observed.

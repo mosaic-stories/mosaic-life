@@ -198,6 +198,14 @@ WORLD_SNAPSHOT_BYTES = Histogram(
     buckets=(1_000, 5_000, 25_000, 100_000, 250_000, 500_000, 1_000_000, 5_000_000),
 )
 
+# --- World waiting metrics ---
+
+WORLD_WAITING_DURATION = Histogram(
+    "core_api_world_waiting_duration_seconds",
+    "World waiting read latency in seconds",
+    buckets=GRAPH_LATENCY_BUCKETS,
+)
+
 # --- World app-state metrics ---
 
 WORLD_STATE_WRITES = Counter(

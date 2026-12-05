@@ -1,8 +1,10 @@
 import { createBrowserRouter, Navigate, useParams } from 'react-router-dom';
+import type { RouteObject } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 import RootLayout from './RootLayout';
 import ProtectedRoute from './ProtectedRoute';
 import PreserveSearchRedirect from './PreserveSearchRedirect';
+import LegacyGalleryRedirect from './LegacyGalleryRedirect';
 import ErrorPage from '@/components/ErrorPage';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -14,13 +16,11 @@ const StoriesPage = lazy(() => import('@/pages/StoriesPage'));
 const ConnectionsPage = lazy(() => import('@/pages/ConnectionsPage'));
 const About = lazy(() => import('@/pages/About'));
 const HowItWorks = lazy(() => import('@/pages/HowItWorks'));
-const Community = lazy(() => import('@/features/community/components/Community'));
 const LegacyProfile = lazy(() => import('@/features/legacy/components/LegacyProfile'));
 const StoryReadPage = lazy(() => import('@/features/story/components/StoryReadPage'));
 const StoryEditPage = lazy(() => import('@/features/story/components/StoryEditPage'));
 const LegacyCreation = lazy(() => import('@/features/legacy/components/LegacyCreation'));
 const LegacyEdit = lazy(() => import('@/features/legacy/components/LegacyEdit'));
-const MediaGallery = lazy(() => import('@/features/media/components/MediaGallery'));
 const InviteAcceptPage = lazy(() => import('@/features/members/components/InviteAcceptPage'));
 const NotificationHistory = lazy(() => import('@/features/notifications/components/NotificationHistory'));
 const StoryEvolution = lazy(() => import('@/features/evolve-workspace/EvolveWorkspace'));
@@ -32,15 +32,9 @@ const ProfilePage = lazy(() => import('@/features/profile/components/ProfilePage
 
 // Section layouts
 const MyMosaicLayout = lazy(() => import('./MyMosaicLayout'));
-const ExploreLayout = lazy(() => import('./ExploreLayout'));
 
 // New pages
 const MyMediaPage = lazy(() => import('@/pages/MyMediaPage'));
-const PersonalPage = lazy(() => import('@/pages/PersonalPage'));
-const ExploreLegaciesPage = lazy(() => import('@/pages/ExploreLegaciesPage'));
-const ExploreStoriesPage = lazy(() => import('@/pages/ExploreStoriesPage'));
-const ExploreMediaPage = lazy(() => import('@/pages/ExploreMediaPage'));
-const ExplorePeoplePage = lazy(() => import('@/pages/ExplorePeoplePage'));
 
 // Settings components
 const SettingsLayout = lazy(() => import('@/features/settings/components/SettingsLayout'));
@@ -83,7 +77,7 @@ function WithStoryProps({ Component }: { Component: React.ComponentType<{ legacy
   return <Component legacyId={legacyId || ''} storyId={storyId} />;
 }
 
-export const router = createBrowserRouter([
+export const routes: RouteObject[] = [
   {
     path: '/',
     element: <RootLayout />,
@@ -101,10 +95,6 @@ export const router = createBrowserRouter([
       {
         path: 'how-it-works',
         element: <LazyPage><HowItWorks /></LazyPage>,
-      },
-      {
-        path: 'community',
-        element: <LazyPage><Community /></LazyPage>,
       },
       {
         path: 'terms',
@@ -135,20 +125,6 @@ export const router = createBrowserRouter([
           { path: 'stories', element: <LazyPage><StoriesPage /></LazyPage> },
           { path: 'media', element: <LazyPage><MyMediaPage /></LazyPage> },
           { path: 'conversations', element: <LazyPage><ConnectionsPage /></LazyPage> },
-          { path: 'personal', element: <LazyPage><PersonalPage /></LazyPage> },
-        ],
-      },
-
-      // ── Explore section ──
-      {
-        path: 'explore',
-        element: <LazyPage><ExploreLayout /></LazyPage>,
-        children: [
-          { index: true, element: <Navigate to="legacies" replace /> },
-          { path: 'legacies', element: <LazyPage><ExploreLegaciesPage /></LazyPage> },
-          { path: 'stories', element: <LazyPage><ExploreStoriesPage /></LazyPage> },
-          { path: 'media', element: <LazyPage><ExploreMediaPage /></LazyPage> },
-          { path: 'people', element: <LazyPage><ExplorePeoplePage /></LazyPage> },
         ],
       },
 
@@ -228,11 +204,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'legacy/:legacyId/gallery',
-        element: (
-          <ProtectedRoute>
-            <LazyPage><WithLegacyId Component={MediaGallery} /></LazyPage>
-          </ProtectedRoute>
-        ),
+        element: <LegacyGalleryRedirect />,
       },
       {
         path: 'settings',
@@ -282,4 +254,6 @@ export const router = createBrowserRouter([
       },
     ],
   },
-]);
+];
+
+export const router = createBrowserRouter(routes);

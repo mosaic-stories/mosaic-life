@@ -1,5 +1,6 @@
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { legacyMediaPath } from '@/lib/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSocialFeed } from '@/features/activity/hooks/useActivity';
 import ActivityFeedItem from '@/features/activity/components/ActivityFeedItem';
@@ -29,7 +30,7 @@ function getActivityRoute(item: SocialFeedItem): string | null {
       const legacyId =
         item.entity?.legacy_id ??
         (item.metadata as { legacy_id?: string } | null)?.legacy_id;
-      return legacyId ? `/legacy/${legacyId}/gallery` : null;
+      return legacyId ? legacyMediaPath(legacyId) : null;
     }
     default:
       return null;

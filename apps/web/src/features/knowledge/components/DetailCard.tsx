@@ -40,7 +40,12 @@ export default function DetailCard({ node, legacyId, actions, isNew = false }: D
   const { notes, stories } = node;
 
   return (
-    <Card className="p-4" data-testid="detail-card">
+    <Card
+      id={`detail-card-${node.id}`}
+      tabIndex={-1}
+      className="p-4 focus:outline-none"
+      data-testid="detail-card"
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2">

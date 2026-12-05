@@ -6,7 +6,6 @@ import { CoreFeaturesList } from './CoreFeaturesList';
 import { UseCasesGrid } from './UseCasesGrid';
 import { AIAgentSection } from './AIAgentSection';
 import { AIPersonasSection } from './AIPersonasSection';
-import { CommunitySection } from './CommunitySection';
 import { CTASection } from './CTASection';
 
 export default function HowItWorks() {
@@ -24,7 +23,6 @@ export default function HowItWorks() {
         <UseCasesGrid />
         <AIAgentSection />
         <AIPersonasSection />
-        <CommunitySection />
         <CTASection />
       </main>
 

@@ -29,13 +29,13 @@ vi.mock('@/lib/hooks/useAuthModal', () => ({
     selector({ open: vi.fn() }),
 }));
 
-function renderWithProviders(ui: React.ReactElement) {
+function renderWithProviders(ui: React.ReactElement, initialPath = '/') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialPath]}>
         <HeaderProvider>{ui}</HeaderProvider>
       </MemoryRouter>
     </QueryClientProvider>
@@ -67,17 +67,30 @@ describe('AppHeader', () => {
 });
 
 describe('AppHeader navigation', () => {
-  it('shows section switcher when logged in (desktop)', () => {
+  it('shows the My Mosaic link when logged in (desktop)', () => {
     mockUser = { id: '1', name: 'John Doe', email: 'john@example.com' };
     renderWithProviders(<AppHeader />);
-    expect(screen.getByRole('button', { name: /my mosaic/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /explore/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /community/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /my mosaic/i })).toHaveAttribute('href', '/my/overview');
+    expect(screen.queryByRole('button', { name: /explore/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /community/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /explore|community/i })).not.toBeInTheDocument();
   });
 
-  it('does NOT show section switcher when logged out', () => {
+  it('marks My Mosaic as the current page under /my', () => {
+    mockUser = { id: '1', name: 'John Doe', email: 'john@example.com' };
+    renderWithProviders(<AppHeader />, '/my/stories');
+    expect(screen.getByRole('link', { name: /my mosaic/i })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('does not mark My Mosaic as current outside /my', () => {
+    mockUser = { id: '1', name: 'John Doe', email: 'john@example.com' };
+    renderWithProviders(<AppHeader />, '/legacy/abc');
+    expect(screen.getByRole('link', { name: /my mosaic/i })).not.toHaveAttribute('aria-current');
+  });
+
+  it('does NOT show the My Mosaic link when logged out', () => {
     mockUser = null;
     renderWithProviders(<AppHeader />);
-    expect(screen.queryByRole('button', { name: /my mosaic/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /my mosaic/i })).not.toBeInTheDocument();
   });
 });

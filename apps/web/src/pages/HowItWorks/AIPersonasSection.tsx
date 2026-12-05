@@ -12,7 +12,7 @@ export function AIPersonasSection() {
             <Users className="size-4 text-theme-primary" />
             <span className="text-sm text-theme-primary-dark">AI Personalities</span>
           </div>
-          <h2 className="text-neutral-900">Four Unique Conversation Styles</h2>
+          <h2 className="text-neutral-900">Three Unique Conversation Styles</h2>
           <p className="text-neutral-600 max-w-2xl mx-auto">
             Each AI agent can adopt different personas to match your storytelling needs. Choose the personality
             that best fits the type of story you're creating and how you want to explore it.
@@ -59,13 +59,6 @@ export function AIPersonasSection() {
                     <p className="text-xs text-neutral-600">Grief processing, personal memories, emotional stories</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-2xl">{'\u{1F916}'}</span>
-                  <div>
-                    <p className="text-sm text-neutral-900">Use The Digital Twin</p>
-                    <p className="text-xs text-neutral-600">Voice preservation, interactive legacy, ongoing connection</p>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -73,8 +66,7 @@ export function AIPersonasSection() {
           <div className="mt-6 pt-6 border-t border-neutral-200 text-center">
             <p className="text-sm text-neutral-600">
               {'\u{1F4A1}'} <strong>Pro Tip:</strong> You can switch between personas at any time during your conversation.
-              Start with The Reporter to gather facts, then switch to The Friend to explore feelings, or try
-              The Digital Twin to imagine how they would tell their own story.
+              Start with The Reporter to gather facts, then switch to The Friend to explore feelings.
             </p>
           </div>
         </Card>

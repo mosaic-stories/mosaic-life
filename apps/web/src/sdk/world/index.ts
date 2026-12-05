@@ -33,6 +33,7 @@ export {
   type ReviewAction,
   type ReviewedClaim,
 } from './review';
+export { getWaiting, type WaitingDetail, type WorldWaiting } from './waiting';
 export {
   subscribeWorldEvents,
   WORLD_EVENT_TYPES,

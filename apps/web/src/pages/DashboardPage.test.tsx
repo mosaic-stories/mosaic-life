@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { WaitingLegacy } from '@/features/knowledge/hooks/useWaiting';
 
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
@@ -46,6 +47,13 @@ vi.mock('@/features/favorites/hooks/useFavorites', () => ({
   useMyFavorites: () => ({ data: null, isLoading: false }),
 }));
 
+const waiting: { legacies: WaitingLegacy[]; isLoading: boolean } = { legacies: [], isLoading: false };
+vi.mock('@/features/knowledge/hooks/useWaiting', () => ({ useWaiting: () => waiting }));
+
+vi.mock('@/features/story-prompts/components/StoryPromptCard', () => ({
+  default: () => <div data-testid="story-prompt">Story prompt</div>,
+}));
+
 import DashboardPage from './DashboardPage';
 
 function renderPage() {
@@ -62,6 +70,11 @@ function renderPage() {
 }
 
 describe('DashboardPage', () => {
+  beforeEach(() => {
+    waiting.legacies = [];
+    waiting.isLoading = false;
+  });
+
   it('renders the contextual greeting', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-03-02T10:00:00'));
@@ -107,5 +120,39 @@ describe('DashboardPage', () => {
 
     expect(leftColumn?.className).toContain('min-w-0');
     expect(rightColumn?.className).toContain('min-w-0');
+  });
+
+  it('shows the waiting card between the story prompt and My Legacies when details are waiting', () => {
+    waiting.legacies = [
+      {
+        legacyId: 'legacy-1',
+        name: 'Rose Hewitt',
+        profileImageId: null,
+        profileImageUrl: null,
+        newestAt: '2026-11-20T00:00:00Z',
+        items: [
+          {
+            kind: 'details',
+            count: 1,
+            newestAt: '2026-11-20T00:00:00Z',
+            sample: [{ id: 'd1', type: 'person', name: 'Aunt Rose' }],
+          },
+        ],
+      },
+    ];
+    renderPage();
+
+    const card = screen.getByRole('region', { name: 'Gathered from stories' });
+    const prompt = screen.getByTestId('story-prompt');
+    const myLegacies = screen.getByRole('heading', { name: 'My Legacies' });
+    expect(prompt.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.compareDocumentPosition(myLegacies) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('renders as before when nothing is waiting', () => {
+    renderPage();
+    expect(screen.queryByRole('region', { name: 'Gathered from stories' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/gathered from stories/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'My Legacies' })).toBeInTheDocument();
   });
 });

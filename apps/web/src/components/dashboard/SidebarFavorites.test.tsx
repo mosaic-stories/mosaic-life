@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
       },
     ],
     total: 1,
-  },
+  } as { items: unknown[]; total: number },
 }));
 
 vi.mock('react-router-dom', async () => {
@@ -58,5 +58,24 @@ describe('SidebarFavorites', () => {
     renderFavorites();
     await userEvent.click(screen.getByRole('button', { name: /sunday supper/i }));
     expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-1/story/story-1');
+  });
+
+  it('opens the legacy Media section for a favorite media item', async () => {
+    mocks.favoritesData = {
+      items: [
+        {
+          id: 'favorite-2',
+          entity_type: 'media',
+          entity_id: 'media-1',
+          created_at: '2026-03-09T10:00:00Z',
+          entity: { title: 'Lake Day', legacy_id: 'legacy-5', legacy_name: 'Margaret Chen' },
+        },
+      ],
+      total: 1,
+    };
+
+    renderFavorites();
+    await userEvent.click(screen.getByRole('button', { name: /lake day/i }));
+    expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-5?tab=media');
   });
 });
