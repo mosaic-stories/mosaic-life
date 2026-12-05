@@ -55,18 +55,20 @@ export default function LegaciesPage() {
   const searchQuery = searchParams.get('search') || '';
 
   const updateSearchParams = (updates: Record<string, string | null>) => {
-    const nextParams = new URLSearchParams(searchParams);
+    setSearchParams((previous) => {
+      const nextParams = new URLSearchParams(previous);
 
-    Object.entries(updates).forEach(([key, value]) => {
-      if (!value) {
-        nextParams.delete(key);
-        return;
-      }
+      Object.entries(updates).forEach(([key, value]) => {
+        if (!value) {
+          nextParams.delete(key);
+          return;
+        }
 
-      nextParams.set(key, value);
+        nextParams.set(key, value);
+      });
+
+      return nextParams;
     });
-
-    setSearchParams(nextParams);
   };
 
   const handleTabChange = (tab: string) => {
