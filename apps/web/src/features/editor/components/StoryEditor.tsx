@@ -30,7 +30,10 @@ export default function StoryEditor({
   useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (editor && content !== (editor.storage as any).markdown.getMarkdown()) {
-      editor.commands.setContent(content);
+      // Not a member edit, so it is not reported through onChange: that would
+      // create or save a story (and record a question's answer) before anything
+      // was typed. A seeded quote differs from the editor's normalised markdown.
+      editor.commands.setContent(content, { emitUpdate: false });
     }
   }, [content, editor]);
 

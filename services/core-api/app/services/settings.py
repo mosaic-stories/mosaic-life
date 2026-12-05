@@ -20,6 +20,7 @@ from ..models.legacy_link import LegacyLink
 from ..models.legacy import Legacy, LegacyMember
 from ..models.media import Media
 from ..models.notification import Notification
+from ..models.question_response import QuestionResponse
 from ..models.story import Story
 from ..models.support_request import SupportRequest
 from ..models.user import User
@@ -475,6 +476,10 @@ async def delete_user_account(
         # App state: private documents go, shared ones stay without naming the
         # account (explicit for the same reason as the marks above).
         await db.execute(delete(AppState).where(AppState.user_id == user_id))
+        # Question responses are the member's own; they go with the account.
+        await db.execute(
+            delete(QuestionResponse).where(QuestionResponse.user_id == user_id)
+        )
         await db.execute(
             update(AppState)
             .where(AppState.updated_by_user_id == user_id)
@@ -515,6 +520,11 @@ async def delete_user_account(
         if doomed_legacy_ids:
             await db.execute(
                 delete(AppState).where(AppState.legacy_id.in_(doomed_legacy_ids))
+            )
+            await db.execute(
+                delete(QuestionResponse).where(
+                    QuestionResponse.legacy_id.in_(doomed_legacy_ids)
+                )
             )
         for story_id in story_ids:
             story_legacy_ids = (
@@ -715,6 +725,41 @@ async def _build_apps_export(db: AsyncSession, user_id: UUID) -> list[dict[str, 
     ]
 
 
+async def _build_questions_export(
+    db: AsyncSession, user_id: UUID
+) -> list[dict[str, Any]]:
+    """The member's replies to questions. The question text is not stored."""
+    rows = (
+        (
+            await db.execute(
+                select(QuestionResponse)
+                .where(QuestionResponse.user_id == user_id)
+                .order_by(
+                    QuestionResponse.legacy_id,
+                    QuestionResponse.created_at,
+                    QuestionResponse.question_key,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "question_key": row.question_key,
+            "legacy_id": str(row.legacy_id),
+            "response": row.response,
+            "story_id": str(row.story_id) if row.story_id is not None else None,
+            "conversation_id": (
+                str(row.conversation_id) if row.conversation_id is not None else None
+            ),
+            "created_at": row.created_at.isoformat(),
+            "updated_at": row.updated_at.isoformat(),
+        }
+        for row in rows
+    ]
+
+
 async def get_user_data_export(
     db: AsyncSession,
     user_id: UUID,
@@ -892,6 +937,7 @@ async def get_user_data_export(
             db, user_id, [story.id for story in stories]
         ),
         "apps": await _build_apps_export(db, user_id),
+        "questions": await _build_questions_export(db, user_id),
     }
 
     return export_data

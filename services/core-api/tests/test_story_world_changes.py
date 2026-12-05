@@ -16,14 +16,12 @@ from app.models.associations import ConversationLegacy
 from app.models.knowledge_graph import KgClaim, KgClaimEvidence, KgNode
 from app.models.legacy import Legacy
 from app.models.story import Story
-from app.models.story_prompt import StoryPrompt
 from app.models.user import User
 from app.models.world import WorldChange
 from app.schemas.associations import LegacyAssociationCreate
 from app.schemas.story import StoryCreate, StoryUpdate
 from app.services import ai as ai_service
 from app.services import story as story_service
-from app.services import story_prompts
 from app.services.world_changes import NotedChange, note_story_fanout, noted_changes
 
 pytestmark = pytest.mark.usefixtures("story_tripwire")
@@ -92,30 +90,6 @@ class TestCreate:
         expected = [("story.created", "story", story.id)]
         assert await _log(db_session, test_legacy) == expected
         assert await _log(db_session, test_legacy_2) == expected
-
-    @pytest.mark.asyncio
-    async def test_act_write_story_notes_story_created(
-        self, db_session: AsyncSession, test_user: User, test_legacy: Legacy
-    ) -> None:
-        prompt = StoryPrompt(
-            user_id=test_user.id,
-            legacy_id=test_legacy.id,
-            prompt_text="Tell me about Rose",
-            category="memory",
-        )
-        db_session.add(prompt)
-        await db_session.commit()
-
-        result = await story_prompts.act_on_prompt(
-            db_session, prompt.id, "write_story", test_user.id
-        )
-        assert noted_changes(db_session) == [
-            NotedChange(
-                test_legacy.id, "story.created", "story", UUID(str(result["story_id"]))
-            )
-        ]
-        await db_session.commit()
-        assert len(await _log(db_session, test_legacy)) == 1
 
     @pytest.mark.asyncio
     async def test_evolve_conversation_notes_story_created(

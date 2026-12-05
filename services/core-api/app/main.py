@@ -40,6 +40,7 @@ from .routes.world_app_state import router as world_app_state_router
 from .routes.world_events import router as world_events_router
 from .routes.world_knowledge import router as world_knowledge_router
 from .routes.world_snapshot import router as world_snapshot_router
+from .routes.world_questions import router as world_questions_router
 from .routes.world_waiting import router as world_waiting_router
 from .routes.story_context import router as story_context_router
 from .routes.story_response import router as story_response_router
@@ -49,7 +50,6 @@ from .routes.activity import router as activity_router
 from .routes.activity import internal_router as activity_internal_router
 from .routes.connections import router as connections_router
 from .routes.connection_request import router as connection_request_router
-from .routes.prompts import router as prompts_router
 from .routes.tag import router as tag_router
 from .routes.legacy_access_request import router as legacy_access_request_router
 
@@ -196,6 +196,7 @@ app.include_router(world_app_state_router)
 app.include_router(world_snapshot_router)
 app.include_router(world_events_router)
 app.include_router(world_waiting_router)
+app.include_router(world_questions_router)
 app.include_router(story_context_router)
 app.include_router(story_response_router)
 app.include_router(story_reaction_router)
@@ -204,6 +205,5 @@ app.include_router(activity_router)
 app.include_router(activity_internal_router)
 app.include_router(connections_router)
 app.include_router(connection_request_router)
-app.include_router(prompts_router)
 app.include_router(tag_router)
 app.include_router(legacy_access_request_router)

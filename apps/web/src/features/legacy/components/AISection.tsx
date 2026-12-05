@@ -11,14 +11,14 @@ import { ConversationHistoryPopover } from '@/features/ai-chat/components/Conver
 import { PersonaIcon } from '@/features/ai-chat/components/PersonaIcon';
 import { getPersonaColor } from '@/features/ai-chat/components/utils';
 import { evolveConversation } from '@/features/ai-chat/api/ai';
-import { streamPromptSeed } from '@/features/ai-chat/api/seedPrompt';
+import { streamPromptSeed, type PromptSeedMode } from '@/features/ai-chat/api/seedPrompt';
 import { useAIChatStore } from '@/features/ai-chat/store/aiChatStore';
 import type { Persona } from '@/features/ai-chat/api/ai';
 
 export interface AISectionProps {
   legacyId: string;
   initialConversationId?: string;
-  initialSeedMode?: 'story_prompt';
+  initialSeedMode?: PromptSeedMode;
 }
 
 const ALLOWED_PERSONAS = ['biographer', 'friend'];
@@ -138,7 +138,7 @@ export default function AISection({ legacyId, initialConversationId, initialSeed
   }, []);
 
   useEffect(() => {
-    if (initialSeedMode !== 'story_prompt') return;
+    if (!initialSeedMode) return;
     if (!initialConversationId || selectedConversationId !== initialConversationId) return;
     if (seededPromptConversationsRef.current.has(initialConversationId)) return;
     if (messages.length !== 1 || messages[0]?.role !== 'user') return;
@@ -203,6 +203,7 @@ export default function AISection({ legacyId, initialConversationId, initialSeed
       () => {
         setStreaming(false);
       },
+      initialSeedMode,
     );
   }, [
     addMessage,

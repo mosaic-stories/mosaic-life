@@ -5,7 +5,8 @@ import { Card } from '@/components/ui/card';
 import { useLegacies } from '@/features/legacy/hooks/useLegacies';
 import ContextualGreeting from '@/components/dashboard/ContextualGreeting';
 import LegacyCard from '@/components/legacy/LegacyCard';
-import StoryPromptCard from '@/features/story-prompts/components/StoryPromptCard';
+import { QuestionCard } from '@/features/questions';
+import { chooseQuestionLegacy } from '@/features/questions/chooseLegacy';
 import WaitingCard from '@/features/knowledge/components/WaitingCard';
 import RecentStoriesList from '@/components/dashboard/RecentStoriesList';
 import QuickActions from '@/components/dashboard/QuickActions';
@@ -15,6 +16,9 @@ import SidebarFavorites from '@/components/dashboard/SidebarFavorites';
 export default function DashboardPage() {
   const { data: myLegaciesData, isLoading: myLegaciesLoading } = useLegacies('all', { enabled: true });
   const myLegacies = myLegaciesData?.items;
+  // Chosen from the list already loaded; no legacy where the member can
+  // contribute means no card and no request.
+  const questionLegacy = chooseQuestionLegacy(myLegacies);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -27,7 +31,9 @@ export default function DashboardPage() {
 
           {/* LEFT COLUMN */}
           <div className="min-w-0 space-y-8">
-            <StoryPromptCard />
+            {questionLegacy && (
+              <QuestionCard key={questionLegacy.id} legacyId={questionLegacy.id} legacyName={questionLegacy.name} />
+            )}
             <WaitingCard legacies={myLegacies} />
 
             {/* My Legacies */}

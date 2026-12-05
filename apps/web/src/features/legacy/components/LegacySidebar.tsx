@@ -1,10 +1,8 @@
 import { useNavigate } from 'react-router-dom';
-import { PenLine, Plus, Sparkles, MessageCircle, RefreshCw, Calendar } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { PenLine, Plus, Calendar } from 'lucide-react';
 import UserLink from '@/components/UserLink';
-import { useCurrentPrompt, useShufflePrompt, useActOnPrompt } from '@/features/story-prompts/hooks/useStoryPrompt';
+import { QuestionCard } from '@/features/questions';
 import type { Legacy, LegacyMember } from '@/features/legacy/api/legacies';
-import type { SectionId } from './SectionNav';
 import SidebarSection from './SidebarSection';
 
 interface LegacySidebarProps {
@@ -12,8 +10,9 @@ interface LegacySidebarProps {
   legacyId: string;
   canManageLegacy?: boolean;
   canInviteMembers?: boolean;
+  /** Advocate and above: the question card is shown, and only then is it asked for. */
+  canAnswerQuestions?: boolean;
   onMembersClick: () => void;
-  onSectionChange: (section: SectionId) => void;
 }
 
 export default function LegacySidebar({
@@ -21,8 +20,8 @@ export default function LegacySidebar({
   legacyId,
   canManageLegacy = true,
   canInviteMembers = true,
+  canAnswerQuestions = false,
   onMembersClick,
-  onSectionChange,
 }: LegacySidebarProps) {
   const navigate = useNavigate();
   const members = legacy.members ?? [];
@@ -94,11 +93,9 @@ export default function LegacySidebar({
         </SidebarSection>
       </div>
 
-      {/* AI Story Prompt widget */}
-      <StoryPromptWidget
-        legacyId={legacyId}
-        onSectionChange={onSectionChange}
-      />
+      {canAnswerQuestions && (
+        <QuestionCard legacyId={legacyId} legacyName={legacy.name} />
+      )}
     </aside>
   );
 }
@@ -119,93 +116,6 @@ function MemberRow({ member }: { member: LegacyMember }) {
       />
       <div className="ml-auto shrink-0">
         <div className="text-[11px] text-neutral-400">{roleLabel}</div>
-      </div>
-    </div>
-  );
-}
-
-function StoryPromptWidget({
-  legacyId: _legacyId,
-  onSectionChange,
-}: {
-  legacyId: string;
-  onSectionChange: (section: SectionId) => void;
-}) {
-  const navigate = useNavigate();
-  const { data: prompt, isLoading } = useCurrentPrompt();
-  const shuffle = useShufflePrompt();
-  const act = useActOnPrompt();
-
-  if (isLoading || !prompt) return null;
-
-  const handleDiscuss = async () => {
-    const result = await act.mutateAsync({
-      promptId: prompt.id,
-      action: 'discuss',
-    });
-    if (result.conversation_id) {
-      navigate(
-        `/legacy/${result.legacy_id}?tab=ai&conversation=${result.conversation_id}&seed=story_prompt`,
-      );
-      onSectionChange('ai');
-    }
-  };
-
-  const handleWriteStory = async () => {
-    const result = await act.mutateAsync({
-      promptId: prompt.id,
-      action: 'write_story',
-    });
-    if (result.story_id) {
-      navigate(
-        `/legacy/${result.legacy_id}/story/${result.story_id}/evolve?conversation_id=${result.conversation_id}`,
-      );
-    }
-  };
-
-  const handleShuffle = () => {
-    shuffle.mutate(prompt.id);
-  };
-
-  return (
-    <div className="bg-gradient-to-br from-theme-primary-dark to-theme-primary rounded-2xl p-5 text-white">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <Sparkles size={18} />
-          <span className="text-sm font-semibold">Story Prompt</span>
-        </div>
-        <button
-          onClick={handleShuffle}
-          disabled={shuffle.isPending}
-          className="text-white/60 hover:text-white transition-colors"
-          title="Get a different prompt"
-        >
-          <RefreshCw size={14} className={shuffle.isPending ? 'animate-spin' : ''} />
-        </button>
-      </div>
-      <p className="font-serif text-[15px] italic leading-relaxed mb-4 opacity-95">
-        &ldquo;{prompt.prompt_text}&rdquo;
-      </p>
-      <div className="flex gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          className="flex-1 bg-white/20 backdrop-blur border-white/30 text-white hover:bg-white/30 hover:text-white"
-          onClick={handleDiscuss}
-          disabled={act.isPending}
-        >
-          <MessageCircle size={14} className="mr-1.5" />
-          Discuss
-        </Button>
-        <Button
-          size="sm"
-          className="flex-1 bg-white text-theme-primary-dark hover:bg-white/90"
-          onClick={handleWriteStory}
-          disabled={act.isPending}
-        >
-          <PenLine size={14} className="mr-1.5" />
-          Write a Story
-        </Button>
       </div>
     </div>
   );

@@ -165,7 +165,7 @@ describe('AISection routed conversation handoff', () => {
         <AISection
           legacyId="legacy-1"
           initialConversationId="conv-123"
-          initialSeedMode="story_prompt"
+          initialSeedMode="question"
         />
       </MemoryRouter>,
     );
@@ -178,8 +178,42 @@ describe('AISection routed conversation handoff', () => {
         expect.any(Function),
         expect.any(Function),
         expect.any(Function),
+        'question',
       );
     });
+  });
+
+  it('does not seed without a seed mode', async () => {
+    mocks.useAIChat.mockReturnValue({
+      messages: [
+        {
+          id: 'msg-1',
+          conversation_id: 'conv-123',
+          role: 'user',
+          content: 'Hello',
+          token_count: null,
+          created_at: new Date().toISOString(),
+          blocked: false,
+          status: 'complete',
+        },
+      ],
+      isLoading: false,
+      isStreaming: false,
+      error: null,
+      sendMessage: vi.fn(),
+      retryLastMessage: vi.fn(),
+      clearError: vi.fn(),
+      startNewConversation: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <AISection legacyId="legacy-1" initialConversationId="conv-123" />
+      </MemoryRouter>,
+    );
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mocks.streamPromptSeed).not.toHaveBeenCalled();
   });
 
   it('clears streaming state when prompt seeding no-ops', async () => {
@@ -225,7 +259,7 @@ describe('AISection routed conversation handoff', () => {
         <AISection
           legacyId="legacy-1"
           initialConversationId="conv-123"
-          initialSeedMode="story_prompt"
+          initialSeedMode="question"
         />
       </MemoryRouter>,
     );
