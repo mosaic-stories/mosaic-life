@@ -6,8 +6,8 @@ This document provides step-by-step instructions for setting up Mosaic Life for 
 
 - **Docker** and **Docker Compose** (recommended: Docker Desktop)
 - **nvm** for managing local Node.js versions
-- **Node.js** 22.22.1 with **pnpm** (for frontend and docs development)
-- **Python** 3.12+ (for backend development)
+- **Node.js** 26.14.0, pinned in `.nvmrc`
+- **Python** 3.15.2, pinned in `.python-version` and installed with **uv**
 - **Git**
 
 ## Quick Start
@@ -18,6 +18,7 @@ This document provides step-by-step instructions for setting up Mosaic Life for 
    cd mosaic-life
    nvm install
    nvm use
+   uv python install
    docker compose -f infra/compose/docker-compose.yml up -d
    ```
 

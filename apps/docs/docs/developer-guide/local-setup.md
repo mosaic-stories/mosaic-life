@@ -11,8 +11,8 @@ This guide provides detailed instructions for setting up a development environme
 | Docker | 24+ | Container runtime |
 | Docker Compose | 2.20+ | Local orchestration |
 | nvm | Latest | Local Node.js version management |
-| Node.js | 22.22.1 | Frontend and docs development |
-| Python | 3.12+ | Backend development |
+| Node.js | 26.14.0 | Frontend and docs development |
+| Python | 3.15.2 | Backend and docs development |
 | uv | Latest | Python package manager |
 
 ### Optional Tools
@@ -26,6 +26,7 @@ This guide provides detailed instructions for setting up a development environme
 cd /apps/mosaic-life
 nvm install
 nvm use
+uv python install
 
 # Start all services
 docker compose -f infra/compose/docker-compose.yml up -d

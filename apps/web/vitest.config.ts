@@ -12,6 +12,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
+    // Let jsdom supply browser storage in Node 26 workers.
+    execArgv: ['--no-webstorage'],
     setupFiles: './src/test/setup.ts',
     exclude: [
       '**/node_modules/**',
