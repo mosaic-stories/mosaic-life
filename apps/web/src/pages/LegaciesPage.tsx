@@ -1,4 +1,5 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/components/ui/utils';
@@ -53,6 +54,19 @@ export default function LegaciesPage() {
   const validSorts = VALID_SORTS[activeTab] ?? [];
   const sortBy = rawSort && validSorts.includes(rawSort) ? rawSort : defaultSort;
   const searchQuery = searchParams.get('search') || '';
+  const [searchDraft, setSearchDraft] = useState(searchQuery);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setSearchDraft(searchQuery);
+  }, [searchQuery, activeTab]);
+
+  useEffect(
+    () => () => {
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+    },
+    [],
+  );
 
   const updateSearchParams = (updates: Record<string, string | null>) => {
     setSearchParams((previous) => {
@@ -92,7 +106,11 @@ export default function LegaciesPage() {
   };
 
   const handleSearchChange = (nextSearch: string) => {
-    updateSearchParams({ search: nextSearch.trim() ? nextSearch : null });
+    setSearchDraft(nextSearch);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      updateSearchParams({ search: nextSearch.trim() ? nextSearch : null });
+    }, 200);
   };
 
   const tabs = [
@@ -178,7 +196,7 @@ export default function LegaciesPage() {
               onViewModeChange={handleViewModeChange}
               sortBy={sortBy}
               onSortChange={handleSortChange}
-              searchQuery={searchQuery}
+              searchQuery={searchDraft}
               onSearchChange={handleSearchChange}
             />
           )}
@@ -190,7 +208,7 @@ export default function LegaciesPage() {
               onViewModeChange={handleViewModeChange}
               sortBy={sortBy}
               onSortChange={handleSortChange}
-              searchQuery={searchQuery}
+              searchQuery={searchDraft}
               onSearchChange={handleSearchChange}
             />
           )}
