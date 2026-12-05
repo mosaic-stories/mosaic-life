@@ -16,6 +16,7 @@ from ..adapters.storage import get_storage_adapter
 from ..models.app_state import AppState
 from ..models.legacy import Legacy, LegacyMember
 from ..models.person import Person
+from ..models.question_response import QuestionResponse
 from ..models.story import Story
 from ..models.user import User
 from ..schemas.legacy import (
@@ -1086,6 +1087,9 @@ async def delete_legacy(
     # Delete (cascade will handle members). App state is cleared explicitly
     # as well, so it does not depend on the database enforcing the cascade.
     await db.execute(delete(AppState).where(AppState.legacy_id == legacy_id))
+    await db.execute(
+        delete(QuestionResponse).where(QuestionResponse.legacy_id == legacy_id)
+    )
     await db.delete(legacy)
     await db.commit()
 

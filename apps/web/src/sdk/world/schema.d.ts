@@ -200,6 +200,66 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/world/v1/legacies/{legacy_id}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a legacy's open questions (experimental)
+         * @description **Experimental.** Open questions for the caller in one legacy, derived only from what the caller can see, so none names an entity the caller cannot. A question is a `gap` (a house-lens rule found it in the caller's view; it carries the rule, the entity when there is one, and a written reason) or a written `starter`. Gap questions come first, then starters in an order that changes daily per member. Each carries a stable `id` and the ways it can be answered. `lens` accepts `house`; without it the read returns house questions and every starter. At most `limit` questions (default 3, maximum 20) are returned and `has_more` says whether others exist, never how many. Questions the caller answered or put away are left out. Only `advocate` and above receive questions: other members get an empty list and `viewer.can_review` false. Members only. Read-only: no change is noted and no model is called. The response carries a weak `ETag` and `Cache-Control: private, no-cache`; `If-None-Match` with the current tag answers 304 with no body.
+         */
+        get: operations["listQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/questions/{question_id}/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Talk a question through with the biographer (experimental)
+         * @description **Experimental.** Creates a biographer conversation linked to the legacy whose first message is the question, records the question as `answered` with that conversation, and returns `conversation_id`, all in one transaction. Open the AI chat on it with seed mode `question` and the biographer's opening streams through the existing seed path. Requires role `advocate` or above (403). 404 unless `question_id` is among the caller's open questions, and then no conversation is created.
+         */
+        post: operations["startQuestionConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/questions/{question_id}/response": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Answer a question or put it away (experimental)
+         * @description **Experimental.** Records the caller's reply to one of their open questions; the latest reply replaces an earlier one. `answered` (with the caller's own `story_id` in this legacy, if they wrote one) hides the question from the caller for good; `put_away` hides it for 30 days. Other members' questions and the legacy's knowledge are unchanged and no world change is recorded. Requires role `advocate` or above (403). 404 unless `question_id` is among the caller's open questions, so replies cannot be planted for arbitrary keys. 422 unless `story_id`, when given, is the caller's own story in this legacy.
+         */
+        put: operations["respondToQuestion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/world/v1/legacies/{legacy_id}/waiting": {
         parameters: {
             query?: never;
@@ -616,6 +676,123 @@ export type components = {
             stories: string[];
             /** Users */
             users: string[];
+        };
+        /**
+         * WorldQuestion
+         * @description One open question for the caller (experimental).
+         */
+        WorldQuestion: {
+            /**
+             * Answer With
+             * @description The ways the question can be answered.
+             */
+            answer_with: ("story" | "conversation")[];
+            /** @description Present for a gap question only. */
+            gap?: components["schemas"]["WorldQuestionGap"] | null;
+            /**
+             * Id
+             * @description Stable identifier: the same for every member while the gap or starter exists, and it does not reveal the entity.
+             */
+            id: string;
+            /**
+             * Kind
+             * @description `gap` when a rule found it in the caller's view, `starter` for a written question.
+             * @enum {string}
+             */
+            kind: "gap" | "starter";
+            /**
+             * Lens
+             * @description The question's lens; null for a starter with none.
+             */
+            lens?: "house" | null;
+            /** Text */
+            text: string;
+        };
+        /**
+         * WorldQuestionConversation
+         * @description The biographer conversation started from a question (experimental).
+         */
+        WorldQuestionConversation: {
+            /**
+             * Conversation Id
+             * Format: uuid
+             * @description A biographer conversation for the legacy whose first message is the question. Open the AI chat on it with seed mode `question` so the biographer's opening streams.
+             */
+            conversation_id: string;
+        };
+        /**
+         * WorldQuestionGap
+         * @description Why a gap question was asked: the rule, the entity it concerns, a reason.
+         */
+        WorldQuestionGap: {
+            /**
+             * Node Id
+             * @description The entity the question concerns, when the rule names one. Always an entity in the caller's own view.
+             */
+            node_id?: string | null;
+            /**
+             * Reason
+             * @description A written sentence saying why the question is asked, for surfaces to show as provenance.
+             */
+            reason: string;
+            /**
+             * Rule
+             * @description The house-lens rule that found the gap: `no_home`, `home_thin`, `object_untold` or `no_objects`.
+             */
+            rule: string;
+        };
+        /**
+         * WorldQuestionResponseRecord
+         * @description The reply that is now recorded (experimental).
+         */
+        WorldQuestionResponseRecord: {
+            /** Conversation Id */
+            conversation_id?: string | null;
+            /** Question Id */
+            question_id: string;
+            /**
+             * Response
+             * @enum {string}
+             */
+            response: "answered" | "put_away";
+            /** Story Id */
+            story_id?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * WorldQuestionResponseWrite
+         * @description The caller's reply to one question (experimental).
+         */
+        WorldQuestionResponseWrite: {
+            /**
+             * Response
+             * @description `answered` hides the question from the caller for good; `put_away` hides it for 30 days.
+             * @enum {string}
+             */
+            response: "answered" | "put_away";
+            /**
+             * Story Id
+             * @description The story the caller wrote for this question. It must be the caller's own story in this legacy.
+             */
+            story_id?: string | null;
+        };
+        /**
+         * WorldQuestions
+         * @description The caller's open questions for one legacy (experimental).
+         */
+        WorldQuestions: {
+            /**
+             * Has More
+             * @description Whether more questions exist beyond `limit`. Never a count.
+             */
+            has_more: boolean;
+            /** Questions */
+            questions: components["schemas"]["WorldQuestion"][];
+            viewer: components["schemas"]["WorldViewer"];
         };
         /**
          * WorldSnapshot
@@ -1539,6 +1716,178 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    listQuestions: {
+        parameters: {
+            query?: {
+                /** @description `house` returns only house questions. Without it, house questions and every starter. */
+                lens?: "house" | null;
+                /** @description Most questions to return. */
+                limit?: number;
+            };
+            header?: {
+                /** @description The `ETag` of the answer the caller holds. A match answers 304. */
+                "If-None-Match"?: string | null;
+            };
+            path: {
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description Weak tag of the caller's view, responses and the date. Send it back as `If-None-Match`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldQuestions"];
+                };
+            };
+            /** @description Nothing changed since `If-None-Match`; no body. */
+            304: {
+                headers: {
+                    /** @description Weak tag of the caller's view, responses and the date. Send it back as `If-None-Match`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    startQuestionConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                question_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldQuestionConversation"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The question is not among the caller's open questions */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    respondToQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                question_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorldQuestionResponseWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldQuestionResponseRecord"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The question is not among the caller's open questions */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The story is not the caller's own story in this legacy */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

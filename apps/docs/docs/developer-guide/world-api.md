@@ -2,7 +2,7 @@
 
 The World API is how an app reads what Mosaic Life knows about a legacy: the people, places, events and relationships gathered from its stories, the stories themselves, and a place for the app to keep its own state. It lives under `/api/world/v1/legacies/{legacy_id}` in core-api.
 
-This page is for developers who build a client or add a write path. The design is in the `world-api-foundation` OpenSpec change (`openspec/changes/world-api-foundation/`) and in [ADR 0003](https://github.com/mosaic-stories/mosaic-life/blob/main/docs/adr/0003-postgres-knowledge-store.md). The architecture summary is in `docs/architecture/MVP-SIMPLIFIED-ARCHITECTURE.md`.
+This page is for developers who build a client or add a write path. The design is in the `world-api-foundation` and `question-engine` OpenSpec changes (`openspec/changes/`) and in [ADR 0003](https://github.com/mosaic-stories/mosaic-life/blob/main/docs/adr/0003-postgres-knowledge-store.md). The architecture summary is in `docs/architecture/MVP-SIMPLIFIED-ARCHITECTURE.md`.
 
 !!! warning "Experimental"
     The contract is versioned `0.x` and every operation carries `x-experimental: true`. Paths, fields and event names can change until the contract is declared stable. The five knowledge operations shipped before this change (`listNodes`, `getNode` and the three review POSTs) keep their paths and behavior.
@@ -16,6 +16,9 @@ Every operation has an explicit `operationId`, which is also the name a generate
 | `getWorld` | `GET /world` | Snapshot, conditional request or incremental sync |
 | `getWaiting` | `GET /waiting` | What is waiting for the caller to look at: a count and a few names (reviewers only) |
 | `streamEvents` | `GET /events` | Server-Sent Events: tells a member that their view changed |
+| `listQuestions` | `GET /questions` | Open questions for the caller (`advocate` and above) |
+| `respondToQuestion` | `PUT /questions/{question_id}/response` | Mark a question answered, or put it away (`advocate` and above) |
+| `startQuestionConversation` | `POST /questions/{question_id}/conversation` | Talk a question through with the biographer (`advocate` and above) |
 | `listNodes` | `GET /nodes` | Paged list of gathered entities (first-slice endpoint) |
 | `getNode` | `GET /nodes/{node_id}` | One entity with its claims |
 | `confirmClaim` | `POST /claims/{claim_id}/confirm` | Mark a detail as right (`advocate` and above) |
@@ -99,6 +102,138 @@ A detail is **waiting** when it is a person, place, event or other entity of the
 - **Same visibility as the snapshot.** The read is built from the helpers the snapshot uses, so for the same caller its count equals the non-subject entities with a `proposed` identity claim in the snapshot, and every name is one of them. A change the caller cannot see (another member's personal story, someone else's draft) does not alter the answer.
 - **Read-only.** The read writes nothing and notes no change, so a sync cursor and an open event stream are unaffected by asking.
 - The response carries `Cache-Control: private, no-cache`. There is no `ETag` and no cursor; ask again when you need a fresh answer.
+
+## Questions
+
+`GET /questions` returns the questions Mosaic Life would like a member to answer about one legacy. The engine looks at what the member can already see, finds what is missing, and asks about it. Any surface can render the list: the web app's Overview and legacy page do today.
+
+Questions are experimental and ship with one lens, the house lens (the subject's home and the things in it).
+
+### Reading questions
+
+| Parameter | Meaning |
+|---|---|
+| `lens` | Optional. `house` is the only value; any other value answers 422 |
+| `limit` | How many to return, 1 to 20. Default 3 |
+
+| Field | Contents |
+|---|---|
+| `viewer` | `role` and `can_review`, as in the snapshot. Here `can_review` means the caller may contribute |
+| `questions` | Up to `limit` questions, in order |
+| `has_more` | True when more questions exist beyond `limit`. There is no count, on purpose |
+
+Each question has:
+
+| Field | Contents |
+|---|---|
+| `id` | Stable identifier (see [Question identifiers](#question-identifiers)) |
+| `lens` | `house`, or null for a starter that has no lens |
+| `kind` | `gap` (a rule found it in the caller's view) or `starter` (a written question) |
+| `text` | The question, ready to show |
+| `gap` | Gap questions only: `rule`, `node_id` (the entity it concerns, when there is one) and `reason`, a written sentence saying why it is asked |
+| `answer_with` | The ways to answer it: `story`, `conversation` |
+
+**Who gets questions.** Only members who can add stories to the legacy: `advocate` and above. Anyone else gets an empty list and `viewer.can_review: false`, and the rules never run. A caller who is not signed in or not a member is refused as for any World read (401, 403).
+
+**Conditional requests.** The response carries a weak `ETag` and `Cache-Control: private, no-cache`. Send the tag back as `If-None-Match`; an unchanged answer is `304` with no body. The tag changes when the caller's view changes, when the caller answers or puts away a question, and when the day changes (starters are reordered daily).
+
+**Read-only.** The read writes no row, notes no change in the log, sends no event and calls no language model. A sync cursor or an open event stream is unaffected by asking.
+
+### What each caller sees
+
+Questions are derived only from the caller's own view of the legacy, the same view the [snapshot](#the-snapshot) returns. The rules are applied to that view and to nothing else, so:
+
+- A question never names an entity the caller cannot see.
+- A question never exists only because of something the caller cannot see. If the only story that describes the home is another member's `personal` story, the caller still gets the "no home described" question, and no question names that home.
+- Suggested and confirmed entities count. An entity whose identity was marked not right does not, and its questions stop.
+
+If you add a rule, build it from the view (`WorldView`) and not from a direct query on `kg_*` or stories, or you will lose this guarantee.
+
+### Lenses
+
+A lens is a point of view on what to ask about. Every question states its lens.
+
+- `lens=house` returns the house rules and the starters marked `house`.
+- No lens returns the house rules plus every starter, including starters that carry no lens. A starter with no lens is never returned when a lens is asked for.
+
+Any value other than `house` is a 422. New lenses are added by extending the rules and the catalog, not the response shape.
+
+### The house rules
+
+Gap questions come first, in this order. Within a rule, the entity gathered most recently comes first, then by name.
+
+| Rule | Asked when | Names an entity |
+|---|---|---|
+| `no_home` | No visible place has `place_type` `residence` | No |
+| `home_thin` | A visible residence is evidenced by exactly one readable story. One question per residence | Yes |
+| `object_untold` | A visible object is evidenced by one readable story and has no description. One question per object | Yes |
+| `no_objects` | No object is visible | No |
+
+A gap question stops being returned once its gap is filled in the caller's view: a second story about the residence ends `home_thin`, a description ends `object_untold`.
+
+After the gap questions come the **starters**: written questions from the same catalog, used when a legacy is still thin (a favorite meal, a lesson, a place the subject loved). Their order is per member per day (a hash of the member, the date and the starter id), so two members, or the same member on two days, see different orders and nothing is stored. Gap questions keep their order from day to day.
+
+### The catalog and wording
+
+`services/core-api/app/config/question_catalog.yaml` holds the wording: one to three phrasings and a `reason` per rule, and the starters. `{name}` is the legacy's name and `{entity}` the place or object. A phrasing is picked from the question's identifier, so an entity always gets the same wording. Nothing is sent to a model to find or word a question. Readers are often grieving, so the catalog has to keep the gentle register: no counts, no urgency. Copy changes need review.
+
+### Question identifiers
+
+An `id` is `q_` followed by 20 characters of a hash of the legacy, the lens, the rule and the subject (the entity's node id, or the starter's id). It is:
+
+- the same on every read and for every member while the gap or starter exists;
+- never reveals the entity: the node id is hashed, and the entity appears only in `gap.node_id` for callers who can see it;
+- a new identifier when the gap changes (a different entity, or a different rule).
+
+Treat it as opaque. It is the key under which replies are stored, and the only thing the two writes take.
+
+### Responses
+
+A member can answer a question or put it away.
+
+| `response` | Effect for that member |
+|---|---|
+| `answered` | The question is not returned again |
+| `put_away` | The question is not returned for 30 days from the reply, then comes back if its gap still exists |
+
+- A reply belongs to one member. It never changes what another member receives.
+- The latest reply for a question replaces the earlier one, so a member can put a question away and later answer it.
+- A reply is **not knowledge**. It is a row in `question_responses` (member, legacy, question identifier, response, optional story and conversation, times). It creates no entity, claim or review mark, never touches the `kg_*` tables or app state, and notes no world change. The question text is not stored; the identifier is enough to derive it again.
+- A reply is accepted only for a question that is open for the caller now. Anything else answers 404, so a reply cannot be planted for an arbitrary identifier.
+
+`PUT /questions/{question_id}/response` takes `{"response": "answered" | "put_away", "story_id": <uuid, optional>}` and returns `{question_id, response, story_id, conversation_id, updated_at}`. `story_id` is the story the member wrote for the question and must be their own story that belongs to the legacy.
+
+| Code | Meaning |
+|---|---|
+| 401, 403 | No session, not a member, or a role below `advocate` |
+| 404 | The question is not among the caller's open questions |
+| 422 | `story_id` is not the caller's own story in this legacy, or the body is malformed |
+
+**Export and deletion.** The data export has a `questions` section with each of the member's replies: question identifier, legacy, response, any story or conversation identifier, and times. Deleting the account removes the member's replies, and deleting a legacy removes all of its replies. Deleting a story or a conversation keeps the reply and clears the reference.
+
+### Talking a question through
+
+`POST /questions/{question_id}/conversation` starts a biographer conversation from a question. In one transaction it:
+
+1. checks the question is open for the caller (404 otherwise, and then nothing is created);
+2. creates a biographer conversation linked to the legacy whose first message is the question text;
+3. records the question as `answered` with that conversation.
+
+It returns `{conversation_id}`. It does not call the model. The client then opens the AI chat on that conversation with seed mode `question`:
+
+```
+POST /api/ai/conversations/{conversation_id}/seed?seed_mode=question
+```
+
+The biographer's opening reply streams from the existing seed path, with its usual limits. The status codes are 401, 403 and 404 as above.
+
+### Observability
+
+The read and the writes emit the spans `world.questions.read` and `world.questions.respond`, the histogram `core_api_world_questions_duration_seconds` and the counter `core_api_world_question_responses_total` (by `answered` or `put_away`; a conversation start counts as `answered`). Question text and entity names are never logged.
+
+### Contract and client
+
+The three operations are in the published contract, each marked `x-experimental`. After changing a question route or schema, run `just world-openapi` then `just world-sdk` and commit both generated files; see [Regenerating](#regenerating). The TypeScript client is `apps/web/src/sdk/world/questions.ts`.
 
 ## Events
 
@@ -265,6 +400,7 @@ The `world-contract` job in `.github/workflows/ci.yml` regenerates the document 
 | `subscription.ts` | `subscribeWorldEvents`: `EventSource` while the tab is visible, sync on focus when the stream is refused |
 | `appState.ts` | `createAppState`: read, write with `If-Match`, create with `If-None-Match: *`, overwrite, remove, list |
 | `review.ts` | `reviewClaim` for the three review POSTs |
+| `questions.ts` | `listQuestions`, `respondToQuestion` and `startQuestionConversation` |
 
 Two rules are enforced by ESLint in `apps/web/.eslintrc.cjs`: only files under `src/sdk/world/` may name a `/api/world` path, and that directory imports nothing from the rest of the app, so it can move to `packages/sdk` later.
 

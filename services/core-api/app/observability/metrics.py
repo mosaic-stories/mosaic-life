@@ -206,6 +206,21 @@ WORLD_WAITING_DURATION = Histogram(
     buckets=GRAPH_LATENCY_BUCKETS,
 )
 
+# --- World questions metrics ---
+
+WORLD_QUESTIONS_DURATION = Histogram(
+    "core_api_world_questions_duration_seconds",
+    "World questions read latency in seconds",
+    buckets=GRAPH_LATENCY_BUCKETS,
+)
+
+WORLD_QUESTION_RESPONSES = Counter(
+    "core_api_world_question_responses_total",
+    "Question responses recorded (answered, put_away); a conversation start counts "
+    "as answered",
+    ["response"],
+)
+
 # --- World app-state metrics ---
 
 WORLD_STATE_WRITES = Counter(

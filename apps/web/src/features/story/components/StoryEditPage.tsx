@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { StoryEditor } from '@/features/editor';
 import { useStory, useCreateStory, useUpdateStory } from '@/features/story/hooks/useStories';
 import { SEOHead } from '@/components/seo';
+import { useRespondToQuestion } from '@/features/questions';
 
 type Visibility = 'public' | 'private' | 'personal';
 
@@ -25,6 +26,11 @@ interface StoryEditPageProps {
 interface EditPageLocationState {
   seedQuote?: string;
   /**
+   * The question the quote came from, when opened from a question card.
+   * The answer is recorded once, when the draft is created on first input.
+   */
+  questionId?: string;
+  /**
    * Raw response body to seed the new story's content with, verbatim (no
    * `> ` blockquote wrap, unlike `seedQuote`). Set when navigating here via
    * a response's "make it a story" offer (see openspec/changes/response-to-story).
@@ -41,6 +47,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const location = useLocation();
   const editLocationState = location.state as EditPageLocationState | null;
   const seedQuote = editLocationState?.seedQuote;
+  const questionId = editLocationState?.questionId;
   const seedBody = editLocationState?.seedBody;
   const sourceResponseId = editLocationState?.sourceResponseId;
   // A response-conversion seed always wins over a story-prompt seed if both
@@ -52,6 +59,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const { data: existingStory, isLoading: storyLoading } = useStory(storyId);
   const createStory = useCreateStory();
   const updateStory = useUpdateStory();
+  const { mutateAsync: recordQuestionResponse } = useRespondToQuestion(legacyId);
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState(() => seedContent);
@@ -63,6 +71,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const effectiveIdRef = useRef<string | undefined>(storyId);
   const hasCreatedRef = useRef(!isNew);
   const creatingRef = useRef(false);
+  const questionRecordedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSavingRef = useRef(false);
   const pendingSaveRef = useRef(false);
@@ -226,6 +235,16 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       hasCreatedRef.current = true;
       effectiveIdRef.current = newStory.id;
       setSaveState('saved');
+
+      // The one write a question card causes, and only now that the member
+      // has typed. Not repeated by later autosaves or a retried create, and
+      // a failure here never gets in the way of writing.
+      if (questionId && !questionRecordedRef.current) {
+        questionRecordedRef.current = true;
+        recordQuestionResponse({ questionId, response: 'answered', storyId: newStory.id }).catch(
+          (err: unknown) => console.warn('Could not record the answered question:', err),
+        );
+      }
       navigate(`/legacy/${legacyId}/story/${newStory.id}/edit`, { replace: true });
 
       const current = fieldsRef.current;
@@ -242,7 +261,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       creatingRef.current = false;
       setSaveState('error');
     }
-  }, [createStory, legacyId, navigate, runAutosave, sourceResponseId]);
+  }, [createStory, legacyId, navigate, questionId, recordQuestionResponse, runAutosave, sourceResponseId]);
 
   const handleChange = useCallback(
     (next: Partial<{ title: string; content: string; visibility: Visibility }>) => {

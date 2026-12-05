@@ -53,6 +53,9 @@ from ..services.story_access import require_story_read_access
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.ai")
+
+# Seed mode for a conversation opened from a written question.
+QUESTION_SEED_MODES = ("question",)
 DEBUG_SSE_HEADER = "x-debug-sse-token"
 
 
@@ -294,7 +297,7 @@ async def seed_conversation(
     ),
     seed_mode: str = Query(
         default="default",
-        description="Seed mode: 'default' for normal, 'evolve_summary' for evolved conversations, 'story_prompt' for prompt-seeded AI chat conversations",
+        description="Seed mode: 'default' for normal, 'evolve_summary' for evolved conversations, 'question' for question-seeded AI chat conversations",
     ),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
@@ -325,7 +328,7 @@ async def seed_conversation(
         prompt_message: str | None = None
 
         # Idempotency rules vary by seed mode.
-        if seed_mode == "story_prompt":
+        if seed_mode in QUESTION_SEED_MODES:
             if any(message.role == "assistant" for message in conversation_messages):
                 return StreamingResponse(
                     content=iter([]),
@@ -353,7 +356,7 @@ async def seed_conversation(
                 )
 
         story = None
-        if seed_mode != "story_prompt":
+        if seed_mode not in QUESTION_SEED_MODES:
             if story_id is None:
                 raise HTTPException(
                     status_code=400,
@@ -383,7 +386,7 @@ async def seed_conversation(
         # Best-effort graph context
         story_context = ""
         registry = get_provider_registry()
-        if seed_mode != "story_prompt" and story is not None:
+        if seed_mode not in QUESTION_SEED_MODES and story is not None:
             try:
                 graph_context_service = registry.get_graph_context_service()
                 if graph_context_service:
@@ -428,7 +431,7 @@ async def seed_conversation(
             legacy_name=legacy.name,
             story_context=story_context,
             relationship_context=relationship_context,
-            elicitation_mode=seed_mode != "story_prompt",
+            elicitation_mode=seed_mode not in QUESTION_SEED_MODES,
             original_story_text=story.content if story is not None else None,
             include_graph_suggestions=bool(story_context),
         )
@@ -438,7 +441,7 @@ async def seed_conversation(
         # Seed instruction (not saved to conversation)
         has_story_content = bool(story and story.content and story.content.strip())
 
-        if seed_mode == "story_prompt":
+        if seed_mode in QUESTION_SEED_MODES:
             seed_instruction = (
                 "[System] The user's opening message in this conversation is:\n\n"
                 f"{prompt_message}\n\n"

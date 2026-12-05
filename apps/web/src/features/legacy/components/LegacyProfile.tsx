@@ -25,7 +25,7 @@ import LegacyLinkPanel from '@/features/legacy-link/components/LegacyLinkPanel';
 import LegacySidebar from './LegacySidebar';
 import LegacyAccessRequestDialog from '@/features/legacy-access/components/LegacyAccessRequestDialog';
 
-type PromptSeedMode = 'story_prompt' | undefined;
+type PromptSeedMode = 'question' | undefined;
 
 interface LegacyProfileProps {
   legacyId: string;
@@ -51,9 +51,9 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
   const [searchParams] = useSearchParams();
   const tabParam = searchParams.get('tab') as SectionId | null;
   const conversationParam = searchParams.get('conversation') || undefined;
-  const promptSeedMode: PromptSeedMode = searchParams.get('seed') === 'story_prompt'
-    ? 'story_prompt'
-    : undefined;
+  const seedParam = searchParams.get('seed');
+  const promptSeedMode: PromptSeedMode =
+    seedParam === 'question' ? seedParam : undefined;
   const [activeSection, setActiveSection] = useState<SectionId>(() => resolveActiveSection(tabParam, false, false));
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showMemberDrawer, setShowMemberDrawer] = useState(false);
@@ -83,6 +83,8 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
   const canViewDetails = isMember;
   const canManageLegacy = currentUserRole === 'creator';
   const canInviteMembers = isMember && currentUserRole !== 'admirer';
+  // Questions are for those who can write stories: advocate and above.
+  const canAnswerQuestions = isMember && currentUserRole !== 'admirer';
   const canRequestAccess = !!authUser && !isMember && legacy?.visibility === 'public';
   const _memberProfileQuery = useMemberProfile(legacyId, { enabled: isMember });
 
@@ -270,8 +272,8 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
             legacyId={legacyId}
             canManageLegacy={canManageLegacy}
             canInviteMembers={canInviteMembers}
+            canAnswerQuestions={canAnswerQuestions}
             onMembersClick={() => setShowMemberDrawer(true)}
-            onSectionChange={setActiveSection}
           />
         )}
       </div>
