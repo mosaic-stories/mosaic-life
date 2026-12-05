@@ -3,6 +3,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { http, HttpResponse } from 'msw';
+import { server } from '@/test/mocks/server';
+import { mswPath, worldPaths } from '@/sdk/world/testing';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -42,13 +45,17 @@ vi.mock('@/features/story/hooks/useStories', () => ({
 
 import StoryEditPage from './StoryEditPage';
 
-function renderEditPage(options: { storyId?: string; seedQuote?: string } = {}) {
+function renderEditPage(
+  options: { storyId?: string; seedQuote?: string; questionId?: string } = {},
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const entry = {
     pathname: options.storyId
       ? `/legacy/legacy-1/story/${options.storyId}/edit`
       : '/legacy/legacy-1/story/new',
-    state: options.seedQuote ? { seedQuote: options.seedQuote } : undefined,
+    state: options.seedQuote
+      ? { seedQuote: options.seedQuote, ...(options.questionId ? { questionId: options.questionId } : {}) }
+      : undefined,
   };
 
   return render(
@@ -120,6 +127,90 @@ describe('StoryEditPage', () => {
     expect(
       screen.getByText(/What was the best trip you took together\?/),
     ).toBeInTheDocument();
+  });
+
+  describe('answering a question', () => {
+    const RESPONSE = mswPath(worldPaths.questionResponse);
+
+    /** Serves the response write; records each body, and the question id it was sent for. */
+    function serveResponse(status = 200) {
+      const writes: { questionId: string | readonly string[] | undefined; body: unknown }[] = [];
+      server.use(
+        http.put(RESPONSE, async ({ request, params }) => {
+          writes.push({ questionId: params.question_id, body: await request.json() });
+          if (status !== 200) return new HttpResponse(null, { status });
+          return HttpResponse.json({
+            question_id: 'q_home',
+            response: 'answered',
+            story_id: 'new-story-id',
+            conversation_id: null,
+            updated_at: '2026-12-05T00:00:00Z',
+          });
+        }),
+      );
+      return writes;
+    }
+
+    it('records the answer once, right after the draft is created on first input', async () => {
+      const writes = serveResponse();
+      const user = userEvent.setup();
+      renderEditPage({ seedQuote: 'Where did Karen call home?', questionId: 'q_home' });
+
+      expect(writes).toHaveLength(0);
+      await user.type(screen.getByLabelText(/story title/i), 'Home');
+
+      await waitFor(() => expect(writes).toHaveLength(1));
+      expect(writes[0]).toEqual({
+        questionId: 'q_home',
+        body: { response: 'answered', story_id: 'new-story-id' },
+      });
+      // More typing and autosaves never write it again.
+      await user.type(screen.getByLabelText(/story title/i), ' again');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(writes).toHaveLength(1);
+      expect(mocks.createStory).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes nothing on arrival, or when the member leaves without typing', async () => {
+      const writes = serveResponse();
+      const user = userEvent.setup();
+      const { unmount } = renderEditPage({ seedQuote: 'Where did Karen call home?', questionId: 'q_home' });
+
+      await user.click(screen.getByRole('button', { name: /back/i }));
+      unmount();
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(mocks.createStory).not.toHaveBeenCalled();
+      expect(writes).toHaveLength(0);
+    });
+
+    it('records nothing when opened without a question', async () => {
+      const writes = serveResponse();
+      const user = userEvent.setup();
+      renderEditPage({ seedQuote: 'What was the best trip?' });
+
+      await user.type(screen.getByLabelText(/story title/i), 'Trip');
+      await waitFor(() => expect(mocks.createStory).toHaveBeenCalledTimes(1));
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(writes).toHaveLength(0);
+    });
+
+    it('keeps the draft and the writing going when the answer cannot be recorded', async () => {
+      const writes = serveResponse(500);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const user = userEvent.setup();
+      renderEditPage({ seedQuote: 'Where did Karen call home?', questionId: 'q_home' });
+
+      await user.type(screen.getByLabelText(/story title/i), 'Home');
+
+      await waitFor(() => expect(writes).toHaveLength(1));
+      await waitFor(() => expect(warn).toHaveBeenCalled());
+      expect(mocks.createStory).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Couldn't save")).not.toBeInTheDocument();
+      expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-1/story/new-story-id/edit', { replace: true });
+      warn.mockRestore();
+    });
   });
 
   it('debounces autosave and calls update once after the delay', async () => {

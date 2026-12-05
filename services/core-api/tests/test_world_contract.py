@@ -28,6 +28,9 @@ WORLD_PREFIX = "/api/world/v1"
 WORLD_OPERATIONS: list[tuple[str, str, str]] = [
     ("getWorld", "GET", "/world"),
     ("getWaiting", "GET", "/waiting"),
+    ("listQuestions", "GET", "/questions"),
+    ("respondToQuestion", "PUT", "/questions/q_abc/response"),
+    ("startQuestionConversation", "POST", "/questions/q_abc/conversation"),
     ("streamEvents", "GET", "/events"),
     ("listNodes", "GET", "/nodes"),
     ("getNode", "GET", f"/nodes/{uuid4()}"),

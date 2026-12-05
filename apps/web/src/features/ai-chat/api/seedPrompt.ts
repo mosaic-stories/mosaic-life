@@ -1,16 +1,19 @@
+export type PromptSeedMode = 'question';
+
 export function streamPromptSeed(
   conversationId: string,
   onChunk: (content: string) => void,
   onDone: (messageId: string) => void,
   onError: (message: string) => void,
   onNoop: () => void,
+  seedMode: PromptSeedMode = 'question',
 ): AbortController {
   const controller = new AbortController();
 
   (async () => {
     try {
       const response = await fetch(
-        `/api/ai/conversations/${conversationId}/seed?seed_mode=story_prompt`,
+        `/api/ai/conversations/${conversationId}/seed?seed_mode=${seedMode}`,
         {
           method: 'POST',
           credentials: 'include',

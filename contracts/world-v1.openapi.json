@@ -795,6 +795,235 @@
         "title": "WorldPresent",
         "type": "object"
       },
+      "WorldQuestion": {
+        "description": "One open question for the caller (experimental).",
+        "properties": {
+          "answer_with": {
+            "description": "The ways the question can be answered.",
+            "items": {
+              "enum": [
+                "story",
+                "conversation"
+              ],
+              "type": "string"
+            },
+            "title": "Answer With",
+            "type": "array"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorldQuestionGap"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present for a gap question only."
+          },
+          "id": {
+            "description": "Stable identifier: the same for every member while the gap or starter exists, and it does not reveal the entity.",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`gap` when a rule found it in the caller's view, `starter` for a written question.",
+            "enum": [
+              "gap",
+              "starter"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lens": {
+            "anyOf": [
+              {
+                "const": "house",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The question's lens; null for a starter with none.",
+            "title": "Lens"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "answer_with"
+        ],
+        "title": "WorldQuestion",
+        "type": "object"
+      },
+      "WorldQuestionConversation": {
+        "description": "The biographer conversation started from a question (experimental).",
+        "properties": {
+          "conversation_id": {
+            "description": "A biographer conversation for the legacy whose first message is the question. Open the AI chat on it with seed mode `question` so the biographer's opening streams.",
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "title": "WorldQuestionConversation",
+        "type": "object"
+      },
+      "WorldQuestionGap": {
+        "description": "Why a gap question was asked: the rule, the entity it concerns, a reason.",
+        "properties": {
+          "node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The entity the question concerns, when the rule names one. Always an entity in the caller's own view.",
+            "title": "Node Id"
+          },
+          "reason": {
+            "description": "A written sentence saying why the question is asked, for surfaces to show as provenance.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "rule": {
+            "description": "The house-lens rule that found the gap: `no_home`, `home_thin`, `object_untold` or `no_objects`.",
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "reason"
+        ],
+        "title": "WorldQuestionGap",
+        "type": "object"
+      },
+      "WorldQuestionResponseRecord": {
+        "description": "The reply that is now recorded (experimental).",
+        "properties": {
+          "conversation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "response": {
+            "enum": [
+              "answered",
+              "put_away"
+            ],
+            "title": "Response",
+            "type": "string"
+          },
+          "story_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story Id"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "response",
+          "updated_at"
+        ],
+        "title": "WorldQuestionResponseRecord",
+        "type": "object"
+      },
+      "WorldQuestionResponseWrite": {
+        "description": "The caller's reply to one question (experimental).",
+        "properties": {
+          "response": {
+            "description": "`answered` hides the question from the caller for good; `put_away` hides it for 30 days.",
+            "enum": [
+              "answered",
+              "put_away"
+            ],
+            "title": "Response",
+            "type": "string"
+          },
+          "story_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The story the caller wrote for this question. It must be the caller's own story in this legacy.",
+            "title": "Story Id"
+          }
+        },
+        "required": [
+          "response"
+        ],
+        "title": "WorldQuestionResponseWrite",
+        "type": "object"
+      },
+      "WorldQuestions": {
+        "description": "The caller's open questions for one legacy (experimental).",
+        "properties": {
+          "has_more": {
+            "description": "Whether more questions exist beyond `limit`. Never a count.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/WorldQuestion"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/WorldViewer"
+          }
+        },
+        "required": [
+          "viewer",
+          "questions",
+          "has_more"
+        ],
+        "title": "WorldQuestions",
+        "type": "object"
+      },
       "WorldSnapshot": {
         "description": "The snapshot response.",
         "properties": {
@@ -2201,6 +2430,259 @@
         "summary": "Get one gathered detail (experimental)",
         "tags": [
           "world-knowledge",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/questions": {
+      "get": {
+        "description": "**Experimental.** Open questions for the caller in one legacy, derived only from what the caller can see, so none names an entity the caller cannot. A question is a `gap` (a house-lens rule found it in the caller's view; it carries the rule, the entity when there is one, and a written reason) or a written `starter`. Gap questions come first, then starters in an order that changes daily per member. Each carries a stable `id` and the ways it can be answered. `lens` accepts `house`; without it the read returns house questions and every starter. At most `limit` questions (default 3, maximum 20) are returned and `has_more` says whether others exist, never how many. Questions the caller answered or put away are left out. Only `advocate` and above receive questions: other members get an empty list and `viewer.can_review` false. Members only. Read-only: no change is noted and no model is called. The response carries a weak `ETag` and `Cache-Control: private, no-cache`; `If-None-Match` with the current tag answers 304 with no body.",
+        "operationId": "listQuestions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`house` returns only house questions. Without it, house questions and every starter.",
+            "in": "query",
+            "name": "lens",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "house",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`house` returns only house questions. Without it, house questions and every starter.",
+              "title": "Lens"
+            }
+          },
+          {
+            "description": "Most questions to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 3,
+              "description": "Most questions to return.",
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `ETag` of the answer the caller holds. A match answers 304.",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `ETag` of the answer the caller holds. A match answers 304.",
+              "title": "If-None-Match"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldQuestions"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Weak tag of the caller's view, responses and the date. Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Nothing changed since `If-None-Match`; no body.",
+            "headers": {
+              "ETag": {
+                "description": "Weak tag of the caller's view, responses and the date. Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a legacy's open questions (experimental)",
+        "tags": [
+          "world-questions",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/questions/{question_id}/conversation": {
+      "post": {
+        "description": "**Experimental.** Creates a biographer conversation linked to the legacy whose first message is the question, records the question as `answered` with that conversation, and returns `conversation_id`, all in one transaction. Open the AI chat on it with seed mode `question` and the biographer's opening streams through the existing seed path. Requires role `advocate` or above (403). 404 unless `question_id` is among the caller's open questions, and then no conversation is created.",
+        "operationId": "startQuestionConversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldQuestionConversation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role below `advocate`"
+          },
+          "404": {
+            "description": "The question is not among the caller's open questions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Talk a question through with the biographer (experimental)",
+        "tags": [
+          "world-questions",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/questions/{question_id}/response": {
+      "put": {
+        "description": "**Experimental.** Records the caller's reply to one of their open questions; the latest reply replaces an earlier one. `answered` (with the caller's own `story_id` in this legacy, if they wrote one) hides the question from the caller for good; `put_away` hides it for 30 days. Other members' questions and the legacy's knowledge are unchanged and no world change is recorded. Requires role `advocate` or above (403). 404 unless `question_id` is among the caller's open questions, so replies cannot be planted for arbitrary keys. 422 unless `story_id`, when given, is the caller's own story in this legacy.",
+        "operationId": "respondToQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorldQuestionResponseWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldQuestionResponseRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role below `advocate`"
+          },
+          "404": {
+            "description": "The question is not among the caller's open questions"
+          },
+          "422": {
+            "description": "The story is not the caller's own story in this legacy"
+          }
+        },
+        "summary": "Answer a question or put it away (experimental)",
+        "tags": [
+          "world-questions",
           "experimental"
         ],
         "x-experimental": true

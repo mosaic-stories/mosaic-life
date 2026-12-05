@@ -35,6 +35,18 @@ export {
 } from './review';
 export { getWaiting, type WaitingDetail, type WorldWaiting } from './waiting';
 export {
+  listQuestions,
+  respondToQuestion,
+  startQuestionConversation,
+  type ListQuestionsOptions,
+  type RespondToQuestionBody,
+  type WorldQuestionConversation,
+  type WorldQuestionResponseRecord,
+  type WorldQuestion,
+  type WorldQuestionGap,
+  type WorldQuestions,
+} from './questions';
+export {
   subscribeWorldEvents,
   WORLD_EVENT_TYPES,
   type EventSourceLike,

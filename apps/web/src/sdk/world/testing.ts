@@ -7,6 +7,10 @@ import type { paths } from './schema';
 export const worldPaths = {
   snapshot: '/api/world/v1/legacies/{legacy_id}/world',
   waiting: '/api/world/v1/legacies/{legacy_id}/waiting',
+  questions: '/api/world/v1/legacies/{legacy_id}/questions',
+  questionResponse: '/api/world/v1/legacies/{legacy_id}/questions/{question_id}/response',
+  questionConversation:
+    '/api/world/v1/legacies/{legacy_id}/questions/{question_id}/conversation',
   events: '/api/world/v1/legacies/{legacy_id}/events',
   confirm: '/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/confirm',
   dispute: '/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/dispute',

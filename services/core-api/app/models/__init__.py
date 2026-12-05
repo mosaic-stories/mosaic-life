@@ -25,11 +25,11 @@ from .tag import Tag
 from .notification import Notification
 from .person import Person
 from .profile_settings import ProfileSettings
+from .question_response import QuestionResponse
 from .relationship import Relationship
 from .story import Story
 from .story_context import ContextFact, StoryContext
 from .story_evolution import StoryEvolutionSession
-from .story_prompt import StoryPrompt
 from .story_reaction import StoryReaction
 from .story_response import StoryResponse
 from .story_version import StoryVersion
@@ -68,13 +68,13 @@ __all__ = [
     "Notification",
     "Person",
     "ProfileSettings",
+    "QuestionResponse",
     "Relationship",
     "Story",
     "StoryChunk",
     "StoryContext",
     "StoryEvolutionSession",
     "StoryLegacy",
-    "StoryPrompt",
     "StoryReaction",
     "StoryResponse",
     "StoryVersion",

@@ -94,6 +94,23 @@ async function mockApp(page: Page, { waiting }: { waiting: boolean }) {
         : { count: 0, newest_at: null, sample: [] },
     }),
   );
+  // The one question Overview asks, for the legacy the member contributes to.
+  await page.route(globPath(worldPaths.questions) + '*', (route) =>
+    json(route, {
+      viewer: { role: 'advocate', can_review: true },
+      questions: [
+        {
+          id: 'q_starter',
+          lens: null,
+          kind: 'starter',
+          text: 'What made Margaret laugh?',
+          gap: null,
+          answer_with: ['story', 'conversation'],
+        },
+      ],
+      has_more: false,
+    }),
+  );
   await page.route(globPath(worldPaths.snapshot) + '*', (route) =>
     json(route, makeWorld(ENTITIES, { stories: STORIES })),
   );
@@ -117,7 +134,10 @@ test.describe('Overview: gathered details', () => {
     await page.goto('/my/overview');
 
     await card(page).getByRole('link', { name: `Take a look at ${LEGACY_NAME}` }).click();
-    await expect(page).toHaveURL(new RegExp(`/legacy/${LEGACY_ID}\\?tab=details$`));
+    // The link names the waiting details so the section can reveal them.
+    await expect(page).toHaveURL(
+      new RegExp(`/legacy/${LEGACY_ID}\\?tab=details&waiting=node-2%2Cnode-3$`),
+    );
     // Confirmed first, at the top.
     await expect(page.getByRole('region', { name: 'Confirmed' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Confirmed' }).getByRole('heading', { name: 'Mill Street' })).toBeVisible();
@@ -140,6 +160,15 @@ test.describe('Overview: gathered details', () => {
     expect(await page.locator('body').innerText()).not.toMatch(
       /caught up|all done|finished|nothing (left|waiting|to review)|no details/i,
     );
+  });
+
+  test('shows one question for the legacy', async ({ page }) => {
+    await mockApp(page, { waiting: true });
+    await page.goto('/my/overview');
+
+    const question = page.getByRole('region', { name: `A question about ${LEGACY_NAME}` });
+    await expect(question).toContainText('What made Margaret laugh?');
+    await expect(card(page)).toBeVisible();
   });
 
   test('no navigation item carries a badge or a count', async ({ page }) => {

@@ -1,0 +1,124 @@
+# Question catalog for the World API question engine (OpenSpec change: question-engine).
+#
+# NOTE: This copy needs human review against the product's warm register
+# before merge. Readers are grieving families: keep the tone gentle and
+# unhurried, with no counts, no urgency and no clinical wording.
+#
+# Placeholders:
+#   {name}   the legacy's name (allowed everywhere except reasons)
+#   {entity} the place or object a question concerns (only on rules that name
+#            an entity: home_thin, object_untold; never on starters)
+#
+# rules:    one entry per house rule. `phrasings` holds 1-3 variants; the
+#           entity chooses one deterministically. `reason` is the written
+#           sentence shown as the gap's provenance (no placeholders).
+# starters: written questions shown after gap questions. `lens` is optional
+#           (only `house` is known); a starter with no lens is returned only
+#           when no lens is requested. `category` is optional.
+
+rules:
+  no_home:
+    reason: "No home has been described yet"
+    phrasings:
+      - "Where did {name} call home?"
+      - "What was the home you picture when you think of {name}?"
+      - "Where did {name} feel most at home?"
+
+  home_thin:
+    reason: "This home has only been touched on once"
+    phrasings:
+      - "What do you remember about {entity}? Which room did everyone end up in?"
+      - "When you think of {entity}, what comes to mind first about {name}'s days there?"
+      - "What was it like to walk through the door at {entity}?"
+
+  object_untold:
+    reason: "This keepsake has been mentioned but its story has not been told"
+    phrasings:
+      - "Tell us about {entity}. Where was it kept?"
+      - "What was the story behind {entity}?"
+      - "Who gave {entity} to {name}, or where did it come from?"
+
+  no_objects:
+    reason: "No keepsakes or belongings have been described yet"
+    phrasings:
+      - "What's something of {name}'s you'd know anywhere?"
+      - "Is there something {name} owned that you could never part with?"
+      - "What did {name} always keep close by?"
+
+starters:
+  # General starters (ids carried over from the retired story-prompt templates).
+  - id: "meals_001"
+    category: "meals_traditions"
+    lens: "house"
+    text: "What's a favorite meal or tradition you shared with {name}?"
+  - id: "meals_002"
+    category: "meals_traditions"
+    lens: "house"
+    text: "Did {name} have a signature dish or recipe they were known for?"
+  - id: "meals_003"
+    category: "meals_traditions"
+    lens: "house"
+    text: "Was there a holiday tradition that {name} always looked forward to?"
+  - id: "lessons_001"
+    category: "life_lessons"
+    text: "What's the best piece of advice {name} ever gave you?"
+  - id: "lessons_002"
+    category: "life_lessons"
+    text: "Was there a moment when {name} taught you something without saying a word?"
+  - id: "lessons_003"
+    category: "life_lessons"
+    text: "What value or principle did {name} live by that you most admire?"
+  - id: "funny_001"
+    category: "funny_moments"
+    text: "What's a story about {name} that always makes you laugh?"
+  - id: "funny_002"
+    category: "funny_moments"
+    text: "Did {name} have a favorite joke or saying that everyone remembers?"
+  - id: "rel_001"
+    category: "relationships"
+    text: "How did you first meet {name}, and what was your earliest impression?"
+  - id: "rel_002"
+    category: "relationships"
+    text: "Who was {name}'s closest friend, and what made that bond special?"
+  - id: "mile_001"
+    category: "milestones"
+    text: "What's a proud moment in {name}'s life that deserves to be remembered?"
+  - id: "mile_002"
+    category: "milestones"
+    text: "Was there a turning point in {name}'s life that shaped who they became?"
+  - id: "passions_001"
+    category: "passions"
+    text: "What was {name} most passionate about, and how did they share that passion?"
+  - id: "passions_002"
+    category: "passions"
+    text: "Did {name} have a hobby or interest that surprised people?"
+
+  # New house routine starters.
+  - id: "house_001"
+    category: "home_routines"
+    lens: "house"
+    text: "What was on {name}'s kitchen table every morning?"
+  - id: "house_002"
+    category: "home_routines"
+    lens: "house"
+    text: "Which chair was always {name}'s?"
+  - id: "house_003"
+    category: "home_routines"
+    lens: "house"
+    text: "What sounds or smells tell you that you're in {name}'s home?"
+  - id: "house_004"
+    category: "home_routines"
+    lens: "house"
+    text: "Where did {name} like to sit when the day was winding down?"
+  - id: "house_005"
+    category: "home_routines"
+    lens: "house"
+    text: "What did {name} do first when they came through the front door?"
+  - id: "house_006"
+    category: "home_routines"
+    lens: "house"
+    text: "Was there a spot in {name}'s home where the family always gathered?"
+  - id: "house_007"
+    category: "home_routines"
+    lens: "house"
+    text: "What small chore or habit around the house was just like {name}?"

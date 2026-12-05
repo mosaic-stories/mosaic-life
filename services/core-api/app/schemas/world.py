@@ -179,3 +179,88 @@ class WorldWaiting(BaseModel):
 
     viewer: WorldViewer
     details: WorldWaitingDetails
+
+
+class WorldQuestionGap(BaseModel):
+    """Why a gap question was asked: the rule, the entity it concerns, a reason."""
+
+    rule: str = Field(
+        description="The house-lens rule that found the gap: `no_home`, "
+        "`home_thin`, `object_untold` or `no_objects`."
+    )
+    node_id: UUID | None = Field(
+        default=None,
+        description="The entity the question concerns, when the rule names one. "
+        "Always an entity in the caller's own view.",
+    )
+    reason: str = Field(
+        description="A written sentence saying why the question is asked, for "
+        "surfaces to show as provenance."
+    )
+
+
+class WorldQuestion(BaseModel):
+    """One open question for the caller (experimental)."""
+
+    id: str = Field(
+        description="Stable identifier: the same for every member while the gap or "
+        "starter exists, and it does not reveal the entity."
+    )
+    lens: Literal["house"] | None = Field(
+        default=None, description="The question's lens; null for a starter with none."
+    )
+    kind: Literal["gap", "starter"] = Field(
+        description="`gap` when a rule found it in the caller's view, `starter` for "
+        "a written question."
+    )
+    text: str
+    gap: WorldQuestionGap | None = Field(
+        default=None, description="Present for a gap question only."
+    )
+    answer_with: list[Literal["story", "conversation"]] = Field(
+        description="The ways the question can be answered."
+    )
+
+
+class WorldQuestions(BaseModel):
+    """The caller's open questions for one legacy (experimental)."""
+
+    viewer: WorldViewer
+    questions: list[WorldQuestion]
+    has_more: bool = Field(
+        description="Whether more questions exist beyond `limit`. Never a count."
+    )
+
+
+class WorldQuestionResponseWrite(BaseModel):
+    """The caller's reply to one question (experimental)."""
+
+    response: Literal["answered", "put_away"] = Field(
+        description="`answered` hides the question from the caller for good; "
+        "`put_away` hides it for 30 days."
+    )
+    story_id: UUID | None = Field(
+        default=None,
+        description="The story the caller wrote for this question. It must be the "
+        "caller's own story in this legacy.",
+    )
+
+
+class WorldQuestionResponseRecord(BaseModel):
+    """The reply that is now recorded (experimental)."""
+
+    question_id: str
+    response: Literal["answered", "put_away"]
+    story_id: UUID | None = None
+    conversation_id: UUID | None = None
+    updated_at: datetime
+
+
+class WorldQuestionConversation(BaseModel):
+    """The biographer conversation started from a question (experimental)."""
+
+    conversation_id: UUID = Field(
+        description="A biographer conversation for the legacy whose first message is "
+        "the question. Open the AI chat on it with seed mode `question` so the "
+        "biographer's opening streams."
+    )

@@ -6,13 +6,14 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from opentelemetry import trace
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..models.ai import AIConversation, AIMessage
 from ..models.associations import ConversationLegacy, StoryLegacy
 from ..models.legacy import Legacy, LegacyMember
+from ..models.question_response import QuestionResponse
 from ..models.story import Story
 from ..models.story_evolution import StoryEvolutionSession
 from ..schemas.ai import (
@@ -676,6 +677,13 @@ async def delete_conversation(
         HTTPException: 404 if not found.
     """
     conversation = await get_conversation(db, conversation_id, user_id)
+    # Responses that cite the conversation keep their row without the reference
+    # (explicit, so it does not depend on the database enforcing SET NULL).
+    await db.execute(
+        update(QuestionResponse)
+        .where(QuestionResponse.conversation_id == conversation_id)
+        .values(conversation_id=None)
+    )
     await db.delete(conversation)
     await db.commit()
 

@@ -10,13 +10,14 @@ from uuid import UUID
 
 from fastapi import BackgroundTasks, HTTPException
 from opentelemetry import trace
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..config import get_settings
 from ..models.associations import StoryLegacy
 from ..models.legacy import Legacy, LegacyMember
+from ..models.question_response import QuestionResponse
 from ..models.story import Story
 from ..models.story_reaction import StoryReaction as StoryReactionModel
 from ..models.story_response import StoryResponse as StoryResponseModel
@@ -145,7 +146,7 @@ def _as_aware_utc(value: datetime | None) -> datetime | None:
     `DateTime(timezone=True)` columns; every write path stores UTC, so a
     naive read is treated as UTC. Without this, comparing a naive read
     against `datetime.now(timezone.utc)` raises `TypeError`. See the same
-    pattern in `app.auth.middleware` and `app.services.story_prompts`.
+    pattern in `app.auth.middleware`.
     """
     if value is None:
         return None
@@ -1611,6 +1612,14 @@ async def delete_story(
         "story.removed",
     )
     await remove_story_knowledge(db, story_id)
+
+    # Responses that cite the story keep their row without the reference
+    # (explicit, so it does not depend on the database enforcing SET NULL).
+    await db.execute(
+        update(QuestionResponse)
+        .where(QuestionResponse.story_id == story_id)
+        .values(story_id=None)
+    )
 
     # Delete story (associations will cascade)
     await db.delete(story)

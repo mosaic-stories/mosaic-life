@@ -9,6 +9,7 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { subscribeWorldEvents } from '@/sdk/world';
+import { invalidateQuestions } from '@/features/questions/hooks/useQuestions';
 import { worldQuery } from './useWorld';
 
 export function useWorldLive(legacyId: string, active: boolean): void {
@@ -37,10 +38,20 @@ export function useWorldLive(legacyId: string, active: boolean): void {
       }
     };
 
+    // The legacy page's question card reads the same World view, so the same
+    // events and syncs mark its list stale. No stream of its own is opened.
+    const stale = (): void => void invalidateQuestions(queryClient, legacyId).catch(() => undefined);
+
     const stop = subscribeWorldEvents(legacyId, {
       includeDisputed: true,
-      onEvent: () => void sync().catch(() => undefined),
-      onSyncNeeded: sync,
+      onEvent: () => {
+        stale();
+        void sync().catch(() => undefined);
+      },
+      onSyncNeeded: async () => {
+        stale();
+        await sync();
+      },
     });
     // Nothing syncs when the stream first opens, so cover the gap since the load.
     void sync().catch(() => undefined);
