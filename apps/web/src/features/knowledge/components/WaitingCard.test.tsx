@@ -113,11 +113,11 @@ describe('WaitingCard', () => {
     state.legacies = [entry('a', ['Aunt Rose']), entry('b', ['Uncle Bo'])];
     renderCard();
     const link = screen.getByRole('link', { name: 'Take a look at Legacy a' });
-    expect(link).toHaveAttribute('href', '/legacy/a?tab=details');
+    expect(link).toHaveAttribute('href', '/legacy/a?tab=details&waiting=a-0');
     expect(link).toHaveTextContent('Take a look');
     expect(screen.getByRole('link', { name: 'Take a look at Legacy b' })).toHaveAttribute(
       'href',
-      '/legacy/b?tab=details',
+      '/legacy/b?tab=details&waiting=b-0',
     );
   });
 
@@ -131,7 +131,10 @@ describe('WaitingCard', () => {
 
     expect(screen.getAllByRole('listitem')).toHaveLength(5);
     expect(screen.getByText('Legacy e')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show fewer' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
   });
 
   it('offers no "Show more" for three legacies or fewer', () => {
@@ -207,6 +210,21 @@ describe('WaitingCard', () => {
       renderCard();
       await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
       expect(screen.getByRole('heading', { name: 'Gathered from stories' })).toHaveFocus();
+    });
+
+    it('moves focus to a stable fallback when the final entry is put away', async () => {
+      state.legacies = [entry('a', ['Aunt Rose'])];
+      const fallback = document.createElement('h2');
+      fallback.id = 'dashboard-my-legacies-heading';
+      fallback.tabIndex = -1;
+      fallback.textContent = 'My Legacies';
+      document.body.appendChild(fallback);
+
+      renderCard();
+      await userEvent.click(screen.getByRole('button', { name: 'Not now for Legacy a' }));
+
+      expect(fallback).toHaveFocus();
+      fallback.remove();
     });
 
     it('asks nothing of the server and leaves the details alone', async () => {

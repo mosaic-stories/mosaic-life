@@ -30,8 +30,10 @@ export function legacyMediaPath(legacyId: string): string {
 }
 
 /** The legacy page's People & Places section, as every member opens it; the target for a waiting-details entry. */
-export function legacyDetailsPath(legacyId: string): string {
-  return `/legacy/${legacyId}?tab=details`;
+export function legacyDetailsPath(legacyId: string, waitingDetailIds?: string[]): string {
+  const params = new URLSearchParams({ tab: 'details' });
+  if (waitingDetailIds?.length) params.set('waiting', waitingDetailIds.join(','));
+  return `/legacy/${legacyId}?${params.toString()}`;
 }
 
 /** True for `/my` and anything under `/my/`. */

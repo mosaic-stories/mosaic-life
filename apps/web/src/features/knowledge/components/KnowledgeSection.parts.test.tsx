@@ -13,11 +13,11 @@ const SNAPSHOT = mswPath(worldPaths.snapshot);
 const CONFIRM = mswPath(worldPaths.confirm);
 const WITHDRAW = mswPath(worldPaths.withdraw);
 
-function renderSection() {
+function renderSection(initialEntry = '/') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <KnowledgeSection legacyId="legacy-1" />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -137,6 +137,23 @@ describe('Confirmed details come before details no one has reviewed', () => {
     expect(await within(first).findByText('Confirmed 060')).toBeInTheDocument();
     expect(cardsIn(first)).toHaveLength(60);
     expect(within(first).queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.getElementById('detail-card-n-k50')).toHaveFocus(),
+    );
+  }, PAGING_TIMEOUT_MS);
+
+  it('reveals and focuses a detail named by an Overview waiting link', async () => {
+    const suggestedDetails = Array.from({ length: 120 }, (_, i) =>
+      suggested(`s${i}`, `Friend ${String(i + 1).padStart(3, '0')}`),
+    );
+    const zed = suggested('zed', 'Zed Hart');
+    serve([...suggestedDetails, zed]);
+
+    renderSection('/legacy/legacy-1?tab=details&waiting=n-zed');
+
+    const zedCard = await screen.findByText('Zed Hart');
+    const card = zedCard.closest('[data-testid="detail-card"]');
+    await waitFor(() => expect(card).toHaveFocus());
   }, PAGING_TIMEOUT_MS);
 
   it('shows only the suggested part, with no empty heading, when nothing is confirmed', async () => {
@@ -173,6 +190,11 @@ describe('Confirmed details come before details no one has reviewed', () => {
     expect(within(second).queryByText('Aunt Rosa')).not.toBeInTheDocument();
     expect(await screen.findByText('Marked Aunt Rosa as right.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Suggested from stories' }),
+      ).toHaveFocus(),
+    );
 
     // Undo puts it back under "Suggested from stories".
     await user.click(screen.getByRole('button', { name: 'Undo' }));
@@ -200,6 +222,9 @@ describe('Confirmed details come before details no one has reviewed', () => {
     expect(within(screen.getByRole('region', { name: 'Confirmed' })).getByText('Aunt Rosa')).toBeInTheDocument();
     expect(await screen.findByText('Marked Aunt Rosa as right.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'People & Places' })).toHaveFocus(),
+    );
   });
 
   it('shows an admirer the confirmed details only, as one list', async () => {

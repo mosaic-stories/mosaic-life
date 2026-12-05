@@ -52,4 +52,10 @@ describe('legacyDetailsPath', () => {
   it('opens the legacy page on its People & Places section', () => {
     expect(legacyDetailsPath('abc-123')).toBe('/legacy/abc-123?tab=details');
   });
+
+  it('includes waiting detail ids when arriving from the Overview card', () => {
+    expect(legacyDetailsPath('abc-123', ['detail-a', 'detail-b'])).toBe(
+      '/legacy/abc-123?tab=details&waiting=detail-a%2Cdetail-b',
+    );
+  });
 });

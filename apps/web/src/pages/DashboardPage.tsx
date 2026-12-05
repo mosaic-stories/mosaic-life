@@ -33,7 +33,13 @@ export default function DashboardPage() {
             {/* My Legacies */}
             <section>
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-serif font-medium tracking-tight">My Legacies</h2>
+                <h2
+                  id="dashboard-my-legacies-heading"
+                  tabIndex={-1}
+                  className="text-lg font-serif font-medium tracking-tight focus:outline-none"
+                >
+                  My Legacies
+                </h2>
                 <Link
                   to="/my/legacies"
                   className="text-xs text-theme-primary font-medium hover:underline"

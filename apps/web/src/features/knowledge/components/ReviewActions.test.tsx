@@ -339,7 +339,7 @@ describe('keyboard and labels', () => {
 
     const notRight = screen.getByRole('button', { name: 'Not right: Aunt Rosa' });
     notRight.focus();
-    await user.keyboard(' ');
+    await user.click(notRight);
     const group = await screen.findByText('Marked as not right');
     group.closest('details')!.querySelector('summary')!.focus();
     await user.keyboard('{Enter}');

@@ -32,7 +32,10 @@ function viewItem(legacyId: string, item: WaitingItem): ItemView | null {
       const names = item.sample.map((d) => d.name).slice(0, 3);
       if (names.length === 0) return null;
       const parts = item.count > names.length ? [...names, 'others'] : names;
-      return { text: joinNames(parts), href: legacyDetailsPath(legacyId) };
+      return {
+        text: joinNames(parts),
+        href: legacyDetailsPath(legacyId, item.sample.map((detail) => detail.id)),
+      };
     }
   }
 }
@@ -102,7 +105,13 @@ function Entry({ legacy, onNotNow }: { legacy: WaitingLegacy; onNotNow: () => vo
   );
 }
 
-export default function WaitingCard({ legacies }: { legacies: Legacy[] | undefined }) {
+export default function WaitingCard({
+  legacies,
+  fallbackFocusId = 'dashboard-my-legacies-heading',
+}: {
+  legacies: Legacy[] | undefined;
+  fallbackFocusId?: string;
+}) {
   const headingId = useId();
   const [showAll, setShowAll] = useState(false);
   const { user } = useAuth();
@@ -113,13 +122,17 @@ export default function WaitingCard({ legacies }: { legacies: Legacy[] | undefin
   const { legacies: allWaiting, isLoading } = useWaiting(legacies);
 
   // The "Not now" button just chosen is gone, so keep keyboard focus in the
-  // card (its heading) rather than letting it fall back to the page start.
+  // card (or in a stable nearby heading if this was the final entry).
+  const waiting = allWaiting.filter((legacy) => !isPutAway(userId, legacy.legacyId, seenOf(legacy)));
+
   useEffect(() => {
-    if (putAwayCount > 0) headingRef.current?.focus();
-  }, [putAwayCount]);
+    if (putAwayCount > 0) {
+      if (waiting.length > 0) headingRef.current?.focus();
+      else document.getElementById(fallbackFocusId)?.focus();
+    }
+  }, [putAwayCount, waiting.length, fallbackFocusId]);
 
   if (isLoading) return null;
-  const waiting = allWaiting.filter((legacy) => !isPutAway(userId, legacy.legacyId, seenOf(legacy)));
   if (waiting.length === 0) return null;
 
   const notNow = (legacy: WaitingLegacy) => {

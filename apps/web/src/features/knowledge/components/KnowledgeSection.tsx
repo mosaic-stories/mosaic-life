@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AlertCircle, Loader2, PenLine, Users } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useWorld } from '@/features/knowledge/hooks/useWorld';
@@ -28,6 +29,7 @@ export default function KnowledgeSection({
   onAddStory,
   renderActions,
 }: KnowledgeSectionProps) {
+  const [searchParams] = useSearchParams();
   const query = useWorld(legacyId);
   // Details and reviews from elsewhere appear without a reload while this is open.
   useWorldLive(legacyId, query.data !== undefined);
@@ -45,6 +47,10 @@ export default function KnowledgeSection({
   const [shownSuggested, setShownSuggested] = useState(PAGE_SIZE);
   const [shownNotRight, setShownNotRight] = useState(PAGE_SIZE);
   const suggestedHeading = useRef<HTMLHeadingElement>(null);
+  const peopleHeading = useRef<HTMLHeadingElement>(null);
+  const pendingReviewFocus = useRef(false);
+  const pendingRevealId = useRef<string | null>(null);
+  const appliedWaitingHighlight = useRef<string | null>(null);
   const showJumpLine = canReview && parts.confirmed.length > 0 && parts.suggested.length > 0;
   // Details marked not right stay recoverable for reviewers only.
   const notRightNodes = details?.notRight.slice(0, shownNotRight) ?? [];
@@ -52,8 +58,60 @@ export default function KnowledgeSection({
   const actionsFor = (node: Detail) => {
     if (renderActions) return renderActions(node, canReview);
     if (!canReview) return undefined;
-    return <ReviewControls node={node} onReview={review} />;
+    return (
+      <ReviewControls
+        node={node}
+        onReview={(detail, action) => {
+          pendingReviewFocus.current = true;
+          review(detail, action);
+        }}
+      />
+    );
   };
+
+  useEffect(() => {
+    if (!pendingReviewFocus.current) return;
+    pendingReviewFocus.current = false;
+    const frame = requestAnimationFrame(() => {
+      if (suggestedHeading.current) suggestedHeading.current.focus();
+      else peopleHeading.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [details, parts.confirmed.length, parts.suggested.length, notice]);
+
+  useEffect(() => {
+    if (!pendingRevealId.current) return;
+    const detailId = pendingRevealId.current;
+    pendingRevealId.current = null;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`detail-card-${detailId}`)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [shownConfirmed, shownSuggested, shownNotRight]);
+
+  useEffect(() => {
+    if (!details) return;
+    const waitingParam = searchParams.get('waiting');
+    if (!waitingParam || appliedWaitingHighlight.current === waitingParam) return;
+    appliedWaitingHighlight.current = waitingParam;
+    const waitingIds = new Set(waitingParam.split(',').filter(Boolean));
+    let needed = PAGE_SIZE;
+    parts.suggested.forEach((detail, index) => {
+      if (waitingIds.has(detail.id)) needed = Math.max(needed, index + 1);
+    });
+    setShownSuggested((shown) => Math.max(shown, needed));
+    const firstId = parts.suggested.find((detail) => waitingIds.has(detail.id))?.id;
+    if (firstId) {
+      const frame = requestAnimationFrame(() => {
+        const target = document.getElementById(`detail-card-${firstId}`);
+        target?.focus();
+        if (typeof target?.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'center' });
+        }
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [details, parts.suggested, searchParams]);
 
   /** One part of the main list: its heading, its kinds, and its own "Show more". */
   const renderPart = ({
@@ -130,7 +188,11 @@ export default function KnowledgeSection({
 
   return (
     <div className="space-y-6">
-      <h2 className="font-serif text-xl sm:text-[22px] font-semibold text-neutral-900">
+      <h2
+        ref={peopleHeading}
+        tabIndex={-1}
+        className="font-serif text-xl sm:text-[22px] font-semibold text-neutral-900 focus:outline-none"
+      >
         People &amp; Places
       </h2>
 
@@ -152,7 +214,14 @@ export default function KnowledgeSection({
               <AlertCircle className="size-5" aria-hidden="true" />
               <p>We couldn&apos;t load these details just now.</p>
             </div>
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                pendingReviewFocus.current = true;
+                void query.refetch();
+              }}
+            >
               Try again
             </Button>
           </div>
@@ -199,7 +268,10 @@ export default function KnowledgeSection({
           heading: canReview ? 'Confirmed' : undefined,
           all: parts.confirmed,
           shown: shownConfirmed,
-          onMore: () => setShownConfirmed((n) => n + PAGE_SIZE),
+          onMore: () => {
+            pendingRevealId.current = parts.confirmed[shownConfirmed]?.id ?? null;
+            setShownConfirmed((n) => n + PAGE_SIZE);
+          },
         })}
 
       {details &&
@@ -208,7 +280,10 @@ export default function KnowledgeSection({
           heading: 'Suggested from stories',
           all: parts.suggested,
           shown: shownSuggested,
-          onMore: () => setShownSuggested((n) => n + PAGE_SIZE),
+          onMore: () => {
+            pendingRevealId.current = parts.suggested[shownSuggested]?.id ?? null;
+            setShownSuggested((n) => n + PAGE_SIZE);
+          },
           headingRef: suggestedHeading,
         })}
 
@@ -223,11 +298,25 @@ export default function KnowledgeSection({
                 key={node.id}
                 node={node}
                 legacyId={legacyId}
-                actions={<WithdrawControl node={node} onReview={review} />}
+                actions={
+                  <WithdrawControl
+                    node={node}
+                    onReview={(detail, action) => {
+                      pendingReviewFocus.current = true;
+                      review(detail, action);
+                    }}
+                  />
+                }
               />
             ))}
             {details.notRight.length > shownNotRight && (
-              <Button variant="outline" onClick={() => setShownNotRight((n) => n + PAGE_SIZE)}>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    pendingRevealId.current = details.notRight[shownNotRight]?.id ?? null;
+                    setShownNotRight((n) => n + PAGE_SIZE);
+                  }}
+                >
                 Show more marked details
               </Button>
             )}
@@ -241,12 +330,28 @@ export default function KnowledgeSection({
             <span>{notice.text}</span>
             <span className="flex shrink-0 items-center gap-2">
               {notice.kind === 'done' && (
-                <Button type="button" variant="outline" size="sm" onClick={notice.undo}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    pendingReviewFocus.current = true;
+                    notice.undo();
+                  }}
+                >
                   Undo
                 </Button>
               )}
               {notice.kind === 'error' && notice.retry && (
-                <Button type="button" variant="outline" size="sm" onClick={notice.retry}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    pendingReviewFocus.current = true;
+                    notice.retry?.();
+                  }}
+                >
                   Try again
                 </Button>
               )}
