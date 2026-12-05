@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { useLocation } from 'react-router-dom';
@@ -122,8 +122,10 @@ describe('LegaciesPage', () => {
     await user.selectOptions(screen.getByRole('combobox'), 'alpha');
     await user.type(screen.getByPlaceholderText('Search legacies...'), 'margaret');
 
-    expect(screen.getByTestId('location-search')).toHaveTextContent(
-      '?tab=legacies&filter=connected&foo=bar&view=list&sort=alpha&search=margaret',
+    await waitFor(() =>
+      expect(screen.getByTestId('location-search')).toHaveTextContent(
+        '?tab=legacies&filter=connected&foo=bar&view=list&sort=alpha&search=margaret',
+      ),
     );
   });
 });

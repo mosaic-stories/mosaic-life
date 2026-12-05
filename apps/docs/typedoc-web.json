@@ -1,6 +1,7 @@
 {
   "$schema": "https://typedoc.org/schema.json",
-  "entryPoints": ["../apps/web/src"],
+  "entryPoints": ["../../apps/web/src"],
+  "tsconfig": "../../apps/web/tsconfig.json",
   "entryPointStrategy": "expand",
   "out": "docs/reference/typescript/web",
   "plugin": ["typedoc-plugin-markdown"],

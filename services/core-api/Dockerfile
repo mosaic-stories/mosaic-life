@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-slim AS base
+FROM python:3.15.2-slim-trixie AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -12,16 +12,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
   && rm -rf /var/lib/apt/lists/*
 
-# uv is used only to export the locked dependency set; packages still install into
-# the system interpreter with pip, so paths (alembic, uvicorn) are unchanged.
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /usr/local/bin/uv
 
 # Install the exact versions from uv.lock (the set CI tests), not the newest versions
 # that the pyproject ranges allow. Copied before the app code for layer caching.
 COPY pyproject.toml uv.lock ./
-RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements.txt \
- && pip install --no-cache-dir --upgrade pip \
- && pip install --no-cache-dir -r /tmp/requirements.txt \
+RUN uv export --locked --no-dev --no-emit-project --no-hashes -o /tmp/requirements.txt \
+ && uv pip sync --system --no-cache /tmp/requirements.txt \
  && rm /tmp/requirements.txt
 
 # Copy application files
@@ -32,7 +29,7 @@ COPY scripts ./scripts
 COPY tests ./tests
 
 # Install the project itself; dependencies are already satisfied from the lock.
-RUN pip install --no-cache-dir --no-deps .
+RUN uv pip install --system --no-cache --no-deps .
 
 EXPOSE 8080
 

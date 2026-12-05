@@ -56,8 +56,8 @@
 
 ### 2.2 Language & runtimes
 
-* **Node:** 22.22.1 via the repo root `.nvmrc`; **package manager:** **pnpm**.
-* **Python:** 3.12; **env:** **uv** (preferred) or `venv` fallback.
+* **Node:** 26.14.0 via the repo root `.nvmrc`.
+* **Python:** 3.15.2 via the repo root `.python-version` and **uv**.
 
 ### 2.3 Package management
 
@@ -81,9 +81,11 @@
 * **Stylelint** only if CSS modules are used (prefer Tailwind/Tokens for styling).
 
 ### 3.3 Python
-
 * **Black** for formatting, **Ruff** for linting (includes import sorting) and simple checks.
 * **MyPy** with strict settings on services and SDKs.
+* Use parenthesized exception tuples for multiple exception types:
+  `except (ValueError, AttributeError, TypeError):`. Do not use PEP 758
+  comma-separated exception syntax.
 
 ---
 

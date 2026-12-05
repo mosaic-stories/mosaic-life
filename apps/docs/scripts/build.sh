@@ -18,7 +18,7 @@ bash "$SCRIPT_DIR/generate-typedoc.sh"
 
 # Step 3: Install Python dependencies
 echo "[docs] Step 3/4: Installing Python dependencies..."
-uv sync
+uv sync --locked
 
 # Step 4: Build MkDocs site
 echo "[docs] Step 4/4: Building MkDocs site..."

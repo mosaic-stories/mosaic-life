@@ -38,7 +38,8 @@ When someone passes away, the memories scattered across family and friends begin
 
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose
 - [nvm](https://github.com/nvm-sh/nvm) for managing Node.js versions locally
-- [Node.js](https://nodejs.org/) 22.22.1 (installed via `nvm`)
+- [Node.js](https://nodejs.org/) 26.14.0 (installed via `nvm`)
+- Python 3.15.2 (installed via `uv`)
 - [uv](https://docs.astral.sh/uv/) (Python package manager)
 - [just](https://github.com/casey/just) (command runner — optional but recommended)
 
@@ -52,6 +53,7 @@ cd mosaic-life
 # Install and activate the repo's pinned Node.js version
 nvm install
 nvm use
+uv python install
 
 # Start all services (PostgreSQL, API, frontend, Jaeger, etc.)
 docker compose -f infra/compose/docker-compose.yml up -d
@@ -162,18 +164,20 @@ Production images are built and pushed to ECR by CI (`.github/workflows/build-pu
 just rebuild-docker      # Rebuild the local compose stack from scratch (no cache)
 ```
 
-### Node Version Management
+### Runtime Version Management
 
-This repository pins Node.js in `.nvmrc` and expects local frontend and docs work to use `nvm` instead of a system-wide Node install.
+The repository pins Node.js in `.nvmrc` and Python in `.python-version`. GitHub Actions uses the same pins.
 
 ```bash
 cd /apps/mosaic-life
 nvm install
 nvm use
 node --version
+uv python install
+uv run --no-project python --version
 ```
 
-Expected output: `v22.22.1`
+Expect `v26.14.0` and `Python 3.15.2`.
 
 ## Project Structure
 
