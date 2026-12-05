@@ -157,6 +157,6 @@ Each group below is sized to land as one PR (< 400 LOC) and carries its own test
 - [x] 18.5 Leave the section and return after saving another story; record that only the new detail shows "New". Request a data export and confirm the `apps` section contains the `details.last-seen` document
 - [x] 18.6 Set `WORLD_EVENTS_ENABLED=false`, restart core-api, and record that the section still loads and refreshes on returning to the tab
 - [x] 18.7 Update `CLAUDE.md` (knowledge layer section), `docs/architecture/MVP-SIMPLIFIED-ARCHITECTURE.md` and a World API page under `apps/docs/docs/developer-guide/` to describe the snapshot, sync, events, app state and how to regenerate the document and client; verify `just docs-build` succeeds
-- [ ] 18.8 Staging: set `WORLD_EVENTS_ENABLED` to true, repeat 18.1 to 18.4, and record open stream count, database connections and RDS CPU while two browsers hold streams for ten minutes
-- [ ] 18.9 Production, with the owner's go-ahead: set `WORLD_EVENTS_ENABLED` to true, repeat 18.1, and record what was observed
-- [ ] 18.10 Archive the change with `/opsx:archive` after the last PR merges
+- [x] 18.8 Staging: set `WORLD_EVENTS_ENABLED` to true, repeat 18.1 to 18.4, and record open stream count, database connections and RDS CPU while two browsers hold streams for ten minutes
+- [x] 18.9 Production, with the owner's go-ahead: set `WORLD_EVENTS_ENABLED` to true, repeat 18.1, and record what was observed
+- [x] 18.10 Archive the change with `/opsx:archive` after the last PR merges
