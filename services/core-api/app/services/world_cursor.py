@@ -96,7 +96,7 @@ def decode_cursor(token: str, *, legacy_id: UUID, user_id: UUID) -> WorldCursor 
             include_disputed=bool(data["d"]),
             digest=str(data["g"]) if "g" in data else None,
         )
-    except (InvalidToken, ValueError, KeyError, TypeError, UnicodeError):
+    except InvalidToken, ValueError, KeyError, TypeError, UnicodeError:
         return None
     if cursor.legacy_id != legacy_id or cursor.user_id != user_id or cursor.version < 0:
         return None

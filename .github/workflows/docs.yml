@@ -6,8 +6,13 @@ on:
       - main
       - develop
     paths:
+      - '.nvmrc'
+      - '.python-version'
       - 'apps/docs/**'
       - 'services/core-api/app/**'
+      - 'services/core-api/pyproject.toml'
+      - 'services/core-api/uv.lock'
+      - 'apps/web/package*.json'
       - 'apps/web/src/**'
       - 'packages/**'
       - '.github/workflows/docs.yml'
@@ -16,8 +21,13 @@ on:
       - main
       - develop
     paths:
+      - '.nvmrc'
+      - '.python-version'
       - 'apps/docs/**'
       - 'services/core-api/app/**'
+      - 'services/core-api/pyproject.toml'
+      - 'services/core-api/uv.lock'
+      - 'apps/web/package*.json'
       - 'apps/web/src/**'
       - 'packages/**'
       - '.github/workflows/docs.yml'
@@ -53,30 +63,36 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version-file: .python-version
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
-          version: "latest"
+          version: "0.13.6"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22.22.1'
+          node-version-file: .nvmrc
           cache: 'npm'
-          cache-dependency-path: apps/docs/package-lock.json
+          cache-dependency-path: |
+            apps/docs/package-lock.json
+            apps/web/package-lock.json
 
       - name: Install Python dependencies (docs)
         working-directory: apps/docs
-        run: uv sync
+        run: uv sync --locked
 
       - name: Install Python dependencies (core-api for OpenAPI)
         working-directory: services/core-api
-        run: uv sync
+        run: uv sync --locked
 
       - name: Install Node dependencies
         working-directory: apps/docs
+        run: npm ci
+
+      - name: Install web dependencies for TypeDoc
+        working-directory: apps/web
         run: npm ci
 
       - name: Generate OpenAPI specification
@@ -287,14 +303,16 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version-file: .python-version
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.13.6"
 
       - name: Install dependencies
         working-directory: apps/docs
-        run: uv sync
+        run: uv sync --locked
 
       - name: Configure Git
         run: |

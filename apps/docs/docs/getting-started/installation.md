@@ -6,8 +6,8 @@ This guide covers setting up Mosaic Life for local development.
 
 - Docker and Docker Compose
 - nvm
-- Node.js 22.22.1 (`nvm install && nvm use` from the repo root)
-- Python 3.12+
+- Node.js 26.14.0 (`nvm install && nvm use` from the repo root)
+- Python 3.15.2 (`uv python install` from the repo root)
 - uv (Python package manager)
 
 ## Quick Start
@@ -19,6 +19,7 @@ This guide covers setting up Mosaic Life for local development.
     cd mosaic-life
     nvm install
     nvm use
+    uv python install
     ```
 
 2. Start all services:

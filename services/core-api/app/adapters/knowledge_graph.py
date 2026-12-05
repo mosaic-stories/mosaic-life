@@ -164,7 +164,7 @@ class _Walk:
 def _parse_uuid(value: str) -> UUID | None:
     try:
         return UUID(str(value))
-    except (ValueError, AttributeError, TypeError):
+    except ValueError, AttributeError, TypeError:
         return None
 
 

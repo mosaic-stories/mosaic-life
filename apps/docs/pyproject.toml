@@ -2,7 +2,7 @@
 name = "mosaic-docs"
 version = "0.1.0"
 description = "Mosaic Life Documentation"
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 
 dependencies = [
     "mkdocs>=1.6.0",

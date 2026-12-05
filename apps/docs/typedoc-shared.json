@@ -1,6 +1,7 @@
 {
   "$schema": "https://typedoc.org/schema.json",
-  "entryPoints": ["../packages/shared-types/src"],
+  "entryPoints": ["../../packages/shared-types/src"],
+  "tsconfig": "../../packages/shared-types/tsconfig.json",
   "entryPointStrategy": "expand",
   "out": "docs/reference/typescript/shared",
   "plugin": ["typedoc-plugin-markdown"],

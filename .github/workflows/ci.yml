@@ -8,8 +8,6 @@ on:
   workflow_dispatch:
 
 env:
-  NODE_VERSION: '22.22.1'
-  PYTHON_VERSION: '3.12'
   PNPM_VERSION: '9'
 
 jobs:
@@ -31,7 +29,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version-file: .nvmrc
           cache: 'pnpm'
           cache-dependency-path: apps/web/pnpm-lock.yaml
 
@@ -61,7 +59,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version-file: .nvmrc
           cache: 'pnpm'
           cache-dependency-path: apps/web/pnpm-lock.yaml
 
@@ -97,7 +95,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version-file: .nvmrc
           cache: 'pnpm'
           cache-dependency-path: apps/web/pnpm-lock.yaml
 
@@ -132,14 +130,15 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
+          python-version-file: .python-version
 
       - name: Install uv
-        run: pip install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.13.6"
 
       - name: Install dependencies
-        run: uv sync --all-extras
+        run: uv sync --locked --all-extras
 
       - name: Run Ruff (lint + format check)
         run: |
@@ -175,16 +174,18 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version-file: .python-version
 
       - name: Install uv
-        run: pip install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.13.6"
 
       # Install from uv.lock so CI tests the same dependency versions as local dev.
       # An unlocked `uv pip install -e ".[dev]"` drifted to SQLAlchemy 2.1, which no
       # longer pulls in greenlet by default.
       - name: Install dependencies
-        run: uv sync --frozen --all-extras
+        run: uv sync --locked --all-extras
 
       - name: Run pytest
         env:
@@ -212,13 +213,15 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version-file: .python-version
 
       - name: Install uv
-        run: pip install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.13.6"
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras
+        run: uv sync --locked --all-extras
         working-directory: services/core-api
 
       - name: Regenerate World API document
@@ -235,7 +238,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version-file: .nvmrc
           cache: 'pnpm'
           cache-dependency-path: apps/web/pnpm-lock.yaml
 
@@ -278,25 +281,43 @@ jobs:
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
         continue-on-error: true  # Optional: license not required for public repos
 
-      - name: Frontend - npm audit
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Frontend - pnpm audit
         working-directory: apps/web
         run: |
           # Only fail on high and critical vulnerabilities
           pnpm audit --audit-level=high || true
         continue-on-error: false
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.13.6"
+
       - name: Backend - pip-audit
         working-directory: services/core-api
         run: |
-          pip install pip-audit
-          pip-audit
+          uv export --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/mosaic-core-requirements.txt"
+          uvx pip-audit --no-deps -r "$RUNNER_TEMP/mosaic-core-requirements.txt"
         continue-on-error: true
 
       - name: Run Bandit (Python security)
         working-directory: services/core-api
-        run: |
-          pip install bandit
-          bandit -r app/ -f json -o bandit-report.json
+        run: uvx bandit -r app/ -f json -o bandit-report.json
         continue-on-error: true
 
       - name: Upload Bandit results
@@ -330,10 +351,15 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version-file: .python-version
 
-      - name: Install schemathesis
-        run: pip install schemathesis
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.13.6"
+
+      - name: Check schemathesis
+        run: uvx schemathesis --version
 
       - name: Run contract tests
         working-directory: services/core-api

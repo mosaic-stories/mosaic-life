@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 
 # Build stage
-FROM node:22.22.1-alpine AS build
+FROM node:26.14.0-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npm run build
+RUN node --version && npm run build
 
 # Runtime stage (nginx)
 FROM nginx:1.28-alpine AS runtime
