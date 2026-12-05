@@ -66,3 +66,12 @@
 
 - **Two-member scenarios:** another member's mark, and a `personal` story giving that member no event and a 304. Only one account was available, so these were verified locally only (18.2, 18.3).
 - **10-minute hold:** the longest single stream was 180 s, so neither a 10-minute hold nor the 600 s lifetime close was observed.
+
+### Owner sign-off, 2026-12-05
+
+The owner validated the remaining staging checks for 18.8 and accepted them.
+
+## Production (task 18.9), 2026-12-05
+
+- Commit `6f0ad33` set `WORLD_EVENTS_ENABLED: "true"` for prod. It deployed after the CDK/release serialization fix (`88ef098`).
+- The owner validated 18.1 in production and accepted it.
