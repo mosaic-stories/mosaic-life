@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import { StoryEditor } from '@/features/editor';
+import type { StoryTeller } from '@/features/story/api/stories';
 import type { VersionDetail } from '@/features/story/api/versions';
 import VersionPreviewBanner from './VersionPreviewBanner';
 import StoryViewHeader from './StoryViewHeader';
@@ -10,6 +11,9 @@ interface StoryViewerProps {
   visibilityIcon: ComponentType<{ className?: string }>;
   visibilityLabel: string;
   authorName?: string;
+  authorUsername?: string | null;
+  authorId?: string | null;
+  teller?: StoryTeller | null;
   createdAt?: string;
   associatedLegaciesLabel: string | null;
   /** Version preview state */
@@ -29,6 +33,9 @@ export default function StoryViewer({
   visibilityIcon,
   visibilityLabel,
   authorName,
+  authorUsername,
+  authorId,
+  teller,
   createdAt,
   associatedLegaciesLabel,
   isPreviewing,
@@ -58,6 +65,9 @@ export default function StoryViewer({
         visibilityIcon={visibilityIcon}
         visibilityLabel={visibilityLabel}
         authorName={authorName}
+        authorUsername={authorUsername}
+        authorId={authorId}
+        teller={teller}
         createdAt={createdAt}
         associatedLegaciesLabel={associatedLegaciesLabel}
         title={displayTitle}

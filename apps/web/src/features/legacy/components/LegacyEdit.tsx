@@ -25,6 +25,7 @@ import {
   useUpdateMemberProfile,
 } from '@/features/members/hooks/useMemberProfile';
 import type { MemberProfileUpdate } from '@/features/members/api/memberProfile';
+import SubjectDiscoveryControl from './SubjectDiscoveryControl';
 
 interface LegacyEditProps {
   legacyId: string;
@@ -41,6 +42,7 @@ export default function LegacyEdit({ legacyId }: LegacyEditProps) {
   const [biography, setBiography] = useState('');
   const [gender, setGender] = useState('');
   const [visibility, setVisibility] = useState<LegacyVisibility>('private');
+  const [subjectDiscovery, setSubjectDiscovery] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasInitialized, setHasInitialized] = useState(false);
   const [profileImageId, setProfileImageId] = useState<string | null>(null);
@@ -69,6 +71,7 @@ export default function LegacyEdit({ legacyId }: LegacyEditProps) {
       setBiography(legacy.biography || '');
       setGender(legacy.gender || '');
       setVisibility(legacy.visibility || 'private');
+      setSubjectDiscovery(legacy.subject_discovery_enabled ?? false);
       setProfileImageId(legacy.profile_image_id ?? null);
       setProfileImageUrl(legacy.profile_image_url ?? null);
       setBackgroundImageId(legacy.background_image_id ?? null);
@@ -138,6 +141,7 @@ export default function LegacyEdit({ legacyId }: LegacyEditProps) {
               biography: normalizeOptionalText(biography),
               gender: normalizeOptionalText(gender),
               visibility,
+              subject_discovery_enabled: subjectDiscovery,
             },
           });
           legacySaved = true;
@@ -385,6 +389,13 @@ export default function LegacyEdit({ legacyId }: LegacyEditProps) {
                       Control who can see this legacy.
                     </p>
                   </div>
+
+                  <SubjectDiscoveryControl
+                    legacyName={name}
+                    visibility={visibility}
+                    checked={subjectDiscovery}
+                    onCheckedChange={setSubjectDiscovery}
+                  />
 
                   {/* Images */}
                   <div className="grid grid-cols-2 gap-4">

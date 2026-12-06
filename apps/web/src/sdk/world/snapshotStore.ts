@@ -25,6 +25,7 @@ export type WorldNode = components['schemas']['WorldNode'];
 export type WorldClaim = components['schemas']['WorldClaim'];
 export type WorldStory = components['schemas']['WorldStory'];
 export type WorldUser = components['schemas']['WorldUser'];
+export type WorldPerson = components['schemas']['WorldPerson'];
 
 /** What the store holds: the snapshot's content plus how to ask for the next one. */
 export interface WorldState {
@@ -34,6 +35,7 @@ export interface WorldState {
   claims: WorldClaim[];
   stories: WorldStory[];
   users: WorldUser[];
+  people: WorldPerson[];
   media: WorldMedia[];
   /** Send back as `since`. */
   cursor: string;
@@ -71,6 +73,7 @@ function fromFull(s: WorldSnapshot, etag: string | null, includeDisputed: boolea
     claims: s.claims,
     stories: s.stories,
     users: s.users,
+    people: s.people,
     media: s.media,
     cursor: s.cursor,
     etag,
@@ -120,8 +123,9 @@ export function applyWorldResponse(
   const claims = mergeCollection(prev.claims, snapshot.claims, present.claims);
   const stories = mergeCollection(prev.stories, snapshot.stories, present.stories);
   const users = mergeCollection(prev.users, snapshot.users, present.users);
+  const people = mergeCollection(prev.people, snapshot.people, present.people);
   const media = mergeCollection(prev.media, snapshot.media, present.media);
-  if (!nodes || !claims || !stories || !users || !media) return null;
+  if (!nodes || !claims || !stories || !users || !people || !media) return null;
   return {
     legacy: snapshot.legacy,
     viewer: snapshot.viewer,
@@ -129,6 +133,7 @@ export function applyWorldResponse(
     claims,
     stories,
     users,
+    people,
     media,
     cursor: snapshot.cursor,
     etag,

@@ -1,4 +1,5 @@
 import { ChevronRight, Globe, Lock } from 'lucide-react';
+import StoryByline from '@/components/StoryByline';
 import FavoriteButton from '@/features/favorites/components/FavoriteButton';
 import StoryEngagementStats from '@/features/story-responses/components/StoryEngagementStats';
 import type { StorySummary } from '@/features/story/api/stories';
@@ -34,7 +35,14 @@ export default function StoryCardList({ story, onClick, isFavorited = false }: S
       <div className="flex-1 min-w-0">
         <h3 className="font-serif text-base font-semibold text-neutral-900 truncate">{getStoryDisplayTitle(story.title, story.created_at)}</h3>
         <div className="text-xs text-neutral-400 mt-0.5">
-          {story.legacies[0]?.legacy_name ?? 'Unknown'} · {story.author_name} · {formattedDate}
+          {story.legacies[0]?.legacy_name ?? 'Unknown'} ·{' '}
+          <StoryByline
+            teller={story.teller}
+            authorName={story.author_name}
+            authorUsername={story.author_username}
+            authorId={story.author_id}
+          />{' '}
+          · {formattedDate}
         </div>
         {story.content_preview && (
           <p className="text-sm text-neutral-500 truncate mt-1">{story.content_preview}</p>

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { rewriteBackendUrlForDev } from '@/lib/url';
-import UserLink from '@/components/UserLink';
+import StoryByline from '@/components/StoryByline';
 import { useRecentlyViewed } from '../hooks/useActivity';
 import type { EnrichedRecentItem } from '../api/activity';
 
@@ -116,16 +116,14 @@ function StoryCard({
       )}
       {entity.author_name && (
         <p className="text-xs text-neutral-500">
-          by{' '}
-          {entity.author_username ? (
-            <UserLink
-              username={entity.author_username}
-              displayName={entity.author_name}
-              className="text-neutral-500"
-            />
-          ) : (
-            entity.author_name
-          )}
+          <StoryByline
+            teller={entity.teller}
+            authorName={entity.author_name}
+            authorUsername={entity.author_username}
+            authorId={entity.author_id}
+            authorOnlyPrefix="by"
+            linkClassName="text-neutral-500"
+          />
         </p>
       )}
     </Card>

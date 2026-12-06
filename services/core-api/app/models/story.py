@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -21,6 +21,12 @@ class Story(Base):
     """Story model for user-written stories about legacies."""
 
     __tablename__ = "stories"
+    __table_args__ = (
+        CheckConstraint(
+            "teller_confirmation IN ('knows', 'deceased')",
+            name="ck_stories_teller_confirmation",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -135,6 +141,26 @@ class Story(Base):
         ForeignKey("stories.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+
+    # Who told the story, when it was not the author. Null means the author
+    # told it. See the story-told-by OpenSpec change (D1, D4).
+    teller_person_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("persons.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    # Required when the teller has no account: 'knows' or 'deceased'. Cleared
+    # whenever the teller changes.
+    teller_confirmation: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    teller_confirmed_by: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    teller_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     # Relationships

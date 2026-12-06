@@ -43,6 +43,7 @@ from .capture_rules import ensure_artwork_allowed
 from .legacy import ROLE_LEVELS
 from .media_storage_cleanup import attempt_storage_cleanup, enqueue_storage_cleanup
 from .story_access import ACTIVE_ROLES
+from .teller import remove_unused_person, visible_people
 from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
@@ -715,8 +716,18 @@ async def delete_media(
     media_filename = media.filename
     storage_path = media.storage_path
 
-    # Resolve the legacies before the rows go: the cascade removes them.
+    # Resolve the legacies and tagged people before the rows go: the cascade
+    # removes them.
     legacy_ids = await _visible_world_legacies(db, media)
+    tagged_person_ids = (
+        (
+            await db.execute(
+                select(MediaPerson.person_id).where(MediaPerson.media_id == media_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     # Delete record (cascade will handle associations). The file's cleanup is
     # recorded in the same transaction and attempted after commit, so a storage
@@ -724,6 +735,9 @@ async def delete_media(
     await enqueue_storage_cleanup(db, [storage_path])
     await db.delete(media)
     _note_media(db, "media.removed", media_id, legacy_ids)
+    # Each tag may have been its person's last use (design D6).
+    for person_id in sorted(set(tagged_person_ids), key=str):
+        await remove_unused_person(db, person_id)
     await db.commit()
 
     logger.info(
@@ -1139,6 +1153,35 @@ async def list_media_people(
     ]
 
 
+async def _can_see_person(
+    db: AsyncSession, user_id: UUID, media_id: UUID, person_id: UUID
+) -> bool:
+    """Whether ``user_id`` may name ``person_id`` when tagging ``media_id``.
+
+    True for anyone ``teller.visible_people`` shows the caller in one of the
+    item's legacies (its galleries and the legacies of stories it is attached
+    to), and for records the caller created, so an item in no legacy can
+    still be tagged with them.
+    """
+    created = (
+        await db.execute(
+            select(Person.id).where(
+                Person.id == person_id, Person.created_by_user_id == user_id
+            )
+        )
+    ).scalar_one_or_none()
+    if created is not None:
+        return True
+    legacy_ids = (await world_legacies_by_media(db, [media_id])).get(media_id, set())
+    for legacy_id in sorted(legacy_ids, key=str):
+        if any(
+            p.person_id == person_id
+            for p in await visible_people(db, user_id, legacy_id)
+        ):
+            return True
+    return False
+
+
 async def tag_person(
     db: AsyncSession,
     user_id: UUID,
@@ -1160,7 +1203,8 @@ async def tag_person(
 
     Raises:
         HTTPException: 400 if neither person_id nor name given, 404 if not
-            readable, 403 if not changeable, 409 if already tagged
+            readable or the person is unknown or not visible to the caller
+            (alike), 403 if not changeable, 409 if already tagged
     """
     media = await require_media_manage(db, media_id, user_id, surface="people")
 
@@ -1174,18 +1218,19 @@ async def tag_person(
     person_name: str
 
     if data.person_id is not None:
-        # Look up existing person
-        person_result = await db.execute(
-            select(Person).where(Person.id == data.person_id)
-        )
-        person = person_result.scalar_one_or_none()
+        # Only a person the caller can see may be tagged by id; anyone else
+        # answers exactly like an unknown id (person-records: no read returns a
+        # hidden person by identifier).
+        person = None
+        if await _can_see_person(db, user_id, media_id, data.person_id):
+            person = await db.get(Person, data.person_id)
         if not person:
             raise HTTPException(status_code=404, detail="Person not found")
         person_id = person.id
         person_name = person.canonical_name
     else:
         # Create a new Person record
-        person = Person(canonical_name=data.name)
+        person = Person(canonical_name=data.name, created_by_user_id=user_id)
         db.add(person)
         await db.flush()
         person_id = person.id
@@ -1264,6 +1309,8 @@ async def untag_person(
 
     await db.delete(association)
     _note_media(db, "media.updated", media_id, await _visible_world_legacies(db, media))
+    # The tag may have been the person's last use (design D6).
+    await remove_unused_person(db, person_id)
     await db.commit()
 
     logger.info(

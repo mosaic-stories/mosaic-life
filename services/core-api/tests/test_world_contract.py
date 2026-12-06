@@ -51,6 +51,7 @@ WORLD_OPERATIONS: list[tuple[str, str, str]] = [
     ("getStoryAudience", "GET", f"/stories/{uuid4()}/audience"),
     ("attachMedia", "PUT", f"/stories/{uuid4()}/attachments/{uuid4()}"),
     ("detachMedia", "DELETE", f"/stories/{uuid4()}/attachments/{uuid4()}"),
+    ("listPeople", "GET", "/people"),
 ]
 
 OPERATION_IDS = [op[0] for op in WORLD_OPERATIONS]

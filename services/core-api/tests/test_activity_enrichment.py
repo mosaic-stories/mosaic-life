@@ -4,7 +4,8 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.models.legacy import Legacy, LegacyMember
 from app.models.story import Story
@@ -103,6 +104,18 @@ async def enrichment_story(
     return story
 
 
+async def _tell(db: AsyncSession, story: Story, name: str) -> Person:
+    """Name a person without an account as the story's teller."""
+    person = Person(canonical_name=name)
+    db.add(person)
+    await db.flush()
+    story.teller_person_id = person.id
+    story.teller_confirmation = "knows"
+    story.teller_confirmed_by = story.author_id
+    await db.commit()
+    return person
+
+
 class TestEnrichEntities:
     @pytest.mark.asyncio
     async def test_enriches_legacy(
@@ -135,6 +148,110 @@ class TestEnrichEntities:
         assert entity is not None
         assert entity["title"] == "Enrichment Story"
         assert entity["legacy_id"] == str(enrichment_legacy.id)
+        assert entity["author_id"] == enrichment_user.id
+
+    @pytest.mark.asyncio
+    async def test_story_without_teller_has_none(
+        self,
+        db_session: AsyncSession,
+        enrichment_story: Story,
+        enrichment_user: User,
+    ):
+        result = await enrich_entities(
+            db=db_session,
+            items=[("story", enrichment_story.id)],
+            viewer_id=enrichment_user.id,
+        )
+        assert result[("story", enrichment_story.id)]["teller"] is None
+
+    @pytest.mark.asyncio
+    async def test_story_teller_with_confirmation_for_author_only(
+        self,
+        db_session: AsyncSession,
+        enrichment_story: Story,
+        enrichment_user: User,
+    ):
+        rose = await _tell(db_session, enrichment_story, "Rose Walsh")
+        other = User(
+            email="enrich-other@example.com",
+            google_id="google_enrich_other",
+            provider="google",
+            provider_id="google_enrich_other",
+            name="Other Viewer",
+            username="enrich-other-0001",
+        )
+        db_session.add(other)
+        await db_session.commit()
+
+        as_author = await enrich_entities(
+            db=db_session,
+            items=[("story", enrichment_story.id)],
+            viewer_id=enrichment_user.id,
+        )
+        teller = as_author[("story", enrichment_story.id)]["teller"]
+        assert teller is not None
+        assert teller.person_id == rose.id
+        assert teller.kind == "person"
+        assert teller.name == "Rose Walsh"
+        assert teller.confirmation == "knows"
+
+        as_other = await enrich_entities(
+            db=db_session,
+            items=[("story", enrichment_story.id)],
+            viewer_id=other.id,
+        )
+        teller = as_other[("story", enrichment_story.id)]["teller"]
+        assert teller is not None
+        assert teller.name == "Rose Walsh"
+        assert teller.confirmation is None
+        assert teller.confirmed_by is None
+
+    @pytest.mark.asyncio
+    async def test_tellers_load_in_a_fixed_number_of_queries(
+        self,
+        db_engine: AsyncEngine,
+        db_session: AsyncSession,
+        enrichment_story: Story,
+        enrichment_user: User,
+    ):
+        """Loading tellers adds one query per build, not one per story."""
+        await _tell(db_session, enrichment_story, "Rose Walsh")
+        more = [
+            Story(
+                author_id=enrichment_user.id,
+                title=f"Story {i}",
+                content="Body",
+                visibility="public",
+            )
+            for i in range(4)
+        ]
+        db_session.add_all(more)
+        await db_session.commit()
+        for i, story in enumerate(more):
+            await _tell(db_session, story, f"Teller {i}")
+
+        async def queries_for(stories: list[Story]) -> int:
+            count = 0
+
+            def _count(*_args: object, **_kwargs: object) -> None:
+                nonlocal count
+                count += 1
+
+            event.listen(db_engine.sync_engine, "before_cursor_execute", _count)
+            try:
+                result = await enrich_entities(
+                    db=db_session,
+                    items=[("story", s.id) for s in stories],
+                    viewer_id=enrichment_user.id,
+                )
+            finally:
+                event.remove(db_engine.sync_engine, "before_cursor_execute", _count)
+            assert all(result[("story", s.id)]["teller"] for s in stories)
+            return count
+
+        assert await queries_for([enrichment_story]) == await queries_for(
+            [enrichment_story, *more]
+        )
 
     @pytest.mark.asyncio
     async def test_returns_none_for_deleted_entity(self, db_session: AsyncSession):

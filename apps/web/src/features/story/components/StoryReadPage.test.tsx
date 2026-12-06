@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -87,6 +87,9 @@ vi.mock('@/features/story-responses/components/ReactionsRow', () => ({
 vi.mock('@/features/attachments/components/AttachedPhotos', () => ({
   default: () => createElement('div', { 'data-testid': 'attached-photos' }),
 }));
+vi.mock('./RemoveMyNameControl', () => ({
+  default: () => createElement('button', { type: 'button' }, 'Remove my name'),
+}));
 vi.mock('@/features/story-responses/components/ResponsesSection', () => ({
   default: () => createElement('div', { 'data-testid': 'responses-section' }),
 }));
@@ -139,7 +142,11 @@ const mockStoryData = {
   updated_at: '2026-02-16T10:00:00Z',
 };
 
-const mockStoryResult = { data: mockStoryData, isLoading: false };
+let mockStoryResult: { data: typeof mockStoryData & { teller?: Record<string, unknown> | null }; isLoading: boolean } = {
+  data: mockStoryData,
+  isLoading: false,
+};
+const defaultStoryResult = mockStoryResult;
 
 // Mock story hook to return story with version_count
 vi.mock('@/features/story/hooks/useStories', () => ({
@@ -297,6 +304,7 @@ describe('StoryReadPage - Version History integration', () => {
     capturedDrawerProps = {};
     capturedBannerProps = {};
     mockAuthUser = { id: 'user-1', email: 'author@test.com', name: 'Author' };
+    mockStoryResult = defaultStoryResult;
   });
 
   it('shows the overflow menu with Version history when version_count > 1', async () => {
@@ -417,5 +425,66 @@ describe('StoryReadPage - Version History integration', () => {
       expect(capturedBannerProps.isActive).toBe(false);
       expect(typeof capturedBannerProps.onRestore).toBe('function');
     });
+  });
+});
+
+describe('StoryReadPage - Remove my name', () => {
+  const namedMember = {
+    person_id: 'person-2',
+    kind: 'member',
+    name: 'Other User',
+    user_id: 'user-2',
+    username: 'other',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthUser = { id: 'user-2', email: 'other@test.com', name: 'Other User' };
+    mockStoryResult = {
+      data: { ...mockStoryData, teller: namedMember },
+      isLoading: false,
+    };
+  });
+
+  afterEach(() => {
+    mockStoryResult = defaultStoryResult;
+    mockAuthUser = { id: 'user-1', email: 'author@test.com', name: 'Author' };
+  });
+
+  it('shows "Remove my name" to the named member who is not the author', () => {
+    renderStoryReadPage();
+
+    expect(screen.getByRole('button', { name: 'Remove my name' })).toBeInTheDocument();
+  });
+
+  it('does not show it to the author, even when they are the named teller', () => {
+    mockAuthUser = { id: 'user-1', email: 'author@test.com', name: 'Author' };
+    mockStoryResult = {
+      data: {
+        ...mockStoryData,
+        teller: { ...namedMember, user_id: 'user-1', name: 'Author' },
+      },
+      isLoading: false,
+    };
+
+    renderStoryReadPage();
+
+    expect(screen.queryByRole('button', { name: 'Remove my name' })).not.toBeInTheDocument();
+  });
+
+  it('does not show it to a member who is not the named teller', () => {
+    mockAuthUser = { id: 'user-3', email: 'third@test.com', name: 'Third' };
+
+    renderStoryReadPage();
+
+    expect(screen.queryByRole('button', { name: 'Remove my name' })).not.toBeInTheDocument();
+  });
+
+  it('does not show it when the story has no teller', () => {
+    mockStoryResult = defaultStoryResult;
+
+    renderStoryReadPage();
+
+    expect(screen.queryByRole('button', { name: 'Remove my name' })).not.toBeInTheDocument();
   });
 });

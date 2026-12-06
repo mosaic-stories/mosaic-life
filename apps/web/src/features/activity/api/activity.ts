@@ -1,4 +1,5 @@
 import { apiGet } from '@/lib/api/client';
+import type { StoryTeller } from '@/features/story/api/stories';
 
 export interface ActorSummary {
   id: string;
@@ -19,6 +20,10 @@ export interface EntitySummary {
   filename?: string | null;
   author_name?: string | null;
   author_username?: string | null;
+  /** Stories only: the author's user id, to tell when the teller is the author. */
+  author_id?: string | null;
+  /** Stories only: who told it, or null when the author did. */
+  teller?: StoryTeller | null;
   legacy_id?: string | null;
   legacy_name?: string | null;
 }

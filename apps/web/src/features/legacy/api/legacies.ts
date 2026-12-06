@@ -38,6 +38,8 @@ export interface Legacy {
   published_story_count?: number;
   member_count?: number;
   invite_prompt_dismissed_at?: string | null;
+  /** Returned only to the legacy's creator; null for everyone else. */
+  subject_discovery_enabled?: boolean | null;
 }
 
 export type LegacyScope = 'all' | 'created' | 'connected' | 'favorites';
@@ -70,6 +72,7 @@ export interface UpdateLegacyInput {
   biography?: string | null;
   gender?: string | null;
   visibility?: LegacyVisibility;
+  subject_discovery_enabled?: boolean;
 }
 
 export interface LegacySearchResult {

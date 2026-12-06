@@ -18,9 +18,19 @@ knowledge read rules, applied to the whole legacy at once:
   (``readable_media_filters``) that are in this legacy's gallery or attached to
   a returned story; a story lists only attachments whose media is returned, so
   an attachment appears only on a readable story and only to readable media;
-* users are everyone any returned item refers to, media owners included.
+* people (``story-told-by`` design D9) are the tellers of the returned stories
+  and no one else, so a teller named only on a story the caller cannot read is
+  never returned. Each is shown as seen through this legacy: its subject (kind
+  ``subject``, the legacy's name), a person linked to an account (``member``,
+  the account's current name) or a person without one (``person``, the
+  recorded name). That is design D8 with the legacy read through as the
+  story's legacy, and the same rule ``teller.visible_people`` applies, so a
+  name changes only with a change noted in this legacy's log (legacy rename,
+  ``user.updated``, ``person.updated``) or the story's own ``story.updated``;
+* users are everyone any returned item refers to, media owners and linked
+  tellers included.
 
-``compute_world_view`` is a fixed number of queries (nine) however large the
+``compute_world_view`` is a fixed number of queries (ten) however large the
 legacy is, and returns collections in a deterministic order. Later groups build
 on it: the entity tag digests the view, and sync filters a freshly computed view
 to the items named in the change log.
@@ -51,6 +61,7 @@ from ..models.knowledge_graph import (
 )
 from ..models.legacy import Legacy
 from ..models.media import Media
+from ..models.person import Person
 from ..models.story import Story
 from ..models.story_attachment import StoryAttachment
 from ..models.user import User
@@ -66,6 +77,7 @@ from ..schemas.knowledge import (
 from ..schemas.world import (
     AttachmentRole,
     MemberRole,
+    PersonKind,
     StoryStatus,
     StoryVisibility,
     WorldClaim,
@@ -75,6 +87,7 @@ from ..schemas.world import (
     WorldLegacy,
     WorldMedia,
     WorldNode,
+    WorldPerson,
     WorldPresent,
     WorldSnapshot,
     WorldStory,
@@ -165,6 +178,8 @@ class ChangedIds:
     Only rows addressed to everyone, or to this caller, are collected.
     ``membership_changed`` is set when a row addressed to the caller says their
     own membership changed (their role, or joining or leaving).
+    ``legacy_changed`` is set by ``legacy.updated`` (a rename, which also
+    renames the subject's entry in ``people``).
     """
 
     nodes: set[UUID] = field(default_factory=set)
@@ -172,7 +187,9 @@ class ChangedIds:
     stories: set[UUID] = field(default_factory=set)
     users: set[UUID] = field(default_factory=set)
     media: set[UUID] = field(default_factory=set)
+    people: set[UUID] = field(default_factory=set)
     membership_changed: bool = False
+    legacy_changed: bool = False
 
 
 # Change-log ref types that name an item of the matching snapshot collection.
@@ -182,6 +199,7 @@ _COLLECTION_OF_REF = {
     "story": "stories",
     "user": "users",
     "media": "media",
+    "person": "people",
 }
 
 
@@ -219,10 +237,13 @@ async def changes_since(
         if ref_type == "member":
             if audience == access.user_id:
                 changed.membership_changed = True
+        elif ref_type == "legacy":
+            # The header is always current; the subject's person entry is
+            # named after the legacy, so it is resent.
+            changed.legacy_changed = True
         elif ref_id is not None and ref_type in _COLLECTION_OF_REF:
             getattr(changed, _COLLECTION_OF_REF[ref_type]).add(ref_id)
-        # legacy.updated needs no id (the header is always current); state
-        # changes are not part of the snapshot.
+        # State changes are not part of the snapshot.
     return changed
 
 
@@ -272,17 +293,26 @@ def build_delta(view: WorldView, changed: ChangedIds, *, cursor: str) -> WorldSn
     *view* is the caller's current full view, so an item named in the log that
     the caller cannot see (deleted or hidden) is simply absent, and so is
     anything the log never named. Each included claim brings the entities,
-    stories and users it refers to, each included story its author and the
-    media attached to it, and each included media item its owner, so a client
-    that never held them can still resolve every reference. ``present`` lists
-    every identifier currently visible; the client drops what it holds that is
-    not in it. The legacy header and viewer are always current.
+    stories and users it refers to, each included story its author, its teller
+    and the media attached to it, each included media item its owner, and each
+    included person their linked user, so a client that never held them can
+    still resolve every reference. A person is also resent when what names them
+    changed: their linked user (``user.updated``) or, for the subject, the
+    legacy (``legacy.updated``). ``present`` lists every identifier currently
+    visible; the client drops what it holds that is not in it. The legacy
+    header and viewer are always current.
     """
     claims = [c for c in view.claims if c.id in changed.claims]
     node_ids = set(changed.nodes)
     story_ids = set(changed.stories)
     media_ids = set(changed.media)
     user_ids = set(changed.users)
+    person_ids = set(changed.people)
+    for person in view.people:
+        if (person.user_id is not None and person.user_id in changed.users) or (
+            changed.legacy_changed and person.kind == "subject"
+        ):
+            person_ids.add(person.id)
     for claim in claims:
         node_ids.add(claim.subject_node_id)
         if claim.object_node_id:
@@ -295,8 +325,12 @@ def build_delta(view: WorldView, changed: ChangedIds, *, cursor: str) -> WorldSn
     for story in stories:
         user_ids.add(story.author_id)
         media_ids.update(a.media_id for a in story.attachments)
+        if story.teller_person_id is not None:
+            person_ids.add(story.teller_person_id)
     media = [m for m in view.media if m.id in media_ids]
     user_ids.update(m.owner_id for m in media)
+    people = [p for p in view.people if p.id in person_ids]
+    user_ids.update(p.user_id for p in people if p.user_id is not None)
     return WorldSnapshot(
         mode="delta",
         cursor=cursor,
@@ -306,12 +340,14 @@ def build_delta(view: WorldView, changed: ChangedIds, *, cursor: str) -> WorldSn
         claims=claims,
         stories=stories,
         media=media,
+        people=people,
         users=[u for u in view.users if u.id in user_ids],
         present=WorldPresent(
             nodes=[n.id for n in view.nodes],
             claims=[c.id for c in view.claims],
             stories=[s.id for s in view.stories],
             media=[m.id for m in view.media],
+            people=[p.id for p in view.people],
             users=[u.id for u in view.users],
         ),
     )
@@ -344,10 +380,12 @@ async def compute_world_view(
     legacy_id = access.legacy_id
     statuses = _statuses_in_scope(access, None, detail=include_disputed)
 
-    # 1. The legacy header.
-    legacy_name = (
-        await db.execute(select(Legacy.name).where(Legacy.id == legacy_id))
-    ).scalar_one()
+    # 1. The legacy header, and its subject's person record (for 9).
+    legacy_name, subject_person_id = (
+        await db.execute(
+            select(Legacy.name, Legacy.person_id).where(Legacy.id == legacy_id)
+        )
+    ).one()
 
     # 2. Visible claims, oldest first.
     claim_query = (
@@ -565,6 +603,42 @@ async def compute_world_view(
             )
     attached_media = {a.media_id for items in attachments.values() for a in items}
 
+    # 9. Tellers of the returned stories, shown as seen through this legacy
+    # (see the module docstring). Each story's teller comes from this query
+    # alone, and only for stories in 4, so every teller resolves in `people`
+    # and no one else is in it.
+    teller_of: dict[UUID, UUID] = {}
+    people_by_id: dict[UUID, WorldPerson] = {}
+    for story_id, person_id, user_id, recorded, user_name in (
+        await db.execute(
+            readable_stories_of_legacy(
+                Story.id,
+                Person.id,
+                Person.user_id,
+                Person.canonical_name,
+                User.name,
+            )
+            .join(Person, Person.id == Story.teller_person_id)
+            .outerjoin(User, User.id == Person.user_id)
+        )
+    ).all():
+        if story_id not in story_ids:
+            continue  # not returned by 4 (a change between the queries)
+        teller_of[story_id] = person_id
+        kind: PersonKind
+        if person_id == subject_person_id:
+            kind, name = "subject", legacy_name
+        elif user_id is not None and user_name is not None:
+            kind, name = "member", user_name
+        else:
+            kind, name = "person", recorded
+        people_by_id[person_id] = WorldPerson(
+            id=person_id, name=name, kind=kind, user_id=user_id
+        )
+    people = sorted(
+        people_by_id.values(), key=lambda p: (p.name.casefold(), p.name, str(p.id))
+    )
+
     stories = [
         WorldStory(
             id=row.id,
@@ -574,6 +648,7 @@ async def compute_world_view(
             status=cast(StoryStatus, row.status),
             created_at=row.created_at,
             attachments=attachments.get(row.id, []),
+            teller_person_id=teller_of.get(row.id),
         )
         for row in story_rows
     ]
@@ -600,8 +675,9 @@ async def compute_world_view(
         if row.in_gallery or row.id in attached_media
     ]
 
-    # 9. Every user any returned item refers to.
+    # 10. Every user any returned item refers to.
     user_ids = {s.author_id for s in stories} | {m.owner_id for m in media}
+    user_ids.update(p.user_id for p in people if p.user_id is not None)
     for c in world_claims:
         user_ids.update(c.confirmed_by)
         if c.source.asserted_by:
@@ -636,6 +712,7 @@ async def compute_world_view(
         claims=world_claims,
         stories=stories,
         media=media,
+        people=people,
         users=users,
     )
 
@@ -708,6 +785,7 @@ def _record(
         "claims": len((snapshot or view).claims),
         "stories": len((snapshot or view).stories),
         "media": len((snapshot or view).media),
+        "people": len((snapshot or view).people),
         "users": len((snapshot or view).users),
     }
     span.set_attribute("mode", result.mode)

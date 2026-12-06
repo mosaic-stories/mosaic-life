@@ -22,6 +22,7 @@ from ..schemas.story import (
 )
 from ..services import activity as activity_service
 from ..services import story as story_service
+from ..services import teller as teller_service
 from ..services.ingestion import index_story_chunks
 from .no_store import private_no_store
 
@@ -300,6 +301,33 @@ async def close_edit_session(
         user_id=session.user_id,
         story_id=story_id,
         background_tasks=background_tasks,
+    )
+
+
+@router.delete(
+    "/{story_id}/teller",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove my name as teller",
+    description=(
+        "A member named as the story's teller removes their own name. The "
+        "caller must be able to read the story (404 for a missing story or "
+        "another author's draft, 403 otherwise). Refused (403) for the author, "
+        "who changes the teller by updating the story, and for anyone who is "
+        "not the named teller. Clears the teller, stops the author naming the "
+        "caller on this story again and notifies the author. Repeating it is "
+        "a no-op."
+    ),
+)
+async def remove_my_teller_name(
+    story_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Remove the caller's own name as the story's teller."""
+    session = require_auth(request)
+
+    await teller_service.remove_own_name(
+        db=db, story_id=story_id, user_id=session.user_id
     )
 
 

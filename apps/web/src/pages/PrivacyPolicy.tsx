@@ -1,7 +1,14 @@
-import { Mail, Eye, Lock, Trash2, Download, Share2, ShieldCheck, Key, Server, Globe } from 'lucide-react';
+import { Mail, Eye, Lock, Trash2, Download, Share2, ShieldCheck, Key, Server, Globe, UserRound } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import Footer from '@/components/Footer';
 import { SEOHead } from '@/components/seo';
+import {
+  PRIVACY_CONTACT_EMAIL,
+  PRIVACY_REQUESTS_ANCHOR,
+  PRIVACY_REQUEST_CHOICES,
+  PRIVACY_REQUEST_INTRO,
+  PRIVACY_REQUEST_PROCESS,
+} from '@/features/story/components/privacyRequestCopy';
 
 export default function PrivacyPolicy() {
   return (
@@ -30,7 +37,7 @@ export default function PrivacyPolicy() {
             </p>
 
             <p className="text-sm text-neutral-500">
-              Last updated: March 9, 2026
+              Last updated: December 6, 2026
             </p>
           </div>
         </section>
@@ -294,8 +301,50 @@ export default function PrivacyPolicy() {
           </div>
         </section>
 
+        {/* Requests about a byline, someone's words, or a source */}
+        <section id={PRIVACY_REQUESTS_ANCHOR} className="py-16">
+          <div className="max-w-3xl mx-auto px-6 space-y-6">
+            <div className="flex items-center gap-3">
+              <UserRound className="size-6 text-theme-primary flex-shrink-0" />
+              <h2 className="text-neutral-900">If your name or words are in someone's story</h2>
+            </div>
+            <p className="text-neutral-700 leading-relaxed">
+              Stories on Mosaic Life are often told by one person about another, and sometimes a
+              story names the person who told it or quotes what they said. If that is you, you have
+              choices. {PRIVACY_REQUEST_INTRO}
+            </p>
+            <div className="grid sm:grid-cols-3 gap-4">
+              {PRIVACY_REQUEST_CHOICES.map((choice) => (
+                <Card key={choice.id} className="p-5 space-y-2">
+                  <h3 className="text-neutral-900 text-base font-medium">{choice.title}</h3>
+                  <p className="text-sm text-neutral-600 leading-relaxed">{choice.description}</p>
+                </Card>
+              ))}
+            </div>
+            <h3 className="text-neutral-900 text-base font-medium">What happens next</h3>
+            <ul className="space-y-3 text-neutral-700">
+              {PRIVACY_REQUEST_PROCESS.map((line) => (
+                <li key={line} className="flex gap-3">
+                  <span className="text-theme-primary font-medium">•</span>
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-neutral-700 leading-relaxed">
+              Email{' '}
+              <a
+                href={`mailto:${PRIVACY_CONTACT_EMAIL}`}
+                className="text-theme-primary hover:underline"
+              >
+                {PRIVACY_CONTACT_EMAIL}
+              </a>{' '}
+              and say which of the three you would like, in your own words.
+            </p>
+          </div>
+        </section>
+
         {/* Changes */}
-        <section className="py-16">
+        <section className="bg-white py-16">
           <div className="max-w-3xl mx-auto px-6 space-y-6">
             <h2 className="text-neutral-900">Changes to This Policy</h2>
             <p className="text-neutral-700 leading-relaxed">
@@ -308,7 +357,7 @@ export default function PrivacyPolicy() {
         </section>
 
         {/* Contact */}
-        <section className="bg-white py-16">
+        <section className="py-16">
           <div className="max-w-3xl mx-auto px-6">
             <div className="text-center space-y-6">
               <h2 className="text-neutral-900">Privacy Questions?</h2>
@@ -317,11 +366,11 @@ export default function PrivacyPolicy() {
                 need to report a concern, reach out anytime.
               </p>
               <a
-                href="mailto:support@mosaiclife.me"
+                href={`mailto:${PRIVACY_CONTACT_EMAIL}`}
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-neutral-100 hover:bg-neutral-200 transition-colors text-neutral-900"
               >
                 <Mail className="size-5" />
-                support@mosaiclife.me
+                {PRIVACY_CONTACT_EMAIL}
               </a>
             </div>
           </div>

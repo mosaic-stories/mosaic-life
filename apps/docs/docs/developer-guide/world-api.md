@@ -15,6 +15,7 @@ Every operation has an explicit `operationId`, which is also the name a generate
 |---|---|---|
 | `getWorld` | `GET /world` | Snapshot, conditional request or incremental sync |
 | `getWaiting` | `GET /waiting` | What is waiting for the caller to look at: a count and a few names (reviewers only) |
+| `listPeople` | `GET /people` | The people the caller may name as a story's teller (`advocate` and above; see [People and tellers](#people-and-tellers)) |
 | `streamEvents` | `GET /events` | Server-Sent Events: tells a member that their view changed |
 | `listQuestions` | `GET /questions` | Open questions for the caller (`advocate` and above) |
 | `respondToQuestion` | `PUT /questions/{question_id}/response` | Mark a question answered, or put it away (`advocate` and above) |
@@ -46,8 +47,9 @@ All World routes go through one access dependency (`world_access` in `app/routes
 | `viewer` | `role` and `can_review` |
 | `nodes` | `id`, `type`, `name`, `created_at` |
 | `claims` | `id`, `subject_node_id`, `predicate`, `object_node_id` or `object_value`, `qualifier`, `status`, `source`, `evidence`, `confirmed_by`, `my_mark` |
-| `stories` | `id`, `title`, `author_id`, `visibility`, `status`, `created_at`, `attachments` (see [Media and attachments](#media-and-attachments)) |
+| `stories` | `id`, `title`, `author_id`, `visibility`, `status`, `created_at`, `attachments` (see [Media and attachments](#media-and-attachments)), `teller_person_id` (see [People and tellers](#people-and-tellers)) |
 | `media` | The photos the caller may read that are in this legacy's gallery or attached to a returned story (see [Media and attachments](#media-and-attachments)) |
+| `people` | The tellers of the returned stories, and no one else (see [People and tellers](#people-and-tellers)) |
 | `users` | `id` and `name` for every user the items above refer to |
 | `present` | Delta only: the ids of everything visible now, per collection |
 
@@ -415,6 +417,67 @@ The media kinds become events on `GET /events` (see [Events](#events)):
 
 A story attach or detach sends `story.updated` for a story the member can read, as for any story change. Treat these as "sync now", as for every event.
 
+## People and tellers
+
+A story can name who told it. The teller is a person record: the legacy's subject, a member of the legacy, or a person without an account. Naming a teller changes only the story's byline. It grants no access: a member named as teller has exactly the access their membership already gives, and a person without an account gains none.
+
+### `teller_person_id` on stories
+
+Each `WorldStory` carries `teller_person_id`, the identifier of the person who told it. It resolves in the snapshot's `people` collection. When it is null, the author told the story. Clients show "Told by {teller} · added by {author}" when it is set, and the author alone otherwise.
+
+Setting, changing or clearing a teller is written through `/api/stories` (a `teller` field on story create and update), not through the World API. The World API only reads it.
+
+### The `people` collection
+
+The snapshot's `people` holds the tellers of the returned stories and no one else, sorted by name then id. A teller named only on a story the caller cannot read is never in `people`, in a snapshot or in a delta, so its existence is not disclosed. Each `WorldPerson` has:
+
+| Field | Contents |
+|---|---|
+| `id` | The person record's identifier |
+| `name` | The display name (see below) |
+| `kind` | `subject`, `member` or `person` |
+| `user_id` | The linked account, for a `member` (or a subject who has one). Resolves in `users` |
+
+`kind` is `subject` for the legacy's subject, `member` for a person linked to an account, and `person` for a person without one. Names are resolved in one place:
+
+- `subject`: the legacy's name.
+- `member`: the linked user's current name.
+- `person`: the name recorded on the person record.
+
+A delta carries `people` in `present` too, so a client drops a teller that is no longer visible, as for every other collection (see [Syncing](#syncing)).
+
+### `listPeople`
+
+`GET /api/world/v1/legacies/{legacy_id}/people` (`operationId` `listPeople`, tags `world-people` and `experimental`) returns the people the caller may name as a story's teller:
+
+```json
+{
+  "people": [
+    {"kind": "subject", "person_id": "…", "user_id": null, "name": "Eleanor Grant"},
+    {"kind": "member", "person_id": "…", "user_id": "…", "name": "Sam Ortiz"},
+    {"kind": "person", "person_id": "…", "name": "Rose Walsh"}
+  ]
+}
+```
+
+- Each entry has `kind` and `name`. `person_id` is always set for `subject` and `person`, and set for a `member` once they have a record. `user_id` is always set for a `member`, and set for a `subject` who has an account.
+- The list is the same set the teller choice is validated against. It contains the legacy's subject, its non-pending members, and the people without accounts the caller can see in the legacy.
+- Sorted by name, case-insensitive, then identifier.
+- Only members who may add stories (`advocate` and above) receive entries. Admirers and other members below `advocate` get `{"people": []}`.
+- A non-member gets `403`, as for every World route.
+- It is a read. It writes nothing and notes no change. The response carries `Cache-Control: private, no-cache`.
+
+### The `person` change kind
+
+People changes use the change log with `ref_type` `person` and `ref_id` set to the person record. `person.updated` is not a typed event, so it reaches clients as a `sync` ("sync now"), as any change outside the typed events does. A teller change arrives as the story's `story.updated`, like any other story change.
+
+| Kind | Noted when |
+|---|---|
+| `story.updated` | A story's teller is set, changed or cleared. Noted as a story fan-out, so every legacy the story belongs to hears of it |
+| `person.updated` | A named person's display name changes |
+
+A member's own rename is noted through the `users` path as `user.updated`, as before. Because a teller's name is resolved when the snapshot is computed, a rename reaches every story that names that person.
+
 ## Events
 
 `GET /events` answers `text/event-stream`. It tells a member that their view of the legacy changed. It is meant to wake a client, not to carry the data.
@@ -516,8 +579,8 @@ await db.commit()
 Signature: `note_change(session, legacy_id, kind, ref_type, ref_id=None, ref_key=None, audience_user_id=None)`.
 
 - Call it next to the write and before the commit. It only notes the change on the session; the commit hook records it. Noting the same change twice in one transaction records it once. It raises `ValueError` for an unknown `ref_type`.
-- `ref_type` is one of `node`, `claim`, `story`, `user`, `legacy`, `member`, `state` or `media`. Use `ref_id` for rows with an id, and `ref_key` for references without one (an app-state document uses `"{app_id}:{scope}:{key}"`).
-- `kind` names the change. Existing kinds are `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed`, `claim.disputed`, `claim.updated`, `claim.removed`, `node.created`, `node.updated`, `node.removed`, `legacy.updated`, `user.updated`, `member.changed`, `state.updated`, `media.created`, `media.updated` and `media.removed`. Only `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed`, `claim.disputed` and the three `media.*` kinds become typed events. Any other kind that changes a member's view reaches clients as a `sync`, which is correct.
+- `ref_type` is one of `node`, `claim`, `story`, `user`, `legacy`, `member`, `state`, `media` or `person`. Use `ref_id` for rows with an id, and `ref_key` for references without one (an app-state document uses `"{app_id}:{scope}:{key}"`).
+- `kind` names the change. Existing kinds are `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed`, `claim.disputed`, `claim.updated`, `claim.removed`, `node.created`, `node.updated`, `node.removed`, `legacy.updated`, `user.updated`, `member.changed`, `state.updated`, `media.created`, `media.updated`, `media.removed` and `person.updated`. Only `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed`, `claim.disputed` and the three `media.*` kinds become typed events. Any other kind that changes a member's view reaches clients as a `sync`, which is correct.
 - Set `audience_user_id` only for a change that one member alone may ever see: their private app state, or their own membership (`note_member_changed` in `app/services/legacy.py` does the latter). A row with an audience is never sent to anyone else's stream or delta.
 - Note a change for each legacy it affects. A story can belong to several legacies through `story_legacies`.
 

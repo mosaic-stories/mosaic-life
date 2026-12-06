@@ -14,6 +14,40 @@ export interface LegacyAssociationInput {
   position?: number;
 }
 
+/** How a teller relates to a story (see story-told-by). */
+export type TellerKind = 'subject' | 'member' | 'person';
+
+/** The author's confirmation for a teller without an account. */
+export type TellerConfirmation = 'knows' | 'deceased';
+
+/** Who told a story, when it was not the author. `null` on a story means the author told it. */
+export interface StoryTeller {
+  person_id: string;
+  kind: TellerKind;
+  name: string;
+  /** Set when the teller is a member with an account. */
+  user_id?: string | null;
+  /**
+   * Profile handle of a teller who has an account (a member, or a subject linked
+   * to one), used to link the byline. Null for a person without an account.
+   */
+  username?: string | null;
+  /** Returned only to the story's author. */
+  confirmation?: TellerConfirmation | null;
+  confirmed_by?: string | null;
+  confirmed_at?: string | null;
+}
+
+/**
+ * The author's teller choice on story create and update. `null` clears the
+ * teller; omitting the field leaves it unchanged.
+ */
+export type TellerChoice =
+  | { kind: 'subject'; legacy_id: string; confirmation?: TellerConfirmation }
+  | { kind: 'member'; user_id: string }
+  | { kind: 'person'; person_id: string; confirmation?: TellerConfirmation }
+  | { kind: 'new'; name: string; confirmation: TellerConfirmation };
+
 export interface StorySummary {
   id: string;
   legacies: LegacyAssociation[];
@@ -23,6 +57,8 @@ export interface StorySummary {
   author_name: string;
   author_username: string;
   author_avatar_url: string | null;
+  /** Who told the story when it was not the author; null/absent means the author. */
+  teller?: StoryTeller | null;
   visibility: 'public' | 'private' | 'personal';
   status: 'draft' | 'published';
   shared_from: string | null;
@@ -50,6 +86,8 @@ export interface StoryDetail {
   author_username: string;
   author_avatar_url: string | null;
   author_email: string;
+  /** Who told the story when it was not the author; null/absent means the author. */
+  teller?: StoryTeller | null;
   title: string;
   content: string;
   visibility: 'public' | 'private' | 'personal';
@@ -80,6 +118,8 @@ export interface CreateStoryInput {
   status?: 'draft' | 'published';
   /** The response this story is converted from, if any (see response-to-story). */
   source_response_id?: string;
+  /** Who told the story. Omit or `null` for the author. */
+  teller?: TellerChoice | null;
 }
 
 export interface UpdateStoryInput {
@@ -92,6 +132,8 @@ export interface UpdateStoryInput {
    * story the server answers 409 `audience_changed` if the audience moved since.
    */
   confirmed_audience?: string;
+  /** Set (or with `null`, clear) the teller. Omit to leave it unchanged. */
+  teller?: TellerChoice | null;
 }
 
 export interface StoryResponse {
@@ -101,6 +143,7 @@ export interface StoryResponse {
   visibility: string;
   created_at: string;
   updated_at: string;
+  teller?: StoryTeller | null;
 }
 
 export type StoryScope = 'all' | 'mine' | 'shared' | 'favorites' | 'drafts';
@@ -167,6 +210,14 @@ export async function updateStory(storyId: string, data: UpdateStoryInput): Prom
 
 export async function deleteStory(storyId: string): Promise<void> {
   return apiDelete(`/api/stories/${storyId}`);
+}
+
+/**
+ * Clear the caller's own name from a story someone else added them to. The
+ * story stays; it just no longer says the caller told it.
+ */
+export async function removeMyTellerName(storyId: string): Promise<void> {
+  return apiDelete(`/api/stories/${storyId}/teller`);
 }
 
 // Public endpoint - get stories without authentication

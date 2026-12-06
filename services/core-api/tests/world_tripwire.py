@@ -109,6 +109,11 @@ class WorldTripwire:
                     touched.setdefault(legacy_id, set()).add(type(instance).__name__)
 
     def _before_commit(self, session: Session) -> None:
+        if session.in_nested_transaction():
+            # Releasing a SAVEPOINT (``begin_nested``) fires the commit events
+            # too, but it is not the commit: the enclosing transaction may
+            # still note its changes before it commits.
+            return
         session.flush()  # collects anything still pending
         touched: dict[UUID, set[str]] = session.info.get(_TOUCHED, {})
         noted = {c.legacy_id for c in noted_changes(session)}
@@ -122,6 +127,9 @@ class WorldTripwire:
                 raise WorldChangeNotNoted(message)
 
     def _clear(self, session: Session) -> None:
+        if session.in_nested_transaction():
+            # A SAVEPOINT ended; the enclosing transaction's writes stay tracked.
+            return
         session.info.pop(_TOUCHED, None)
 
 
@@ -134,13 +142,18 @@ def _story_legacy_rows(session: Session, story_id: UUID) -> Iterable[StoryLegacy
     )
 
 
+# The Story columns WorldStory carries (story-told-by D9 adds the teller).
+STORY_WORLD_FIELDS = ("title", "visibility", "status", "teller_person_id")
+
+
 def story_legacy_ids(story: Story) -> Iterable[UUID | None]:
     """Legacies a Story write affects; only what the change log carries counts.
 
-    The snapshot holds a story's title, visibility, status and legacy
+    The snapshot holds a story's title, visibility, status, teller and legacy
     associations, so only a change to those (or a delete) is tracked. A new
     story is covered by its new StoryLegacy rows, and content-only autosaves
-    and bookkeeping columns (``updated_at``, ``pending_edit_since``) are not.
+    and bookkeeping columns (``updated_at``, ``pending_edit_since``, the teller
+    confirmation) are not.
     """
     session = object_session(story)
     if session is None:
@@ -149,8 +162,7 @@ def story_legacy_ids(story: Story) -> Iterable[UUID | None]:
     if state.pending:
         return []
     if story not in session.deleted and not any(
-        state.attrs[name].history.has_changes()
-        for name in ("title", "visibility", "status")
+        state.attrs[name].history.has_changes() for name in STORY_WORLD_FIELDS
     ):
         return []
     return [row.legacy_id for row in _story_legacy_rows(session, story.id)]
@@ -167,7 +179,7 @@ def story_legacy_link(link: StoryLegacy) -> Iterable[UUID | None]:
 
 
 def track_story_models(tripwire: WorldTripwire) -> None:
-    """Track Story (title, visibility, status, delete) and StoryLegacy rows."""
+    """Track Story (title, visibility, status, teller, delete) and StoryLegacy rows."""
     tripwire.track(Story, story_legacy_ids)
     tripwire.track(StoryLegacy, story_legacy_link)
 

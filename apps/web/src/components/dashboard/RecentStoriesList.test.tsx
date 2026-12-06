@@ -148,4 +148,61 @@ describe('RecentStoriesList', () => {
 
     expect(screen.getByRole('link', { name: 'Joe' })).toHaveAttribute('href', '/u/joe-x1y2');
   });
+
+  it('shows the teller before the author and names the author once', () => {
+    mocks.recentData = {
+      items: [
+        {
+          entity_type: 'story',
+          entity_id: 'story-1',
+          last_action: 'viewed',
+          last_activity_at: '2026-03-09T10:00:00Z',
+          metadata: null,
+          entity: {
+            title: 'Sunday Supper',
+            legacy_id: 'legacy-1',
+            legacy_name: 'Margaret Chen',
+            author_name: 'Joe',
+            author_username: 'joe-x1y2',
+            teller: { person_id: 'p1', kind: 'person', name: 'Uncle Ray' },
+          },
+        },
+      ],
+      tracking_enabled: true,
+    } as EnrichedRecentItemsResponse;
+
+    renderList();
+
+    expect(screen.getByTestId('story-byline')).toHaveTextContent('Told by Uncle Ray · added by Joe');
+    expect(screen.getAllByText('Joe')).toHaveLength(1);
+  });
+
+  it('drops the teller when it is the author', () => {
+    mocks.recentData = {
+      items: [
+        {
+          entity_type: 'story',
+          entity_id: 'story-1',
+          last_action: 'viewed',
+          last_activity_at: '2026-03-09T10:00:00Z',
+          metadata: null,
+          entity: {
+            title: 'Sunday Supper',
+            legacy_id: 'legacy-1',
+            legacy_name: 'Margaret Chen',
+            author_name: 'Joe',
+            author_username: 'joe-x1y2',
+            author_id: 'user-1',
+            teller: { person_id: 'p9', kind: 'member', name: 'Joe H.', user_id: 'user-1', username: 'other-handle' },
+          },
+        },
+      ],
+      tracking_enabled: true,
+    } as EnrichedRecentItemsResponse;
+
+    renderList();
+
+    expect(screen.getByTestId('story-byline')).toHaveTextContent('by Joe');
+    expect(screen.getByTestId('story-byline')).not.toHaveTextContent(/told by/i);
+  });
 });

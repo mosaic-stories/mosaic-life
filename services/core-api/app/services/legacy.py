@@ -26,6 +26,7 @@ from ..schemas.legacy import (
     LegacySearchResponse,
     LegacyUpdate,
 )
+from .subject_discovery import is_discoverable_subject
 from .world_changes import note_change
 
 
@@ -312,15 +313,14 @@ async def create_legacy(
     Returns:
         Created legacy with creator role
     """
-    # Resolve or create Person
+    # Resolve or create Person. An existing person must be the subject of a
+    # legacy the caller may discover (story-told-by D5); anyone else (a teller,
+    # a person tagged in a photo, a hidden private subject) answers exactly as
+    # an unknown identifier does.
     if data.person_id:
-        person_result = await db.execute(
-            select(Person).where(Person.id == data.person_id)
-        )
-        person = person_result.scalar_one_or_none()
-        if not person:
+        if not await is_discoverable_subject(db, user_id, data.person_id):
             raise HTTPException(status_code=404, detail="Person not found")
-        person_id = person.id
+        person_id = data.person_id
     else:
         person = Person(
             canonical_name=data.name,
@@ -390,6 +390,7 @@ async def create_legacy(
         published_story_count=0,
         member_count=1,
         invite_prompt_dismissed_at=legacy.invite_prompt_dismissed_at,
+        subject_discovery_enabled=legacy.subject_discovery_enabled,
     )
 
 
@@ -968,6 +969,9 @@ async def get_legacy_detail(
         members=members,
         current_user_role=user_role,
         person_id=legacy.person_id,
+        subject_discovery_enabled=(
+            legacy.subject_discovery_enabled if user_role == "creator" else None
+        ),
         profile_image_id=legacy.profile_image_id,
         profile_image_url=get_profile_image_url(legacy),
         background_image_id=legacy.background_image_id,
@@ -1038,6 +1042,15 @@ async def update_legacy(
         legacy.visibility = data.visibility
     if "gender" in data.model_fields_set:
         legacy.gender = data.gender
+    # Subject discovery is not in any member's World view (it shares only the
+    # subject's name and years with other families' matching), so it notes no
+    # change.
+    discovery_changed = (
+        data.subject_discovery_enabled is not None
+        and data.subject_discovery_enabled != legacy.subject_discovery_enabled
+    )
+    if data.subject_discovery_enabled is not None:
+        legacy.subject_discovery_enabled = data.subject_discovery_enabled
 
     legacy.updated_at = datetime.now(timezone.utc)
 
@@ -1051,6 +1064,15 @@ async def update_legacy(
             "user_id": str(user_id),
         },
     )
+    if discovery_changed:
+        logger.info(
+            "legacy.subject_discovery_changed",
+            extra={
+                "legacy_id": str(legacy_id),
+                "user_id": str(user_id),
+                "enabled": legacy.subject_discovery_enabled,
+            },
+        )
 
     story_count = await get_story_count(db, legacy.id)
     published_story_count = await get_published_story_count(db, legacy.id)
@@ -1071,6 +1093,7 @@ async def update_legacy(
         creator_name=legacy.creator.name,
         current_user_role="creator",
         person_id=legacy.person_id,
+        subject_discovery_enabled=legacy.subject_discovery_enabled,
         profile_image_id=legacy.profile_image_id,
         profile_image_url=get_profile_image_url(legacy),
         background_image_id=legacy.background_image_id,

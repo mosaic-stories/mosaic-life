@@ -22,6 +22,7 @@ from app.models.story_version import StoryVersion
 from app.services import capture_rules, story_audience
 from app.services.knowledge import remove_story_knowledge
 from app.services.story_access import require_story_write_access
+from app.services.teller import notify_named_tellers, remove_unused_person
 from app.services.story_version import (
     mint_version_at_boundary,
     promote_draft_at_boundary,
@@ -541,6 +542,7 @@ async def discard_active_session(
     story = story_result.scalar_one_or_none()
 
     story_deleted = False
+    teller_person_id = story.teller_person_id if story is not None else None
     if story is not None and story.status == "draft":
         # Draft stories are deleted entirely — they were never published.
         # Note the removal while the story's evidence still exists.
@@ -560,6 +562,8 @@ async def discard_active_session(
         # its attributes and attempt a reload after the ON DELETE CASCADE
         # removes the row from the DB.
         db.expunge(session)
+        # The draft may have been its teller's last use (design D6).
+        await remove_unused_person(db, teller_person_id)
     await db.commit()
     if not story_deleted:
         await db.refresh(session)
@@ -663,6 +667,10 @@ async def accept_session(
     session.phase = "completed"
     await db.commit()
     await db.refresh(session)
+
+    # Publishing a draft that names a member makes it readable to them.
+    if story_obj.teller_person_id is not None:
+        await notify_named_tellers(db, story_ids=[story_id])
 
     logger.info(
         "evolution.session.completed",

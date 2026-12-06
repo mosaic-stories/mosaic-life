@@ -42,6 +42,7 @@ def _view() -> WorldView:
         claims=[],
         stories=[],
         media=[],
+        people=[],
         users=[],
     )
 
@@ -92,5 +93,6 @@ def test_view_serializes_without_request_bookkeeping() -> None:
         "claims",
         "stories",
         "media",
+        "people",
         "users",
     }

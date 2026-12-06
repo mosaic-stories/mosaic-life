@@ -40,6 +40,7 @@ function snapshot(over: Partial<WorldSnapshot> = {}): WorldSnapshot {
     claims: [claim('k1'), claim('k2')],
     stories: [],
     users: [],
+    people: [],
     media: [],
     present: null,
     ...over,
@@ -72,10 +73,12 @@ describe('applyWorldResponse', () => {
       prev,
       snapshot({
         mode: 'delta',
+        people: [],
         cursor: 'c2',
         nodes: [node('n3')],
         claims: [claim('k1', 'confirmed')],
         present: {
+          people: [],
           media: [],
           nodes: ['n1', 'n2', 'n3'],
           claims: ['k1', 'k2'],
@@ -99,10 +102,11 @@ describe('applyWorldResponse', () => {
       held(),
       snapshot({
         mode: 'delta',
+        people: [],
         cursor: 'c2',
         nodes: [],
         claims: [],
-        present: { nodes: ['n1'], claims: ['k2'], stories: [], users: [], media: [] },
+        present: { people: [], nodes: ['n1'], claims: ['k2'], stories: [], users: [], media: [] },
       }),
       null,
       false,
@@ -116,9 +120,11 @@ describe('applyWorldResponse', () => {
       held(),
       snapshot({
         mode: 'delta',
+        people: [],
         nodes: [],
         claims: [],
         present: {
+          people: [],
           media: [],
           nodes: ['n1', 'ghost'],
           claims: ['k1'],
@@ -147,6 +153,7 @@ describe('applyWorldResponse', () => {
       claims: ['k1', 'k2'],
       stories: [],
       users: [],
+      people: [],
       media,
     });
 
@@ -161,6 +168,7 @@ describe('applyWorldResponse', () => {
         prev,
         snapshot({
           mode: 'delta',
+          people: [],
           cursor: 'c2',
           nodes: [],
           claims: [],
@@ -181,6 +189,7 @@ describe('applyWorldResponse', () => {
         prev,
         snapshot({
           mode: 'delta',
+          people: [],
           nodes: [],
           claims: [],
           media: [],
@@ -197,6 +206,7 @@ describe('applyWorldResponse', () => {
         heldWithMedia(),
         snapshot({
           mode: 'delta',
+          people: [],
           nodes: [],
           claims: [],
           media: [],
@@ -212,7 +222,8 @@ describe('applyWorldResponse', () => {
   it('returns null for a delta with nothing to apply it to', () => {
     const delta = snapshot({
       mode: 'delta',
-      present: { nodes: [], claims: [], stories: [], users: [], media: [] },
+      people: [],
+      present: { people: [], nodes: [], claims: [], stories: [], users: [], media: [] },
     });
     expect(applyWorldResponse(undefined, delta, null, false)).toBeNull();
     expect(applyWorldResponse(held(), delta, null, true)).toBeNull();
@@ -271,10 +282,12 @@ describe('fetchWorld', () => {
         reply(
           snapshot({
             mode: 'delta',
+            people: [],
             cursor: 'c2',
             nodes: [],
             claims: [claim('k1', 'confirmed')],
             present: {
+              people: [],
               media: [],
               nodes: ['n1', 'n2'],
               claims: ['k1'],
@@ -310,10 +323,12 @@ describe('fetchWorld', () => {
           ? reply(
               snapshot({
                 mode: 'delta',
+                people: [],
                 cursor: 'c2',
                 nodes: [],
                 claims: [],
                 present: {
+                  people: [],
                   media: [],
                   nodes: ['n1', 'ghost'],
                   claims: [],
@@ -355,10 +370,12 @@ describe('fetchWorld', () => {
         reply(
           snapshot({
             mode: 'delta',
+            people: [],
             cursor: 'c2',
             claims: [claim('k1', 'disputed')],
             nodes: [],
             present: {
+              people: [],
               media: [],
               nodes: ['n1', 'n2'],
               claims: ['k1', 'k2'],

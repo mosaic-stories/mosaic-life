@@ -40,6 +40,7 @@ from app.models import (  # noqa: F401
     StoryEvolutionSession,
     StoryReaction,
     StoryResponse,
+    StoryTellerDecline,
     StoryVersion,
     SupportRequest,
     User,

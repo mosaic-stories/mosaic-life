@@ -22,6 +22,7 @@ export const worldPaths = {
   storyAttachment:
     '/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments/{media_id}',
   storyAudience: '/api/world/v1/legacies/{legacy_id}/stories/{story_id}/audience',
+  people: '/api/world/v1/legacies/{legacy_id}/people',
   myState: '/api/world/v1/legacies/{legacy_id}/apps/{app_id}/state/me/{key}',
 } as const satisfies Record<string, keyof paths>;
 

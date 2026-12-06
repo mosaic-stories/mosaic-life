@@ -81,4 +81,47 @@ describe('StoryCard', () => {
     expect(screen.getByLabelText('2 smile reactions')).toBeInTheDocument();
     expect(screen.queryByLabelText(/candle reactions/)).not.toBeInTheDocument();
   });
+
+  it('puts the author once inside the byline when there is no teller', () => {
+    render(<MemoryRouter><StoryCard story={{ ...story, teller: null }} /></MemoryRouter>);
+
+    expect(screen.getAllByText('Jordan Example')).toHaveLength(1);
+    expect(screen.getByTestId('story-byline')).toHaveTextContent('Jordan Example');
+    expect(screen.queryByText(/told by/i)).not.toBeInTheDocument();
+  });
+
+  it('reads "Told by {teller} · added by {author}" and names the author once', () => {
+    render(
+      <MemoryRouter>
+        <StoryCard
+          story={{
+            ...story,
+            teller: { person_id: 'p1', kind: 'subject', name: 'Margaret Chen' },
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    // The avatar fallback adds the author's initials ("JE") before the name.
+    expect(screen.getByTestId('story-byline')).toHaveTextContent(
+      /^Told by Margaret Chen · added by (JE)?Jordan Example$/,
+    );
+    expect(screen.getAllByText('Jordan Example')).toHaveLength(1);
+  });
+
+  it('drops the teller when it is the author', () => {
+    render(
+      <MemoryRouter>
+        <StoryCard
+          story={{
+            ...story,
+            teller: { person_id: 'p9', kind: 'member', name: 'Jordan', user_id: 'user-1' },
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('story-byline')).toHaveTextContent('Jordan Example');
+    expect(screen.queryByText(/told by/i)).not.toBeInTheDocument();
+  });
 });
