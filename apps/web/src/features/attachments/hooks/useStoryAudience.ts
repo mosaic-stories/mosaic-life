@@ -16,18 +16,23 @@ export interface AudienceChoice {
 
 export const audienceKeys = {
   all: ['world-audience'] as const,
-  story: (storyId: string) => [...audienceKeys.all, storyId] as const,
-  preview: (storyId: string, choice: AudienceChoice) =>
+  story: (legacyId: string, storyId: string) =>
+    [...audienceKeys.all, legacyId, storyId] as const,
+  preview: (legacyId: string, storyId: string, choice: AudienceChoice) =>
     [
-      ...audienceKeys.story(storyId),
+      ...audienceKeys.story(legacyId, storyId),
       choice.visibility ?? 'current',
       choice.legacyIds ? [...choice.legacyIds].sort().join(',') : 'current',
     ] as const,
 };
 
 /** Mark every preview of a story stale and refetch the ones on screen. */
-export function invalidateAudience(queryClient: QueryClient, storyId: string): Promise<void> {
-  return queryClient.invalidateQueries({ queryKey: audienceKeys.story(storyId) });
+export function invalidateAudience(
+  queryClient: QueryClient,
+  legacyId: string,
+  storyId: string,
+): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: audienceKeys.story(legacyId, storyId) });
 }
 
 /**
@@ -40,7 +45,7 @@ export function useStoryAudience(
   choice: AudienceChoice = {},
 ) {
   return useQuery<WorldStoryAudience>({
-    queryKey: audienceKeys.preview(storyId ?? '', choice),
+    queryKey: audienceKeys.preview(legacyId, storyId ?? '', choice),
     queryFn: ({ signal }) =>
       getStoryAudience(
         worldClient,

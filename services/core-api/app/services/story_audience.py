@@ -217,12 +217,18 @@ def audience_digest(
     """A stable digest of who could read the story and which files it opens.
 
     Member counts and names are left out: the audience is the set of legacies
-    and how each is reached, as the owner decision names it.
+    and how each is reached (including the legacy a link comes through), and
+    each file with the galleries that hold it, as the owner decision names it.
     """
     canonical = {
         "visibility": visibility,
-        "audiences": sorted([str(a.legacy_id), a.via] for a in audiences),
-        "files": sorted(str(f.media_id) for f in files),
+        "audiences": sorted(
+            [str(a.legacy_id), a.via, str(a.via_legacy_id or "")] for a in audiences
+        ),
+        "files": sorted(
+            [str(f.media_id), sorted(str(g.legacy_id) for g in f.gallery_audiences)]
+            for f in files
+        ),
     }
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()[:32]

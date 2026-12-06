@@ -131,7 +131,7 @@ describe('QuestionCard', () => {
     renderCard();
     await userEvent.click(await screen.findByRole('button', { name: 'Write about it' }));
 
-    expect(screen.getByTestId('where')).toHaveTextContent('/legacy/l1/story/new');
+    expect(await screen.findByTestId('where')).toHaveTextContent('/legacy/l1/story/new');
     expect(JSON.parse(screen.getByTestId('state').textContent ?? '')).toEqual({
       seedQuote: 'Where did Karen call home?',
       questionId: 'q_gap',

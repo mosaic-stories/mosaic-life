@@ -15,6 +15,7 @@ import {
 import { useAddPhotos } from './useAddPhotos';
 import { useDetach } from './useDetach';
 import { attachmentKeys, useStoryAttachments } from './useStoryAttachments';
+import { audienceKeys } from './useStoryAudience';
 
 const LEGACY = 'l1';
 const STORY = 's1';
@@ -82,7 +83,12 @@ function mockWrites(options: { failPutFor?: () => string | null } = {}): Calls {
 
 describe('attachmentKeys', () => {
   it('sits under its own root, per story', () => {
-    expect(attachmentKeys.story('s1')).toEqual(['world-attachments', 's1']);
+    expect(attachmentKeys.story('l1', 's1')).toEqual(['world-attachments', 'l1', 's1']);
+  });
+
+  it('keeps one story opened through two legacies apart', () => {
+    expect(attachmentKeys.story('l1', 's1')).not.toEqual(attachmentKeys.story('l2', 's1'));
+    expect(audienceKeys.preview('l1', 's1', {})).not.toEqual(audienceKeys.preview('l2', 's1', {}));
   });
 });
 
@@ -96,7 +102,7 @@ describe('useStoryAttachments', () => {
     const { wrapper, queryClient } = setup();
     const { result } = renderHook(() => useStoryAttachments(LEGACY, STORY), { wrapper });
     await waitFor(() => expect(result.current.data?.attachments).toHaveLength(1));
-    expect(queryClient.getQueryData(['world-attachments', STORY])).toBeDefined();
+    expect(queryClient.getQueryData(['world-attachments', LEGACY, STORY])).toBeDefined();
   });
 
   it('makes no request without a story', async () => {
