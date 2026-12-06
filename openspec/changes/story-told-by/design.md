@@ -115,7 +115,7 @@ The teller choice validation, `listPeople` and `search_persons` all use it.
 
 The name is resolved in one place in `services/teller.py` and reused by story schemas, the snapshot and export:
 
-- If the teller is the subject of one of the story's legacies, the name is that legacy's name, taken from the primary legacy first.
+- If the teller is the subject of one of the story's legacies that the viewer may know (a public legacy, or one they are a non-pending member of; public only for an anonymous viewer), the name is that legacy's name, taken from the primary legacy first among those. A private legacy the viewer is not in never names the teller, so its name cannot reach them through a story it shares with a public legacy.
 - Otherwise, for a linked member, it is `users.name`.
 - Otherwise it is `canonical_name`.
 

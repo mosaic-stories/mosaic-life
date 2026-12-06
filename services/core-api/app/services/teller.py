@@ -75,6 +75,7 @@ from .knowledge_read import KnowledgeAccess, readable_story_filters
 from .legacy import ROLE_LEVELS
 from .media_access import in_legacy_gallery, readable_media_filters
 from .story_access import ACTIVE_ROLES, can_read_story, require_story_read_access
+from .subject_discovery import legacy_known_to
 from .world_changes import note_story_fanout
 
 logger = logging.getLogger(__name__)
@@ -987,14 +988,17 @@ class TellerIdentity:
 
 
 async def teller_identities(
-    db: AsyncSession, story_ids: Iterable[UUID]
+    db: AsyncSession, story_ids: Iterable[UUID], viewer_id: UUID | None
 ) -> dict[UUID, TellerIdentity]:
-    """The teller of each story that has one, keyed by story id. One query.
+    """The teller of each story that has one, as ``viewer_id`` sees it. One query.
 
     The name is the legacy's name when the teller is the subject of one of the
-    story's legacies (the primary legacy first), else the linked member's
-    current name, else the record's ``canonical_name``. Stories without a
-    teller are absent from the result.
+    story's legacies that the viewer knows (``legacy_known_to``: public, or one
+    they are an active member of; public only when anonymous), the primary
+    legacy first. Otherwise it is the linked member's current name, else the
+    record's ``canonical_name``, so a story shared with a hidden private legacy
+    never shows that legacy's name. Stories without a teller are absent from
+    the result.
     """
     ids = list(dict.fromkeys(story_ids))
     if not ids:
@@ -1018,7 +1022,11 @@ async def teller_identities(
         .outerjoin(StoryLegacy, StoryLegacy.story_id == Story.id)
         .outerjoin(
             Legacy,
-            and_(Legacy.id == StoryLegacy.legacy_id, Legacy.person_id == Person.id),
+            and_(
+                Legacy.id == StoryLegacy.legacy_id,
+                Legacy.person_id == Person.id,
+                legacy_known_to(viewer_id),
+            ),
         )
         .where(Story.id.in_(ids))
     )
@@ -1088,7 +1096,7 @@ async def teller_views(
 ) -> dict[UUID, TellerResponse | None]:
     """The ``teller`` object for each story, keyed by story id. One query."""
     identities = await teller_identities(
-        db, (s.id for s in stories if s.teller_person_id is not None)
+        db, (s.id for s in stories if s.teller_person_id is not None), viewer_id
     )
     return {
         story.id: teller_view(story, identities.get(story.id), viewer_id)

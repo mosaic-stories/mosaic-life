@@ -14,6 +14,30 @@ from ..models.legacy import Legacy, LegacyMember
 from .story_access import ACTIVE_ROLES
 
 
+def _is_active_member(viewer_id: UUID) -> ColumnElement[bool]:
+    """Correlated condition on ``Legacy``: the viewer is a non-pending member."""
+    return exists().where(
+        LegacyMember.legacy_id == Legacy.id,
+        LegacyMember.user_id == viewer_id,
+        LegacyMember.role.in_(ACTIVE_ROLES),
+    )
+
+
+def legacy_known_to(viewer_id: UUID | None) -> ColumnElement[bool]:
+    """Condition on ``Legacy``: the viewer may see the legacy and its name.
+
+    A public legacy, or one the viewer is an active (non-pending) member of; an
+    anonymous viewer knows public legacies only. Narrower than
+    ``subject_discoverable_by``: subject discovery shares a subject's name for
+    matching, not that a story belongs to a private legacy, so it does not count
+    here. Used where a legacy's name reaches a response through another object,
+    such as a story's teller byline (story-told-by D8).
+    """
+    if viewer_id is None:
+        return Legacy.visibility == "public"
+    return or_(Legacy.visibility == "public", _is_active_member(viewer_id))
+
+
 def subject_discoverable_by(viewer_id: UUID) -> ColumnElement[bool]:
     """Condition on ``Legacy``: the viewer may match the legacy's subject.
 
@@ -27,15 +51,10 @@ def subject_discoverable_by(viewer_id: UUID) -> ColumnElement[bool]:
     legacy targets all use it, so an association hidden here is hidden
     everywhere, even for a person shared by two legacies.
     """
-    is_member = exists().where(
-        LegacyMember.legacy_id == Legacy.id,
-        LegacyMember.user_id == viewer_id,
-        LegacyMember.role.in_(ACTIVE_ROLES),
-    )
     return or_(
         Legacy.visibility == "public",
         Legacy.subject_discovery_enabled.is_(True),
-        is_member,
+        _is_active_member(viewer_id),
     )
 
 

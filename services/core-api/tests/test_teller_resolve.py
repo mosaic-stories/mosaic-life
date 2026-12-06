@@ -30,6 +30,7 @@ from app.schemas.teller import (
     SubjectTellerChoice,
     TellerChoice,
 )
+from app.services.story import list_public_stories
 from app.services.teller import resolve_teller, teller_identities, teller_views
 
 CHOICE = TypeAdapter(TellerChoice | None)
@@ -594,7 +595,9 @@ class TestDisplay:
         await db.flush()
 
         found = await teller_identities(
-            db, [subject_story.id, member_story.id, person_story.id, plain.id]
+            db,
+            [subject_story.id, member_story.id, person_story.id, plain.id],
+            test_user.id,
         )
         assert plain.id not in found
         assert (found[subject_story.id].kind, found[subject_story.id].name) == (
@@ -610,7 +613,7 @@ class TestDisplay:
             "person",
             "Rose Walsh",
         )
-        assert await teller_identities(db, []) == {}
+        assert await teller_identities(db, [], test_user.id) == {}
 
         # The username comes with a teller who has an account, so a client can
         # link to the profile; a person without an account has none.
@@ -644,7 +647,9 @@ class TestDisplay:
             story.teller_person_id = setting.subject.id
         await db.flush()
 
-        found = await teller_identities(db, [primary_first.id, primary_second.id])
+        found = await teller_identities(
+            db, [primary_first.id, primary_second.id], test_user.id
+        )
         assert found[primary_first.id].name == "Grandma Ada"
         assert found[primary_second.id].name == "Ada W."
 
@@ -708,3 +713,183 @@ class TestDisplay:
     ):
         views = await teller_views(db_session, [setting.story], test_user.id)
         assert views == {setting.story.id: None}
+
+
+def _kind_name(view: Any) -> tuple[str, str]:
+    assert view is not None
+    return view.kind, view.name
+
+
+async def _public_legacy(
+    db: AsyncSession, creator: User, name: str, subject: Person
+) -> Legacy:
+    legacy = Legacy(
+        name=name, created_by=creator.id, visibility="public", person_id=subject.id
+    )
+    db.add(legacy)
+    await db.flush()
+    db.add(LegacyMember(legacy_id=legacy.id, user_id=creator.id, role="creator"))
+    await db.flush()
+    return legacy
+
+
+@pytest.mark.asyncio
+class TestDisplayHidesUnknownLegacies:
+    """A teller is named by a legacy only when the viewer may know that legacy.
+
+    ``setting.legacy`` ("Grandma Ada") is private; Ada Walsh is its subject.
+    """
+
+    async def test_anonymous_public_list(
+        self, db_session: AsyncSession, setting: Setting, test_user: User
+    ):
+        db = db_session
+        gus = Person(canonical_name="Gus")
+        db.add(gus)
+        await db.flush()
+        garden = await _public_legacy(db, test_user, "Garden Club", gus)
+        # A public story in a public legacy, also shared with the private
+        # legacy whose subject is the teller.
+        hidden = await _story(
+            db,
+            test_user,
+            [garden, setting.legacy],
+            visibility="public",
+            teller=setting.subject,
+        )
+        await db.commit()
+
+        listed = {s.id: s for s in await list_public_stories(db, garden.id)}
+        assert _kind_name(listed[hidden.id].teller) == ("person", "Ada Walsh")
+        views = await teller_views(db, [hidden], None)
+        assert _kind_name(views[hidden.id]) == ("person", "Ada Walsh")
+
+        # When the teller is also the subject of a public legacy of the story,
+        # that legacy names them, even though the private one is primary.
+        ada_public = await _public_legacy(
+            db, test_user, "Ada, in public", setting.subject
+        )
+        shown = await _story(
+            db,
+            test_user,
+            [setting.legacy, ada_public],
+            visibility="public",
+            teller=setting.subject,
+        )
+        await db.commit()
+        listed = {s.id: s for s in await list_public_stories(db, ada_public.id)}
+        assert _kind_name(listed[shown.id].teller) == ("subject", "Ada, in public")
+
+    async def test_signed_in_member_and_non_member(
+        self,
+        db_session: AsyncSession,
+        setting: Setting,
+        test_user: User,
+        test_user_2: User,
+        test_user_3: User,
+        test_user_4: User,
+    ):
+        db = db_session
+        gus = Person(canonical_name="Gus")
+        db.add(gus)
+        await db.flush()
+        garden = await _public_legacy(db, test_user_4, "Garden Club", gus)
+        story = await _story(
+            db,
+            test_user_4,
+            [garden, setting.legacy],
+            visibility="public",
+            teller=setting.subject,
+        )
+        await db.flush()
+
+        # The outsider and the pending member do not know the private legacy.
+        for viewer in (test_user_4, test_user_3):
+            views = await teller_views(db, [story], viewer.id)
+            assert _kind_name(views[story.id]) == ("person", "Ada Walsh")
+        # Active members do, the author among them.
+        for viewer in (test_user_2, test_user):
+            views = await teller_views(db, [story], viewer.id)
+            assert _kind_name(views[story.id]) == ("subject", "Grandma Ada")
+
+        # A subject linked to an account falls back to the member's name.
+        setting.subject.user_id = test_user_3.id
+        await db.flush()
+        views = await teller_views(db, [story], test_user_4.id)
+        assert _kind_name(views[story.id]) == ("member", test_user_3.name)
+        views = await teller_views(db, [story], None)
+        assert _kind_name(views[story.id]) == ("member", test_user_3.name)
+
+    async def test_primary_first_among_known_legacies(
+        self,
+        db_session: AsyncSession,
+        setting: Setting,
+        test_user: User,
+        test_user_4: User,
+    ):
+        db = db_session
+        ada_w = await _public_legacy(db, test_user, "Ada W.", setting.subject)
+        memorial = await _public_legacy(db, test_user, "Ada Memorial", setting.subject)
+        # The private legacy is primary; the public ones follow by position.
+        private_first = await _story(
+            db,
+            test_user,
+            [setting.legacy, memorial, ada_w],
+            visibility="public",
+            teller=setting.subject,
+        )
+        public_first = await _story(
+            db,
+            test_user,
+            [ada_w, setting.legacy, memorial],
+            visibility="public",
+            teller=setting.subject,
+        )
+        await db.flush()
+        stories = [private_first, public_first]
+
+        member = await teller_views(db, stories, test_user.id)
+        assert _kind_name(member[private_first.id]) == ("subject", "Grandma Ada")
+        assert _kind_name(member[public_first.id]) == ("subject", "Ada W.")
+        for viewer in (None, test_user_4.id):
+            views = await teller_views(db, stories, viewer)
+            assert _kind_name(views[private_first.id]) == ("subject", "Ada Memorial")
+            assert _kind_name(views[public_first.id]) == ("subject", "Ada W.")
+
+    async def test_one_query_for_one_or_five_stories(
+        self, db_session: AsyncSession, setting: Setting, test_user: User
+    ):
+        db = db_session
+        gus = Person(canonical_name="Gus")
+        db.add(gus)
+        await db.flush()
+        garden = await _public_legacy(db, test_user, "Garden Club", gus)
+        stories = [
+            await _story(
+                db,
+                test_user,
+                [garden, setting.legacy],
+                visibility="public",
+                teller=setting.subject,
+            )
+            for _ in range(5)
+        ]
+        await db.flush()
+
+        statements: list[str] = []
+
+        def _count(*args: Any) -> None:
+            statements.append(args[2])
+
+        engine = db.bind.sync_engine  # type: ignore[union-attr]
+        counts: list[int] = []
+        event.listen(engine, "before_cursor_execute", _count)
+        try:
+            for viewer in (None, test_user.id):
+                for batch in (stories[:1], stories):
+                    statements.clear()
+                    await teller_views(db, batch, viewer)
+                    counts.append(len(statements))
+        finally:
+            event.remove(engine, "before_cursor_execute", _count)
+        assert counts == [1, 1, 1, 1]
