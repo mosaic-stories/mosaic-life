@@ -50,7 +50,7 @@ Wherever a story's attachments are listed, an attachment SHALL appear only when 
 - **THEN** the photo is still in the gallery for that member, and nothing tells that member it is attached to a story
 
 ### Requirement: Attaching works through the World API
-The World API SHALL let a member upload a media item for a legacy, confirm the upload, attach and detach it on a story in that legacy, list a story's attachments, and fetch the content of a media item they may read. These operations SHALL be named and marked experimental in the published document. They SHALL require role `advocate` or higher for writes, and SHALL be enough for a client that is not a browser to attach a photo to a story.
+The World API SHALL let a member upload a media item for a legacy, confirm the upload, attach and detach it on a story in that legacy, list a story's attachments, preview who their story and its files would reach, and fetch the content of a media item they may read. These operations SHALL be named and marked experimental in the published document. They SHALL require role `advocate` or higher for writes, and SHALL be enough for a client that is not a browser to attach a photo to a story.
 
 #### Scenario: A client attaches a photo
 - **WHEN** a client signed in as an `advocate` requests an upload, puts the file to the returned address, confirms it, and attaches it to their own story
@@ -63,6 +63,28 @@ The World API SHALL let a member upload a media item for a legacy, confirm the u
 #### Scenario: Content of media outside the legacy
 - **WHEN** a member fetches, through one legacy, the content of a media item that is neither in that legacy's gallery nor attached to a story of that legacy
 - **THEN** the response is 404
+
+### Requirement: The author previews who a story reaches
+The World API SHALL give a story's author, and only its author, a preview of who could read the story and its files, derived from the same current grants as story and media reads. The preview SHALL name every legacy whose members could read the story, including legacies an active link grants it, list the whole files attached, and name the legacies whose gallery already holds each file. It SHALL accept an intended visibility and set of legacies, so the author can preview before sharing.
+
+#### Scenario: A link grants another legacy
+- **WHEN** the author previews sharing a story with Karen's legacy and an active link grants that story to Pat's legacy
+- **THEN** the preview names both legacies, Pat's as reached through the link
+
+#### Scenario: A gallery photo on a private story
+- **WHEN** the author previews a private story with a photo already in another legacy's gallery
+- **THEN** the preview names that gallery's legacy for the photo, and attaching the photo changed neither who reads the gallery nor who reads the story
+
+#### Scenario: Someone else previews
+- **WHEN** a member who is not the author requests the preview of a story they can read
+- **THEN** the request is refused with 403
+
+### Requirement: Sharing a capture confirms the previewed audience
+The preview SHALL carry a version of the effective audience. A sharing write on a captured story that sends a version the current audience no longer matches SHALL be refused with 409 and the refreshed preview, and SHALL change nothing. A write that sends no version SHALL behave as before.
+
+#### Scenario: The audience grows before confirmation
+- **WHEN** a link grant is added after the author previewed sharing a captured story, and the author then confirms with the earlier version
+- **THEN** the write is refused with 409 and the refreshed preview naming the new legacy, and the story's visibility and legacies are unchanged
 
 ### Requirement: Deleting a story leaves its media with the owner
 Deleting a story SHALL remove its attachments and SHALL NOT delete any attached media item. Each media item SHALL remain with its owner, readable by the owner and through any gallery or other story that still holds it.
