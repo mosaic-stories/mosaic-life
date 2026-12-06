@@ -18,7 +18,10 @@ import {
   useStoryAudience,
 } from '@/features/attachments';
 import type { WorldStoryAudience } from '@/sdk/world';
-import type { UpdateStoryInput } from '@/features/story/api/stories';
+import { ApiError } from '@/lib/api/client';
+import type { TellerChoice, UpdateStoryInput } from '@/features/story/api/stories';
+import { usePeople } from '@/features/story/hooks/usePeople';
+import TellerControl from './TellerControl';
 
 type Visibility = 'public' | 'private' | 'personal';
 
@@ -54,6 +57,20 @@ interface EditPageLocationState {
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
+/** The reason the server gave for refusing a request (`detail` as text or `{message}`). */
+function refusalMessage(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const data = err.data;
+  if (typeof data !== 'object' || data === null || !('detail' in data)) return null;
+  const detail = (data as { detail: unknown }).detail;
+  if (typeof detail === 'string') return detail;
+  if (typeof detail === 'object' && detail !== null && 'message' in detail) {
+    const message = (detail as { message: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  return null;
+}
+
 export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -79,6 +96,16 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const [visibility, setVisibility] = useState<Visibility>('private');
   const [saveState, setSaveState] = useState<SaveState>('idle');
 
+  // Who told the story. `pendingTellerRef` is the author's choice not yet saved:
+  // undefined leaves the teller unchanged, null clears it. `tellerName` is what
+  // the control shows; `savedTellerNameRef` is what the server holds, to go back
+  // to when a choice is refused.
+  const pendingTellerRef = useRef<TellerChoice | null | undefined>(undefined);
+  const savedTellerNameRef = useRef<string | null>(null);
+  const [tellerName, setTellerName] = useState<string | null>(null);
+  const [tellerError, setTellerError] = useState<string | null>(null);
+  const peopleQuery = usePeople(legacyId);
+
   // Tracks the effective story id across the create-on-first-input transition,
   // before the route navigation to /edit remounts this component with it.
   const effectiveIdRef = useRef<string | undefined>(storyId);
@@ -96,6 +123,8 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSavingRef = useRef(false);
   const pendingSaveRef = useRef(false);
+  const tellerNameRef = useRef<string | null>(null);
+  tellerNameRef.current = tellerName;
   const fieldsRef = useRef({ title, content, visibility });
   fieldsRef.current = { title, content, visibility };
 
@@ -124,6 +153,8 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       setContent(existingStory.content);
       setVisibility(existingStory.visibility);
       savedVisibilityRef.current = existingStory.visibility;
+      savedTellerNameRef.current = existingStory.teller?.name ?? null;
+      setTellerName(existingStory.teller?.name ?? null);
     }
   }, [existingStory, storyId]);
 
@@ -153,12 +184,18 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         setContent(existingStory.content);
         setVisibility(existingStory.visibility);
         savedVisibilityRef.current = existingStory.visibility;
+        savedTellerNameRef.current = existingStory.teller?.name ?? null;
+        setTellerName(existingStory.teller?.name ?? null);
       } else {
         setTitle('');
         setContent(seedContent);
         setVisibility('private');
         savedVisibilityRef.current = 'private';
+        savedTellerNameRef.current = null;
+        setTellerName(null);
       }
+      pendingTellerRef.current = undefined;
+      setTellerError(null);
       conflictRef.current = null;
       setConflict(null);
       setCaptured(false);
@@ -255,12 +292,19 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       data.confirmed_audience = version;
     }
     confirmOverrideRef.current = null;
+    // The teller goes up only when the author changed it; omitted means unchanged.
+    const sentTeller = pendingTellerRef.current;
+    if (sentTeller !== undefined) data.teller = sentTeller;
 
     isSavingRef.current = true;
     setSaveState('saving');
     try {
       await updateStory.mutateAsync({ storyId: id, data });
       if (sendsVisibility) savedVisibilityRef.current = fieldsRef.current.visibility;
+      if (sentTeller !== undefined && pendingTellerRef.current === sentTeller) {
+        pendingTellerRef.current = undefined;
+        savedTellerNameRef.current = tellerNameRef.current;
+      }
       setSaveState('saved');
       void invalidateAudience(queryClient, legacyId, id);
     } catch (err) {
@@ -271,6 +315,18 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         conflictRef.current = refreshed;
         setConflict(refreshed);
         queryClient.setQueryData(audienceKeys.preview(legacyId, id, { visibility: refreshed.visibility }), refreshed);
+        setSaveState('idle');
+      } else if (sentTeller !== undefined && err instanceof ApiError && err.status === 422) {
+        // The server refused who was named (a member who removed their name, a
+        // person the author cannot see...). Say why, go back to the saved teller
+        // and save the words again without it.
+        setTellerError(refusalMessage(err) ?? 'That person cannot be named as the teller.');
+        if (pendingTellerRef.current === sentTeller) {
+          pendingTellerRef.current = undefined;
+          tellerNameRef.current = savedTellerNameRef.current;
+          setTellerName(savedTellerNameRef.current);
+        }
+        pendingSaveRef.current = true;
         setSaveState('idle');
       } else {
         console.error('Failed to autosave story:', err);
@@ -299,6 +355,8 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
     setSaveState('saving');
     const snapshot = { ...fieldsRef.current };
     const trimmedTitle = snapshot.title.trim();
+    // A teller chosen before the first input rides along on the create.
+    const snapshotTeller = pendingTellerRef.current;
     const run = async (): Promise<string | undefined> => {
       try {
         const newStory = await createStory.mutateAsync({
@@ -308,9 +366,14 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
           status: 'draft',
           legacies: [{ legacy_id: legacyId, role: 'primary', position: 0 }],
           source_response_id: sourceResponseId,
+          ...(snapshotTeller ? { teller: snapshotTeller } : {}),
         });
         hasCreatedRef.current = true;
         savedVisibilityRef.current = snapshot.visibility;
+        if (pendingTellerRef.current === snapshotTeller) {
+          pendingTellerRef.current = undefined;
+          savedTellerNameRef.current = snapshotTeller ? tellerNameRef.current : null;
+        }
         effectiveIdRef.current = newStory.id;
         setCreatedId(newStory.id);
         setSaveState('saved');
@@ -332,16 +395,29 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         if (
           current.title !== snapshot.title ||
           current.content !== snapshot.content ||
-          current.visibility !== snapshot.visibility
+          current.visibility !== snapshot.visibility ||
+          pendingTellerRef.current !== undefined
         ) {
           setSaveState('saving');
           void runAutosave();
         }
         return newStory.id;
       } catch (err) {
-        console.error('Failed to create story:', err);
         creatingRef.current = false;
         createPromiseRef.current = null;
+        if (snapshotTeller && err instanceof ApiError && err.status === 422) {
+          // The named teller was refused: say why, drop the choice, and let the
+          // next input create the draft without it.
+          setTellerError(refusalMessage(err) ?? 'That person cannot be named as the teller.');
+          if (pendingTellerRef.current === snapshotTeller) {
+            pendingTellerRef.current = undefined;
+            tellerNameRef.current = null;
+            setTellerName(null);
+          }
+          setSaveState('idle');
+          return undefined;
+        }
+        console.error('Failed to create story:', err);
         setSaveState('error');
         return undefined;
       }
@@ -388,6 +464,24 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       scheduleAutosave();
     },
     [runCreate, scheduleAutosave],
+  );
+
+  const handleTellerChoose = useCallback(
+    (choice: TellerChoice | null, name: string | null) => {
+      setTellerError(null);
+      // Choosing "Told by you" on a story with no teller changes nothing.
+      if (choice === null && savedTellerNameRef.current === null && pendingTellerRef.current === undefined) {
+        return;
+      }
+      hasEditedRef.current = true;
+      pendingTellerRef.current = choice;
+      tellerNameRef.current = name;
+      setTellerName(name);
+      // The first input creates the draft, with this choice on it. Choosing is
+      // not itself first input, so a story not yet created waits for one.
+      if (hasCreatedRef.current) scheduleAutosave();
+    },
+    [scheduleAutosave],
   );
 
   const handleRetry = useCallback(() => {
@@ -550,6 +644,15 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
             </p>
           )}
         </div>
+
+        <TellerControl
+          legacyId={legacyId}
+          people={peopleQuery.data ?? []}
+          loading={peopleQuery.isLoading}
+          currentName={tellerName}
+          onChoose={handleTellerChoose}
+          error={tellerError}
+        />
 
         <StoryEditor
           content={content}

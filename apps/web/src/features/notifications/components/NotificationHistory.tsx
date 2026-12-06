@@ -5,7 +5,7 @@ import {
 import { useNotificationActions } from '@/features/notifications/hooks/useNotificationActions';
 import { formatDistanceToNow } from 'date-fns';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { X, Bell, UserPlus, UserCheck, UserX, KeyRound } from 'lucide-react';
+import { X, Bell, UserPlus, UserCheck, UserX, KeyRound, Quote, UserMinus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SEOHead } from '@/components/seo';
 import UserLink from '@/components/UserLink';
@@ -22,6 +22,10 @@ function getNotificationIcon(type: string) {
     case 'legacy_access_request_approved':
     case 'legacy_access_request_declined':
       return <KeyRound className="size-4" />;
+    case 'story_teller_named':
+      return <Quote className="size-4" />;
+    case 'story_teller_removed':
+      return <UserMinus className="size-4" />;
     default:
       return null;
   }

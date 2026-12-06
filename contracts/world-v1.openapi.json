@@ -1249,6 +1249,69 @@
         "title": "WorldNode",
         "type": "object"
       },
+      "WorldPeople": {
+        "description": "The people a caller may see and name in one legacy.",
+        "properties": {
+          "people": {
+            "description": "By name (case-insensitive), then identifier. Empty for members below `advocate`.",
+            "items": {
+              "$ref": "#/components/schemas/WorldVisiblePerson"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "title": "WorldPeople",
+        "type": "object"
+      },
+      "WorldPerson": {
+        "description": "A person a returned story names as its teller.",
+        "properties": {
+          "id": {
+            "description": "The person record's identifier.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "subject",
+              "member",
+              "person"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name: the legacy's name for its subject, the member's current name for a linked person, else the recorded name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The linked account, for a member (or a subject who has one); resolves in `users`.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "title": "WorldPerson",
+        "type": "object"
+      },
       "WorldPresent": {
         "description": "Identifiers of everything the caller can currently see (delta only).",
         "properties": {
@@ -1276,6 +1339,14 @@
             "title": "Nodes",
             "type": "array"
           },
+          "people": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "People",
+            "type": "array"
+          },
           "stories": {
             "items": {
               "format": "uuid",
@@ -1298,6 +1369,7 @@
           "claims",
           "stories",
           "media",
+          "people",
           "users"
         ],
         "title": "WorldPresent",
@@ -1574,6 +1646,14 @@
             "title": "Nodes",
             "type": "array"
           },
+          "people": {
+            "description": "The tellers of the stories above, and no one else.",
+            "items": {
+              "$ref": "#/components/schemas/WorldPerson"
+            },
+            "title": "People",
+            "type": "array"
+          },
           "present": {
             "anyOf": [
               {
@@ -1611,6 +1691,7 @@
           "claims",
           "stories",
           "media",
+          "people",
           "users",
           "mode",
           "cursor"
@@ -1650,6 +1731,19 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "teller_person_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who told the story; resolves in `people`. Null when the author told it.",
+            "title": "Teller Person Id"
           },
           "title": {
             "title": "Title",
@@ -1808,6 +1902,58 @@
           "can_review"
         ],
         "title": "WorldViewer",
+        "type": "object"
+      },
+      "WorldVisiblePerson": {
+        "description": "A person the caller may name as a story's teller (``listPeople``).",
+        "properties": {
+          "kind": {
+            "description": "`subject` for the legacy's subject, `member` for a non-pending member, `person` for a person without an account.",
+            "enum": [
+              "subject",
+              "member",
+              "person"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name: the legacy's name for its subject, the member's current name, else the recorded name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person record. Always set for `subject` and `person`; set for a `member` once they have a record.",
+            "title": "Person Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The linked account. Always set for a `member`; set for a `subject` who has one.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "WorldVisiblePerson",
         "type": "object"
       },
       "WorldWaiting": {
@@ -3258,6 +3404,58 @@
         "summary": "Get one gathered detail (experimental)",
         "tags": [
           "world-knowledge",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/people": {
+      "get": {
+        "description": "**Experimental.** The people the caller can see in one legacy, for choosing who told a story: the legacy's subject, its non-pending members, and people without accounts who tell a story the caller can read there, are tagged in a photo of the legacy the caller can see, or were added by the caller. Each entry says which it is (`kind`). Sorted by name (case-insensitive), then identifier. Only members who may add stories (`advocate` and above) receive entries; other members receive an empty list. Members only. Read-only: it notes no change. Carries `Cache-Control: private, no-cache`.",
+        "operationId": "listPeople",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldPeople"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List the people a caller may name in a legacy (experimental)",
+        "tags": [
+          "world-people",
           "experimental"
         ],
         "x-experimental": true

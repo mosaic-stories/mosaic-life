@@ -189,7 +189,8 @@ def _assert_media_resolves(body: dict[str, Any]) -> None:
 
 def _no_changed_items(body: dict[str, Any]) -> bool:
     return not any(
-        body[name] for name in ("nodes", "claims", "stories", "media", "users")
+        body[name]
+        for name in ("nodes", "claims", "stories", "media", "people", "users")
     )
 
 
@@ -595,6 +596,7 @@ async def test_build_delta_brings_media_of_changed_stories_and_their_owners() ->
         claims=[],
         stories=[story],
         media=[media(attached, author, False), media(gallery, owner, True)],
+        people=[],
         users=[WorldUser(id=author, name="A"), WorldUser(id=owner, name="O")],
     )
 

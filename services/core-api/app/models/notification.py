@@ -5,7 +5,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -28,6 +28,18 @@ class Notification(Base):
     """Notification model for user notifications."""
 
     __tablename__ = "notifications"
+    __table_args__ = (
+        # A member is told once per story that they were named as its teller,
+        # even when a story save and a membership grant race (story-told-by D3).
+        Index(
+            "uq_notifications_story_teller_named",
+            "user_id",
+            "resource_id",
+            unique=True,
+            postgresql_where=text("type = 'story_teller_named'"),
+            sqlite_where=text("type = 'story_teller_named'"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),

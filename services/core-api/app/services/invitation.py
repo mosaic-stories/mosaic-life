@@ -27,6 +27,7 @@ from .legacy import (
     note_member_changed,
 )
 from .notification import create_notification
+from .teller import notify_named_tellers
 
 logger = logging.getLogger(__name__)
 
@@ -313,6 +314,9 @@ async def accept_invitation(
 
     note_member_changed(db, invitation.legacy_id, user_id)
     await db.commit()
+
+    # Joining may make published stories that name this member readable to them.
+    await notify_named_tellers(db, legacy_ids=[invitation.legacy_id], user_id=user_id)
 
     logger.info(
         "invitation.accepted",

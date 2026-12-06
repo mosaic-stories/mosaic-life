@@ -243,6 +243,11 @@ class WorldStory(BaseModel):
         description="Media on the story, by position then media id. Only media "
         "the caller can read; each resolves in `media`.",
     )
+    teller_person_id: UUID | None = Field(
+        default=None,
+        description="Who told the story; resolves in `people`. Null when the "
+        "author told it.",
+    )
 
 
 class WorldUser(BaseModel):
@@ -250,12 +255,65 @@ class WorldUser(BaseModel):
     name: str
 
 
+# ``subject``: the legacy's subject; ``member``: a person linked to an account;
+# ``person``: a person without an account (``story-told-by`` design D9).
+PersonKind = Literal["subject", "member", "person"]
+
+
+class WorldPerson(BaseModel):
+    """A person a returned story names as its teller."""
+
+    id: UUID = Field(description="The person record's identifier.")
+    name: str = Field(
+        description="Display name: the legacy's name for its subject, the "
+        "member's current name for a linked person, else the recorded name."
+    )
+    kind: PersonKind
+    user_id: UUID | None = Field(
+        default=None,
+        description="The linked account, for a member (or a subject who has "
+        "one); resolves in `users`.",
+    )
+
+
+class WorldVisiblePerson(BaseModel):
+    """A person the caller may name as a story's teller (``listPeople``)."""
+
+    kind: PersonKind = Field(
+        description="`subject` for the legacy's subject, `member` for a "
+        "non-pending member, `person` for a person without an account."
+    )
+    person_id: UUID | None = Field(
+        default=None,
+        description="The person record. Always set for `subject` and `person`; "
+        "set for a `member` once they have a record.",
+    )
+    user_id: UUID | None = Field(
+        default=None,
+        description="The linked account. Always set for a `member`; set for a "
+        "`subject` who has one.",
+    )
+    name: str = Field(
+        description="Display name: the legacy's name for its subject, the "
+        "member's current name, else the recorded name."
+    )
+
+
+class WorldPeople(BaseModel):
+    """The people a caller may see and name in one legacy."""
+
+    people: list[WorldVisiblePerson] = Field(
+        description="By name (case-insensitive), then identifier. Empty for "
+        "members below `advocate`."
+    )
+
+
 class WorldView(BaseModel):
     """What the caller can see of one legacy's world, independent of the request.
 
     Collections are in a fixed order (nodes by name then id, claims, stories
-    and media by creation time then id, users by name then id) so identical
-    views serialize to identical bytes.
+    and media by creation time then id, people and users by name then id) so
+    identical views serialize to identical bytes.
     """
 
     legacy: WorldLegacy
@@ -266,6 +324,9 @@ class WorldView(BaseModel):
     media: list[WorldMedia] = Field(
         description="Media the caller can read that is in this legacy's gallery "
         "or attached to a story above."
+    )
+    people: list[WorldPerson] = Field(
+        description="The tellers of the stories above, and no one else."
     )
     users: list[WorldUser] = Field(
         description="Every user any item above refers to, by id and name."
@@ -279,6 +340,7 @@ class WorldPresent(BaseModel):
     claims: list[UUID]
     stories: list[UUID]
     media: list[UUID]
+    people: list[UUID]
     users: list[UUID]
 
 

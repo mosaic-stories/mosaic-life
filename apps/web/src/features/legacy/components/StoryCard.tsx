@@ -3,7 +3,7 @@ import type { StorySummary } from '@/features/story/api/stories';
 import { getStoryDisplayTitle } from '@/features/story/utils/displayTitle';
 import FavoriteButton from '@/features/favorites/components/FavoriteButton';
 import StoryEngagementStats from '@/features/story-responses/components/StoryEngagementStats';
-import UserLink from '@/components/UserLink';
+import StoryByline from '@/components/StoryByline';
 
 export interface StoryCardProps {
   story: StorySummary;
@@ -71,12 +71,15 @@ export default function StoryCard({ story, onClick, isFavorited = false }: Story
       {/* Footer */}
       <div className="border-t border-stone-100 px-5 py-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <UserLink
-            username={story.author_username}
-            displayName={story.author_name}
-            avatarUrl={story.author_avatar_url}
+          <StoryByline
+            teller={story.teller}
+            authorName={story.author_name}
+            authorUsername={story.author_username}
+            authorId={story.author_id}
+            authorAvatarUrl={story.author_avatar_url}
             showAvatar
             className="text-xs text-neutral-500"
+            linkClassName="text-xs text-neutral-500"
           />
         </div>
         <div className="flex items-center gap-3">

@@ -86,6 +86,10 @@ def _assert_references_resolve(body: dict[str, Any]) -> None:
     referenced_nodes: set[str] = set()
     referenced_users = {s["author_id"] for s in body["stories"]}
     referenced_users.update(m["owner_id"] for m in body["media"])
+    referenced_users.update(p["user_id"] for p in body["people"] if p["user_id"])
+    # Every teller resolves, and every person is some returned story's teller.
+    tellers = {s["teller_person_id"] for s in body["stories"]} - {None}
+    assert tellers == {p["id"] for p in body["people"]}
     for claim in body["claims"]:
         referenced_nodes.add(claim["subject_node_id"])
         if claim["object_node_id"]:
@@ -206,6 +210,7 @@ class TestFullSnapshot:
         body = (await _get(client, test_user, legacy)).json()
         assert body["nodes"] == body["claims"] == body["stories"] == []
         assert body["media"] == []
+        assert body["people"] == []
         assert body["users"] == []
         assert body["cursor"]
         assert body["legacy"] == {
@@ -280,9 +285,10 @@ class TestFullSnapshot:
         finally:
             event.remove(engine, "before_cursor_execute", _count)
         assert len(view.claims) > 5
-        # Nine: header, claims, evidence, stories, entities, marks, media,
-        # attachments, users (story-attachments design D6).
-        assert len(statements) == small == 9
+        # Ten: header, claims, evidence, stories, entities, marks, media,
+        # attachments (story-attachments design D6), tellers (story-told-by
+        # design D9), users.
+        assert len(statements) == small == 10
 
 
 class TestVisibilityMatrix:

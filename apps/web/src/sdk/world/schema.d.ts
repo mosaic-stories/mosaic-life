@@ -260,6 +260,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/world/v1/legacies/{legacy_id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the people a caller may name in a legacy (experimental)
+         * @description **Experimental.** The people the caller can see in one legacy, for choosing who told a story: the legacy's subject, its non-pending members, and people without accounts who tell a story the caller can read there, are tagged in a photo of the legacy the caller can see, or were added by the caller. Each entry says which it is (`kind`). Sorted by name (case-insensitive), then identifier. Only members who may add stories (`advocate` and above) receive entries; other members receive an empty list. Members only. Read-only: it notes no change. Carries `Cache-Control: private, no-cache`.
+         */
+        get: operations["listPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/world/v1/legacies/{legacy_id}/questions": {
         parameters: {
             query?: never;
@@ -1044,6 +1064,44 @@ export type components = {
             type: "person" | "place" | "event" | "object";
         };
         /**
+         * WorldPeople
+         * @description The people a caller may see and name in one legacy.
+         */
+        WorldPeople: {
+            /**
+             * People
+             * @description By name (case-insensitive), then identifier. Empty for members below `advocate`.
+             */
+            people: components["schemas"]["WorldVisiblePerson"][];
+        };
+        /**
+         * WorldPerson
+         * @description A person a returned story names as its teller.
+         */
+        WorldPerson: {
+            /**
+             * Id
+             * Format: uuid
+             * @description The person record's identifier.
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "subject" | "member" | "person";
+            /**
+             * Name
+             * @description Display name: the legacy's name for its subject, the member's current name for a linked person, else the recorded name.
+             */
+            name: string;
+            /**
+             * User Id
+             * @description The linked account, for a member (or a subject who has one); resolves in `users`.
+             */
+            user_id?: string | null;
+        };
+        /**
          * WorldPresent
          * @description Identifiers of everything the caller can currently see (delta only).
          */
@@ -1054,6 +1112,8 @@ export type components = {
             media: string[];
             /** Nodes */
             nodes: string[];
+            /** People */
+            people: string[];
             /** Stories */
             stories: string[];
             /** Users */
@@ -1202,6 +1262,11 @@ export type components = {
             mode: "full" | "delta";
             /** Nodes */
             nodes: components["schemas"]["WorldNode"][];
+            /**
+             * People
+             * @description The tellers of the stories above, and no one else.
+             */
+            people: components["schemas"]["WorldPerson"][];
             /** @description Delta only: identifiers currently visible to the caller. Null on a full snapshot. */
             present?: components["schemas"]["WorldPresent"] | null;
             /** Stories */
@@ -1240,6 +1305,11 @@ export type components = {
              * @enum {string}
              */
             status: "draft" | "published";
+            /**
+             * Teller Person Id
+             * @description Who told the story; resolves in `people`. Null when the author told it.
+             */
+            teller_person_id?: string | null;
             /** Title */
             title: string;
             /**
@@ -1323,6 +1393,33 @@ export type components = {
              * @enum {string}
              */
             role: "creator" | "admin" | "advocate" | "admirer";
+        };
+        /**
+         * WorldVisiblePerson
+         * @description A person the caller may name as a story's teller (``listPeople``).
+         */
+        WorldVisiblePerson: {
+            /**
+             * Kind
+             * @description `subject` for the legacy's subject, `member` for a non-pending member, `person` for a person without an account.
+             * @enum {string}
+             */
+            kind: "subject" | "member" | "person";
+            /**
+             * Name
+             * @description Display name: the legacy's name for its subject, the member's current name, else the recorded name.
+             */
+            name: string;
+            /**
+             * Person Id
+             * @description The person record. Always set for `subject` and `person`; set for a `member` once they have a record.
+             */
+            person_id?: string | null;
+            /**
+             * User Id
+             * @description The linked account. Always set for a `member`; set for a `subject` who has one.
+             */
+            user_id?: string | null;
         };
         /**
          * WorldWaiting
@@ -2317,6 +2414,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NodeResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldPeople"];
                 };
             };
             /** @description Not signed in */

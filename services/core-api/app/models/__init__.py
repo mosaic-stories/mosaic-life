@@ -34,6 +34,7 @@ from .story_context import ContextFact, StoryContext
 from .story_evolution import StoryEvolutionSession
 from .story_reaction import StoryReaction
 from .story_response import StoryResponse
+from .story_teller_decline import StoryTellerDecline
 from .story_version import StoryVersion
 from .support_request import SupportRequest
 from .user import User
@@ -81,6 +82,7 @@ __all__ = [
     "StoryLegacy",
     "StoryReaction",
     "StoryResponse",
+    "StoryTellerDecline",
     "StoryVersion",
     "SupportRequest",
     "Tag",

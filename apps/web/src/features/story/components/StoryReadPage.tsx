@@ -22,6 +22,7 @@ import ReactionsRow from '@/features/story-responses/components/ReactionsRow';
 import ResponsesSection from '@/features/story-responses/components/ResponsesSection';
 import AttachedPhotos from '@/features/attachments/components/AttachedPhotos';
 import StoryBacklinks from './StoryBacklinks';
+import RemoveMyNameControl from './RemoveMyNameControl';
 
 interface StoryReadPageProps {
   legacyId: string;
@@ -59,6 +60,14 @@ export default function StoryReadPage({ legacyId, storyId }: StoryReadPageProps)
   }, [existingStory, user]);
 
   const canEdit = !!existingStory && !!user && isAuthor;
+  // The member a story names as its teller, when they did not add it, may take
+  // their own name off it (DELETE /api/stories/{id}/teller).
+  const canRemoveMyName =
+    !!existingStory &&
+    !!user &&
+    !isAuthor &&
+    !!existingStory.teller?.user_id &&
+    existingStory.teller.user_id === user.id;
   const showHistory = isAuthor && (existingStory?.version_count ?? 0) > 1;
 
   // Responses/reactions are gated to legacy members (any non-pending role) or
@@ -194,6 +203,9 @@ export default function StoryReadPage({ legacyId, storyId }: StoryReadPageProps)
           visibilityIcon={visibilityInfo.icon}
           visibilityLabel={visibilityInfo.label}
           authorName={existingStory?.author_name}
+          authorUsername={existingStory?.author_username}
+          authorId={existingStory?.author_id}
+          teller={existingStory?.teller}
           createdAt={existingStory?.created_at}
           associatedLegaciesLabel={associatedLegaciesLabel}
           isPreviewing={isPreviewing}
@@ -204,6 +216,12 @@ export default function StoryReadPage({ legacyId, storyId }: StoryReadPageProps)
           hasActiveEvolution={!!hasActiveEvolution}
           onResumeDraft={handleNavigateToEvolve}
         />
+
+        {!isPreviewing && existingStory && canRemoveMyName && (
+          <div className="mt-4">
+            <RemoveMyNameControl storyId={existingStory.id} />
+          </div>
+        )}
 
         {!isPreviewing && existingStory && (
           <StoryBacklinks

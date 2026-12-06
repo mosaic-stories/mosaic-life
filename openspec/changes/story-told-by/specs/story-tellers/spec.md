@@ -78,7 +78,7 @@ A member named as teller SHALL receive one notification when the story first bec
 - **THEN** the story has no teller, the author is notified, and an attempt by the author to name that member again on that story is refused
 
 ### Requirement: The teller is shown wherever the author is shown
-Every surface that shows a story's author SHALL show its teller with the same prominence when the story has one, in the form "Told by {teller} · added by {author}". When the teller is the author, or there is none, the surface SHALL show the author as today. A teller's name SHALL be the linked member's current name for a member, the legacy's name for a legacy's subject, and the record's name otherwise.
+Every surface that shows a story's author SHALL show its teller with the same prominence when the story has one, in the form "Told by {teller} · added by {author}". When the teller is the author, or there is none, the surface SHALL show the author as today. A teller's name SHALL be the linked member's current name for a member, the legacy's name for a legacy's subject, and the record's name otherwise. A teller SHALL be shown as a legacy's subject only through a legacy of the story that the viewer may know: a public legacy, or one they are a non-pending member of.
 
 #### Scenario: Story card
 - **WHEN** a story told by Rose Walsh and added by Joe Hewitt appears in the legacy's story list, on Overview or in recently viewed stories
@@ -87,6 +87,10 @@ Every surface that shows a story's author SHALL show its teller with the same pr
 #### Scenario: Member renames themselves
 - **WHEN** a member named as teller changes their display name
 - **THEN** stories naming them show the new name
+
+#### Scenario: Subject of a private legacy the viewer is not in
+- **WHEN** a public story belongs to a public legacy and to a private legacy whose subject is the story's teller, and a visitor or a non-member reads it
+- **THEN** the teller is shown by the person's own name, not the private legacy's name
 
 ### Requirement: A legacy's stories can be filtered by teller
 The legacy's story list SHALL offer a filter by teller, listing the tellers of the stories the viewer can read there. Filtering by a member SHALL include stories that name them as teller and stories they wrote with no teller.

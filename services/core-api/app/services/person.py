@@ -5,14 +5,20 @@ from datetime import date
 from uuid import UUID
 
 from fastapi import HTTPException
+from opentelemetry import trace
 from sqlalchemy import func, select
-from sqlalchemy import union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.associations import MediaLegacy, MediaPerson
+from ..models.associations import MediaLegacy, MediaPerson, StoryLegacy
 from ..models.legacy import Legacy, LegacyMember
+from ..models.media import Media
 from ..models.person import Person
+from ..models.story import Story
 from ..schemas.person import PersonMatchCandidate, PersonSearchResult
+from .legacy import ROLE_LEVELS
+from .subject_discovery import subject_discoverable_by
+from .teller import visible_people
+from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +61,7 @@ def _get_dialect_name(db: AsyncSession) -> str:
 
 async def find_match_candidates(
     db: AsyncSession,
+    viewer_id: UUID,
     name: str,
     birth_date: date | None = None,
     death_date: date | None = None,
@@ -67,8 +74,15 @@ async def find_match_candidates(
     Uses pg_trgm similarity on PostgreSQL for fuzzy name matching, with
     a LIKE-based fallback for SQLite (used in tests).
 
+    Only legacy subjects are candidates, and only through legacies the viewer
+    may discover (``subject_discoverable_by``). The filter applies before
+    ranking, the limit and ``legacy_count``, so a hidden legacy neither adds a
+    candidate nor counts toward one. Tellers and people tagged in photos are
+    never candidates.
+
     Args:
         db: Database session.
+        viewer_id: The signed-in user asking.
         name: Name to match against.
         birth_date: Optional birth date to boost confidence.
         death_date: Optional death date to boost confidence.
@@ -87,9 +101,10 @@ async def find_match_candidates(
             select(
                 Person,
                 similarity_col.label("name_sim"),
-                func.count(Legacy.id).label("legacy_count"),
+                func.count(func.distinct(Legacy.id)).label("legacy_count"),
             )
-            .outerjoin(Legacy, Legacy.person_id == Person.id)
+            .join(Legacy, Legacy.person_id == Person.id)
+            .where(subject_discoverable_by(viewer_id))
             .where(similarity_col >= NAME_SIMILARITY_FLOOR)
             .group_by(Person.id)
             .order_by(similarity_col.desc())
@@ -100,9 +115,10 @@ async def find_match_candidates(
         query = (
             select(
                 Person,
-                func.count(Legacy.id).label("legacy_count"),
+                func.count(func.distinct(Legacy.id)).label("legacy_count"),
             )
-            .outerjoin(Legacy, Legacy.person_id == Person.id)
+            .join(Legacy, Legacy.person_id == Person.id)
+            .where(subject_discoverable_by(viewer_id))
             .where(Person.canonical_name.ilike(f"%{name}%"))
             .group_by(Person.id)
             .limit(limit * 2)
@@ -202,7 +218,12 @@ async def search_persons(
     legacy_id: UUID,
     limit: int = 10,
 ) -> list[PersonSearchResult]:
-    """Search persons by name within an authorized legacy scope."""
+    """Search the person records the caller can see in one legacy, by name.
+
+    The candidates are ``visible_people`` (story-told-by D5) that have a person
+    record. Members below ``advocate`` get only the subject and members: the
+    people without accounts are for those who add stories.
+    """
     member_result = await db.execute(
         select(LegacyMember).where(
             LegacyMember.legacy_id == legacy_id,
@@ -210,33 +231,116 @@ async def search_persons(
             LegacyMember.role != "pending",
         )
     )
-    if member_result.scalar_one_or_none() is None:
+    member = member_result.scalar_one_or_none()
+    if member is None:
         raise HTTPException(
             status_code=403,
             detail="Must be a member of the legacy to search persons",
         )
 
-    scoped_person_ids = union(
-        select(Legacy.person_id.label("person_id")).where(
-            Legacy.id == legacy_id,
-            Legacy.person_id.is_not(None),
-        ),
-        select(MediaPerson.person_id.label("person_id"))
-        .join(MediaLegacy, MediaPerson.media_id == MediaLegacy.media_id)
-        .where(MediaLegacy.legacy_id == legacy_id),
-    ).subquery()
-
-    stmt = (
-        select(Person)
-        .join(scoped_person_ids, scoped_person_ids.c.person_id == Person.id)
-        .where(Person.canonical_name.ilike(f"%{query}%"))
+    kinds = (
+        {"subject", "member", "person"}
+        if ROLE_LEVELS.get(member.role, 0) >= ROLE_LEVELS["advocate"]
+        else {"subject", "member"}
     )
+    needle = query.casefold()
+    results: list[PersonSearchResult] = []
+    for person in await visible_people(db, user_id, legacy_id):
+        if person.person_id is None or person.kind not in kinds:
+            continue
+        if needle not in person.name.casefold():
+            continue
+        results.append(
+            PersonSearchResult(id=person.person_id, canonical_name=person.name)
+        )
+        if len(results) >= limit:
+            break
+    return results
 
-    stmt = stmt.order_by(Person.canonical_name).limit(limit)
 
-    result = await db.execute(stmt)
-    persons = result.scalars().all()
+tracer = trace.get_tracer("core-api.person")
 
-    return [
-        PersonSearchResult(id=p.id, canonical_name=p.canonical_name) for p in persons
-    ]
+
+async def rename_person(
+    db: AsyncSession, user_id: UUID, person_id: UUID, name: str
+) -> Person:
+    """Rename a person record the caller created (story-told-by D6, (a)).
+
+    Refused with 404 when the record is unknown or not the caller's (a record
+    someone else made looks the same as one that does not exist), 403 for a
+    legacy's subject or a record linked to an account (their name comes from
+    the legacy or the account), and 409 while a story or photo of someone else
+    uses the record. Notes ``person.updated`` in each legacy where a story
+    names the person or a photo tags them, before the commit. Names are never
+    logged.
+    """
+    with tracer.start_as_current_span("person.rename") as span:
+        span.set_attribute("person_id", str(person_id))
+        person = (
+            await db.execute(
+                select(Person).where(Person.id == person_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if person is None or person.created_by_user_id != user_id:
+            span.set_attribute("outcome", "not_found")
+            raise HTTPException(status_code=404, detail="Person not found")
+
+        is_subject = (
+            await db.execute(select(Legacy.id).where(Legacy.person_id == person_id))
+        ).first() is not None
+        if person.user_id is not None or is_subject:
+            span.set_attribute("outcome", "not_renamable")
+            raise HTTPException(
+                status_code=403,
+                detail="This person's name cannot be changed here",
+            )
+
+        others_story = (
+            await db.execute(
+                select(Story.id).where(
+                    Story.teller_person_id == person_id, Story.author_id != user_id
+                )
+            )
+        ).first() is not None
+        others_photo = (
+            await db.execute(
+                select(MediaPerson.media_id)
+                .join(Media, Media.id == MediaPerson.media_id)
+                .where(MediaPerson.person_id == person_id, Media.owner_id != user_id)
+            )
+        ).first() is not None
+        if others_story or others_photo:
+            span.set_attribute("outcome", "in_use")
+            raise HTTPException(
+                status_code=409,
+                detail="Other members' stories or photos use this person",
+            )
+
+        person.canonical_name = name
+        legacy_ids = set(
+            (
+                await db.execute(
+                    select(StoryLegacy.legacy_id)
+                    .join(Story, Story.id == StoryLegacy.story_id)
+                    .where(Story.teller_person_id == person_id)
+                    .union(
+                        select(MediaLegacy.legacy_id)
+                        .join(MediaPerson, MediaPerson.media_id == MediaLegacy.media_id)
+                        .where(MediaPerson.person_id == person_id)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for legacy_id in sorted(legacy_ids, key=str):
+            note_change(db, legacy_id, "person.updated", "person", ref_id=person_id)
+        await db.commit()
+        await db.refresh(person)
+        span.set_attribute("legacy_count", len(legacy_ids))
+        span.set_attribute("outcome", "renamed")
+        logger.info(
+            "person.renamed",
+            extra={"user_id": str(user_id), "person_id": str(person_id)},
+        )
+        return person

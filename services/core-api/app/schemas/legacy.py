@@ -46,6 +46,14 @@ class LegacyUpdate(BaseModel):
         description="Legacy visibility: 'public' or 'private'",
     )
     gender: GenderType | None = Field(None, description="Gender of the legacy subject")
+    subject_discovery_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Let other signed-in members match this legacy's subject by name and "
+            "years when they create a legacy. Shares no stories or files. "
+            "Creator only."
+        ),
+    )
 
 
 class LegacyMemberResponse(BaseModel):
@@ -115,6 +123,13 @@ class LegacyResponse(BaseModel):
     invite_prompt_dismissed_at: datetime | None = Field(
         default=None,
         description="When the invite-moment prompt was dismissed for this legacy (persists for all members once set)",
+    )
+    subject_discovery_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Whether other signed-in members may match this legacy's subject. "
+            "Returned only to the legacy's creator; null for everyone else."
+        ),
     )
 
     model_config = {"from_attributes": True}

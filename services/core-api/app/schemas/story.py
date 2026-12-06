@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .associations import LegacyAssociationCreate, LegacyAssociationResponse
 from .story_reaction import ReactionType
+from .teller import TellerChoice, TellerResponse
 
 
 class StoryCreate(BaseModel):
@@ -40,6 +41,13 @@ class StoryCreate(BaseModel):
         description="The response this story is converted from, if any. Must "
         "be authored by the requesting user; the source response is replaced "
         "in place with a note linking back to the new story.",
+    )
+    teller: TellerChoice | None = Field(
+        default=None,
+        description="Whose telling this is, when it is not the author's: the "
+        "subject of one of the story's legacies, a member, a person the author "
+        "can see, or a new person (with a confirmation). Omit or null for the "
+        "author.",
     )
 
     @field_validator("legacies")
@@ -88,6 +96,11 @@ class StoryUpdate(BaseModel):
         "409 with a fresh preview when the audience has changed since. Omit to "
         "skip the check.",
     )
+    teller: TellerChoice | None = Field(
+        default=None,
+        description="Set the story's teller. Omit to leave it unchanged; send "
+        "null to clear it (the author told it). Author only.",
+    )
 
 
 class StoryAuthorInfo(BaseModel):
@@ -115,6 +128,11 @@ class StorySummary(BaseModel):
     visibility: str
     status: str
     legacies: list[LegacyAssociationResponse]
+    teller: TellerResponse | None = Field(
+        default=None,
+        description="Whose telling this is, when not the author's. The "
+        "confirmation fields are returned only to the author.",
+    )
     shared_from: str | None = Field(
         default=None,
         description="Name of the linked legacy this story was shared from, if applicable",
@@ -197,6 +215,11 @@ class StoryDetail(BaseModel):
     visibility: str
     status: str
     legacies: list[LegacyAssociationResponse]
+    teller: TellerResponse | None = Field(
+        default=None,
+        description="Whose telling this is, when not the author's. The "
+        "confirmation fields are returned only to the author.",
+    )
     version_count: int | None = None
     has_draft: bool | None = None
     source_conversation_id: UUID | None = None
@@ -249,6 +272,11 @@ class StoryResponse(BaseModel):
     visibility: str
     status: str
     legacies: list[LegacyAssociationResponse]
+    teller: TellerResponse | None = Field(
+        default=None,
+        description="Whose telling this is, when not the author's. The "
+        "confirmation fields are returned only to the author.",
+    )
     created_at: datetime
     updated_at: datetime
 

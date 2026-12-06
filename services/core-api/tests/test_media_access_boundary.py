@@ -31,10 +31,6 @@ ALLOWED_GALLERY_MODULES: dict[str, str] = {
         "gallery after a legacy membership check, and requires legacy artwork "
         "to be in that legacy's gallery (design D3)"
     ),
-    "services/person.py": (
-        "scopes person search to people tagged in a legacy's gallery, after a "
-        "legacy membership check"
-    ),
     "services/world_media.py": (
         "creates the gallery row of a World upload, and scopes a legacy's "
         "content route to that legacy's own gallery; the read decision itself "
@@ -47,15 +43,15 @@ ALLOWED_GALLERY_MODULES: dict[str, str] = {
     "services/settings.py": (
         "account stats over the user's own legacies and the user's data export"
     ),
+    "services/person.py": (
+        "rename notes person.updated in the legacies whose gallery holds a photo "
+        "tagging the person; it reads gallery rows and returns no media"
+    ),
 }
 
 # Functions that name both MediaLegacy and LegacyMember, and why that is not a
 # media access decision.
 ALLOWED_GALLERY_AND_MEMBER_FUNCTIONS: dict[tuple[str, str], str] = {
-    ("services/person.py", "search_persons"): (
-        "legacy membership gates the search; the gallery join only scopes "
-        "which people are searched"
-    ),
     ("services/settings.py", "get_user_stats"): (
         "counts media and collaborators of legacies the user created; no media "
         "is returned"

@@ -22,6 +22,7 @@ from ..schemas.legacy_access_request import (
     OutgoingAccessRequestResponse,
 )
 from .legacy import note_member_changed
+from .teller import notify_named_tellers
 
 logger = logging.getLogger(__name__)
 
@@ -269,6 +270,9 @@ async def approve_request(
             status_code=409, detail="User is already a member of this legacy"
         ) from None
     await db.refresh(req)
+
+    # Joining may make published stories that name this member readable to them.
+    await notify_named_tellers(db, legacy_ids=[req.legacy_id], user_id=req.user_id)
 
     # Load related objects for response
     user_result = await db.execute(select(User).where(User.id == req.user_id))

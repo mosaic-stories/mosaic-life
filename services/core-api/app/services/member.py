@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models.legacy import LegacyMember
 from ..models.user import User
 from .legacy import can_manage_role, check_legacy_access, note_member_changed
+from .teller import notify_named_tellers
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,9 @@ async def change_member_role(
     target_member.role = new_role
     note_member_changed(db, legacy_id, target_user_id)
     await db.commit()
+
+    # A role that now reads the legacy's stories may reveal ones naming them.
+    await notify_named_tellers(db, legacy_ids=[legacy_id], user_id=target_user_id)
 
     logger.info(
         "member.role_changed",

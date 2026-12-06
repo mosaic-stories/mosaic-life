@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class PersonCreate(BaseModel):
@@ -76,3 +76,17 @@ class PersonSearchResult(BaseModel):
     canonical_name: str
 
     model_config = {"from_attributes": True}
+
+
+class PersonRename(BaseModel):
+    """Body of ``PATCH /api/persons/{person_id}``."""
+
+    name: str = Field(..., max_length=200, description="The corrected name")
+
+    @field_validator("name")
+    @classmethod
+    def _strip_and_require(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value

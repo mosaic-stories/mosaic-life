@@ -10,6 +10,7 @@ import {
   createStory,
   updateStory,
   deleteStory,
+  removeMyTellerName,
   type CreateStoryInput,
   type UpdateStoryInput,
   type StoryScope,
@@ -131,6 +132,19 @@ export function useDeleteStory() {
 
       // Remove the specific story from cache
       queryClient.removeQueries({ queryKey: storyKeys.detail(storyId) });
+    },
+  });
+}
+
+/** The named member clears their own name from a story; refreshes the story and every list. */
+export function useRemoveMyTellerName() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ storyId }: { storyId: string }) => removeMyTellerName(storyId),
+    onSuccess: (_, { storyId }) => {
+      queryClient.invalidateQueries({ queryKey: storyKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: storyKeys.detail(storyId) });
     },
   });
 }

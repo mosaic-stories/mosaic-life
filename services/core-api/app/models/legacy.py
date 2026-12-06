@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -93,6 +94,12 @@ class Legacy(Base):
         ForeignKey("media.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+
+    # A manager's opt-in to let other signed-in members match this legacy's
+    # subject by name and years when they create a legacy. Grants no access.
+    subject_discovery_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
     )
 
     person_id: Mapped[UUID] = mapped_column(

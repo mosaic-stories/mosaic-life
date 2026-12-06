@@ -34,6 +34,36 @@ vi.mock('@/features/notifications/hooks/useNotifications', () => ({
         status: 'unread',
         created_at: '2026-03-18T00:00:00Z',
       },
+      {
+        id: 'notif-named',
+        type: 'story_teller_named',
+        title: 'You were named as a teller',
+        message: 'Sarah Chen added a story and named you as the one who told it',
+        link: '/legacy/legacy-1/story/story-1',
+        actor_id: 'user-2',
+        actor_name: 'Sarah Chen',
+        actor_avatar_url: null,
+        actor_username: 'sarah-chen',
+        resource_type: 'story',
+        resource_id: 'story-1',
+        status: 'unread',
+        created_at: '2026-03-18T00:00:00Z',
+      },
+      {
+        id: 'notif-removed',
+        type: 'story_teller_removed',
+        title: 'A teller removed their name',
+        message: 'Sam Lee removed their name from your story',
+        link: '/legacy/legacy-1/story/story-2',
+        actor_id: 'user-3',
+        actor_name: 'Sam Lee',
+        actor_avatar_url: null,
+        actor_username: 'sam-lee',
+        resource_type: 'story',
+        resource_id: 'story-2',
+        status: 'unread',
+        created_at: '2026-03-18T00:00:00Z',
+      },
     ],
     isLoading: false,
   }),
@@ -137,5 +167,27 @@ describe('NotificationHistory', () => {
       expect.objectContaining({ onSuccess: expect.any(Function) })
     );
     expect(mockAcceptRequest).not.toHaveBeenCalled();
+  });
+
+  it('opens the story for a story_teller_named notification', async () => {
+    const user = userEvent.setup();
+    renderHistory();
+
+    await user.click(screen.getByRole('button', { name: /you were named as a teller/i }));
+
+    expect(mockUpdateStatus).toHaveBeenCalledWith({
+      notificationId: 'notif-named',
+      status: 'read',
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('/legacy/legacy-1/story/story-1');
+  });
+
+  it('opens the story for a story_teller_removed notification', async () => {
+    const user = userEvent.setup();
+    renderHistory();
+
+    await user.click(screen.getByRole('button', { name: /a teller removed their name/i }));
+
+    expect(mockNavigate).toHaveBeenCalledWith('/legacy/legacy-1/story/story-2');
   });
 });

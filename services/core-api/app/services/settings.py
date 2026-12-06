@@ -21,6 +21,7 @@ from ..models.legacy_link import LegacyLink
 from ..models.legacy import Legacy, LegacyMember
 from ..models.media import Media
 from ..models.notification import Notification
+from ..models.person import Person
 from ..models.question_response import QuestionResponse
 from ..models.story import Story
 from ..models.story_attachment import StoryAttachment
@@ -43,6 +44,12 @@ from .knowledge import ClaimNotFound, recalculate_claim_status, remove_story_kno
 from .media import world_legacies_by_media
 from .media_storage_cleanup import attempt_storage_cleanup, enqueue_storage_cleanup
 from .profile import note_user_updated
+from .teller import (
+    account_person_uses,
+    remove_account_person,
+    remove_unused_person,
+    teller_views,
+)
 from .world_changes import discard_noted_changes, note_change, note_story_fanout
 
 logger = logging.getLogger(__name__)
@@ -568,8 +575,30 @@ async def delete_user_account(
                 note_change(db, legacy_id, "media.removed", "media", media_id)
         await enqueue_storage_cleanup(db, storage_paths)
 
+        # Person records (story-told-by design D6, (a)). Read before the users
+        # foreign keys act: the record linked to the account, and the records
+        # the account's own stories, media and legacies use.
+        linked_person_id = (
+            await db.execute(select(Person.id).where(Person.user_id == user_id))
+        ).scalar_one_or_none()
+        person_candidates = await account_person_uses(db, user_id, doomed_legacy_ids)
+        # Records the account created stay, without naming it (explicit, like
+        # the marks above, so SQLite matches PostgreSQL's SET NULL).
+        await db.execute(
+            update(Person)
+            .where(Person.created_by_user_id == user_id)
+            .values(created_by_user_id=None)
+        )
+
         await db.delete(user)
         await db.flush()
+
+        # The linked record goes (or, as a legacy's subject, is unlinked) and
+        # stories naming it are noted; then each record only the account's
+        # content used goes with it.
+        await remove_account_person(db, linked_person_id)
+        for person_id in sorted(person_candidates - {linked_person_id}, key=str):
+            await remove_unused_person(db, person_id, reason="account_deleted")
 
         for claim_id in marked_claim_ids:
             try:
@@ -895,6 +924,29 @@ async def get_user_data_export(
     )
     memberships = list(membership_result.scalars().all())
 
+    # Tellers (with the confirmation the author gave, which only they see) and
+    # the person records the member created. Linked-account records made on the
+    # member's behalf are skipped (story-told-by 3.1).
+    teller_by_story = await teller_views(db, stories, user_id)
+    created_people = list(
+        (
+            await db.execute(
+                select(
+                    Person,
+                    select(Legacy.id)
+                    .where(Legacy.person_id == Person.id)
+                    .exists()
+                    .label("is_subject"),
+                )
+                .where(
+                    Person.created_by_user_id == user_id,
+                    Person.user_id.is_(None),
+                )
+                .order_by(Person.created_at, Person.id)
+            )
+        ).all()
+    )
+
     export_data = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "user": {
@@ -939,8 +991,22 @@ async def get_user_data_export(
                 "visibility": story.visibility,
                 "created_at": story.created_at.isoformat(),
                 "updated_at": story.updated_at.isoformat(),
+                "teller": (
+                    teller.model_dump(mode="json")
+                    if (teller := teller_by_story.get(story.id)) is not None
+                    else None
+                ),
             }
             for story in stories
+        ],
+        "people": [
+            {
+                "id": str(person.id),
+                "name": person.canonical_name,
+                "kind": "subject" if is_subject else "person",
+                "created_at": person.created_at.isoformat(),
+            }
+            for person, is_subject in created_people
         ],
         "story_associations": story_associations,
         "media": [

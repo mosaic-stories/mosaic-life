@@ -19,6 +19,7 @@ from ..models.story import Story
 from ..models.user import User
 from .legacy import viewable_legacy_ids
 from .media_access import can_read_media
+from .teller import teller_views
 
 logger = logging.getLogger(__name__)
 
@@ -669,6 +670,10 @@ async def enrich_entities(
                 uid: (name or "", username) for uid, name, username in author_rows.all()
             }
 
+            # One query for every story's teller; the confirmation is shown
+            # only when the viewer is the story's author (story-told-by D7).
+            tellers = await teller_views(db, stories, viewer_id)
+
             for story in stories:
                 legacy_info = story_legacy_map.get(story.id)
                 content_preview = (story.content or "")[:200]
@@ -679,6 +684,8 @@ async def enrich_entities(
                     "visibility": story.visibility,
                     "author_name": author_name,
                     "author_username": author_username,
+                    "author_id": story.author_id,
+                    "teller": tellers.get(story.id),
                     "legacy_id": legacy_info[0] if legacy_info else None,
                     "legacy_name": legacy_info[1] if legacy_info else None,
                 }

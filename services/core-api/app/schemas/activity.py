@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from .teller import TellerResponse
+
 
 EntityType = Literal["legacy", "story", "media", "conversation"]
 
@@ -105,6 +107,11 @@ class EntitySummary(BaseModel):
     filename: str | None = None
     author_name: str | None = None
     author_username: str | None = None
+    # Stories only: the author's user id, so a client can tell when the teller
+    # is the author (story-told-by).
+    author_id: UUID | None = None
+    # Stories only: who told it, or None when the author did (story-told-by).
+    teller: TellerResponse | None = None
     legacy_id: str | None = None
     legacy_name: str | None = None
 

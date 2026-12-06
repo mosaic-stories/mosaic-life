@@ -115,6 +115,20 @@ STORY_ATTACHMENTS = Counter(
     ["action", "role"],  # action: attach | detach; role: source | illustration
 )
 
+STORY_TELLER_CHANGES = Counter(
+    "core_api_story_teller_changes_total",
+    "Story teller changes",
+    # kind: subject | member | person | new | cleared; actor: author | teller
+    ["kind", "actor"],
+)
+
+PERSONS_REMOVED = Counter(
+    "core_api_persons_removed_total",
+    "Person records removed",
+    # reason: unused (last use removed) | account_deleted (linked member left)
+    ["reason"],
+)
+
 # --- AI rate-limiting metrics ---
 
 AI_RATE_LIMIT_REJECTIONS = Counter(

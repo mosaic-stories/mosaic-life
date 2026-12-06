@@ -31,6 +31,7 @@ REF_TYPES = (
     "member",
     "state",
     "media",
+    "person",
 )
 
 # SQLite only autoincrements INTEGER primary keys, PostgreSQL wants BIGINT.
