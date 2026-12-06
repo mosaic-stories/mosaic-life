@@ -91,5 +91,6 @@ export function makeWorld(entities: Entity[], options: WorldOptions = {}): World
     users,
     cursor: 'cursor-1',
     present: null,
+    media: [],
   };
 }

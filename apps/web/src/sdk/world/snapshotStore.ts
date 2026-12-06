@@ -16,6 +16,7 @@
 // unchanged items keep their identity, so selectors can memoize per item.
 import type { WorldClient } from './client';
 import { unwrap } from './client';
+import type { WorldMedia } from './attachments';
 import type { components } from './schema';
 
 export type WorldSnapshot = components['schemas']['WorldSnapshot'];
@@ -33,6 +34,7 @@ export interface WorldState {
   claims: WorldClaim[];
   stories: WorldStory[];
   users: WorldUser[];
+  media: WorldMedia[];
   /** Send back as `since`. */
   cursor: string;
   /** Send back as `If-None-Match`. Null when the server sent none. */
@@ -69,6 +71,7 @@ function fromFull(s: WorldSnapshot, etag: string | null, includeDisputed: boolea
     claims: s.claims,
     stories: s.stories,
     users: s.users,
+    media: s.media,
     cursor: s.cursor,
     etag,
     includeDisputed,
@@ -117,7 +120,8 @@ export function applyWorldResponse(
   const claims = mergeCollection(prev.claims, snapshot.claims, present.claims);
   const stories = mergeCollection(prev.stories, snapshot.stories, present.stories);
   const users = mergeCollection(prev.users, snapshot.users, present.users);
-  if (!nodes || !claims || !stories || !users) return null;
+  const media = mergeCollection(prev.media, snapshot.media, present.media);
+  if (!nodes || !claims || !stories || !users || !media) return null;
   return {
     legacy: snapshot.legacy,
     viewer: snapshot.viewer,
@@ -125,6 +129,7 @@ export function applyWorldResponse(
     claims,
     stories,
     users,
+    media,
     cursor: snapshot.cursor,
     etag,
     includeDisputed,

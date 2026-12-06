@@ -160,6 +160,66 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/world/v1/legacies/{legacy_id}/media/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a media upload (experimental)
+         * @description **Experimental.** Creates a pending media item owned by the caller and returns an address to PUT the file to. PUT the file with exactly `upload_headers`, then call `confirmMediaUpload`. The item is outside every gallery unless `gallery` is true, and nobody but the caller can see it until it is confirmed. The legacy is recorded as the upload's origin, and only this legacy can confirm it. Type and size are checked as `/api/media` checks them (400). Fields not listed in the request are ignored. Requires role `advocate` or above (403).
+         */
+        post: operations["createMediaUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm an uploaded file (experimental)
+         * @description **Experimental.** Checks that the file was stored with the size declared at `createMediaUpload` and within the maximum, then marks the item confirmed. A file that fails the check is removed and the request answers 400. Only the uploader may confirm, and only through the legacy the upload was started for: any other legacy, and any item not started through the World API, answers 404. Requires role `advocate` or above (403).
+         */
+        post: operations["confirmMediaUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open a media item's file (experimental)
+         * @description **Experimental.** Redirects (307) to a fresh signed address for the file, valid for at most five minutes. Follow it at once and do not keep it. The caller's right to read the item is checked on every request, including each range request. 404 for an item the caller may not read, and for one that is neither in this legacy's gallery nor attached to a story of this legacy that the caller can read. The response is `Cache-Control: private, no-store`.
+         */
+        get: operations["getMediaContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/world/v1/legacies/{legacy_id}/nodes": {
         parameters: {
             query?: never;
@@ -253,6 +313,70 @@ export type paths = {
          * @description **Experimental.** Records the caller's reply to one of their open questions; the latest reply replaces an earlier one. `answered` (with the caller's own `story_id` in this legacy, if they wrote one) hides the question from the caller for good; `put_away` hides it for 30 days. Other members' questions and the legacy's knowledge are unchanged and no world change is recorded. Requires role `advocate` or above (403). 404 unless `question_id` is among the caller's open questions, so replies cannot be planted for arbitrary keys. 422 unless `story_id`, when given, is the caller's own story in this legacy.
          */
         put: operations["respondToQuestion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a story's attached media (experimental)
+         * @description **Experimental.** The media attached to one story, in position order, each with its role and range. An attachment whose media the caller may not read is left out, with no trace. `content_path` on each item is the stable address to fetch with `getMediaContent`. 404 when the story is not in this legacy or the caller may not read it (another author's draft).
+         */
+        get: operations["listStoryAttachments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments/{media_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach media to a story (experimental)
+         * @description **Experimental.** Attaches one of the caller's own confirmed media items to the caller's story in this legacy, or updates the existing attachment. Omit `position` to append. Attaching never adds the item to a gallery. Requires role `advocate` or above (403). 403 for a story written by someone else; 404 for a story not in this legacy or another author's draft. 422 for a malformed range, a story already holding 50 attachments, an unconfirmed item, and for an item that does not exist or is not the caller's, with the same answer for both. 422 also for a `source` on a public story or a `source` that is legacy artwork: a capture is never placed publicly.
+         */
+        put: operations["attachMedia"];
+        post?: never;
+        /**
+         * Detach media from a story (experimental)
+         * @description **Experimental.** Removes one attachment. The media item is not deleted and stays where it was, in any gallery and with its owner. Requires role `advocate` or above (403). 403 for a story written by someone else; 404 for a story not in this legacy, another author's draft, or an item that is not attached.
+         */
+        delete: operations["detachMedia"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/stories/{story_id}/audience": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview who could read a story and its files (experimental)
+         * @description **Experimental.** For the story's author: every legacy whose members could read the story, including legacies an active link grants it, the whole files it opens, and the legacies whose gallery already holds each file. Read from the same current grants as story and media reads. Without parameters it describes the story as it stands; `visibility` and `legacy_ids` preview a change before it is made (`legacy_ids` must be legacies the caller belongs to, else 422). Send `audience_version` back as `confirmed_audience` when sharing a captured story: if the audience changed meanwhile, that write answers 409 with a fresh preview. 403 for anyone but the author; 404 for a story not in this legacy or another author's draft.
+         */
+        get: operations["getStoryAudience"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -358,6 +482,24 @@ export type components = {
              * @description Any JSON value, at most 64 KiB serialized
              */
             value: unknown;
+        };
+        /**
+         * AttachmentWrite
+         * @description Body of ``attachMedia``. Attaching again updates the attachment.
+         */
+        AttachmentWrite: {
+            /**
+             * Position
+             * @description 0-based. Omit to append after the story's last attachment.
+             */
+            position?: number | null;
+            /** Range */
+            range?: components["schemas"]["SpanRange"] | components["schemas"]["PageRange"] | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "source" | "illustration";
         };
         /**
          * ClaimResponse
@@ -534,6 +676,24 @@ export type components = {
              */
             type: "person" | "place" | "event" | "object";
         };
+        /**
+         * PageRange
+         * @description One page of a document, counted from 1.
+         */
+        PageRange: {
+            /** Page */
+            page: number;
+        };
+        /**
+         * SpanRange
+         * @description A span of a recording or video, in milliseconds.
+         */
+        SpanRange: {
+            /** End Ms */
+            end_ms: number;
+            /** Start Ms */
+            start_ms: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -546,6 +706,130 @@ export type components = {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * WorldAttachment
+         * @description One media item on a story.
+         */
+        WorldAttachment: {
+            /**
+             * Media Id
+             * Format: uuid
+             * @description Resolves in `media`.
+             */
+            media_id: string;
+            /** Position */
+            position: number;
+            /** Range */
+            range?: components["schemas"]["SpanRange"] | components["schemas"]["PageRange"] | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "source" | "illustration";
+        };
+        /** WorldAttachmentList */
+        WorldAttachmentList: {
+            /** Attachments */
+            attachments: components["schemas"]["WorldAttachmentWithMedia"][];
+        };
+        /**
+         * WorldAttachmentWithMedia
+         * @description One attachment with its media item, as `listStoryAttachments` returns it.
+         */
+        WorldAttachmentWithMedia: {
+            media: components["schemas"]["WorldMedia"];
+            /** Position */
+            position: number;
+            /** Range */
+            range?: components["schemas"]["SpanRange"] | components["schemas"]["PageRange"] | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "source" | "illustration";
+        };
+        /**
+         * WorldAudienceDerivedText
+         * @description Text made from a file (transcript, page text). Filled by a later change.
+         */
+        WorldAudienceDerivedText: {
+            /** Kind */
+            kind: string;
+            /** Media Id */
+            media_id?: string | null;
+        };
+        /**
+         * WorldAudienceFile
+         * @description A whole file the story opens to its audience.
+         */
+        WorldAudienceFile: {
+            /** Content Type */
+            content_type: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Gallery Audiences
+             * @description Legacies whose members can already open the file through their gallery, whatever happens to the story.
+             */
+            gallery_audiences: components["schemas"]["WorldAudienceGalleryLegacy"][];
+            /**
+             * In Gallery
+             * @description Whether any legacy's gallery holds it.
+             */
+            in_gallery: boolean;
+            /**
+             * Media Id
+             * Format: uuid
+             */
+            media_id: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "source" | "illustration";
+        };
+        /**
+         * WorldAudienceGalleryLegacy
+         * @description A legacy whose gallery already holds a file.
+         */
+        WorldAudienceGalleryLegacy: {
+            /**
+             * Legacy Id
+             * Format: uuid
+             */
+            legacy_id: string;
+            /** Legacy Name */
+            legacy_name: string;
+        };
+        /**
+         * WorldAudienceLegacy
+         * @description One legacy whose members could read the story.
+         */
+        WorldAudienceLegacy: {
+            /**
+             * Legacy Id
+             * Format: uuid
+             */
+            legacy_id: string;
+            /** Legacy Name */
+            legacy_name: string;
+            /**
+             * Member Count
+             * @description Active members, the author included.
+             */
+            member_count: number;
+            /**
+             * Via
+             * @description `story_legacy`: the story is shared with this legacy. `link`: an active legacy link grants it the story.
+             * @enum {string}
+             */
+            via: "story_legacy" | "link";
+            /**
+             * Via Legacy Id
+             * @description For `link`: the story's legacy whose link grants access.
+             */
+            via_legacy_id?: string | null;
         };
         /**
          * WorldClaim
@@ -643,6 +927,102 @@ export type components = {
              */
             subject_node_id?: string | null;
         };
+        /**
+         * WorldMedia
+         * @description A media item the caller can read, as seen through one legacy.
+         */
+        WorldMedia: {
+            /** Caption */
+            caption?: string | null;
+            /**
+             * Content Path
+             * @description Stable address of the content. Fetch it to be redirected to a short-lived signed URL; it is never itself signed.
+             */
+            content_path: string;
+            /** Content Type */
+            content_type: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Date Taken */
+            date_taken?: string | null;
+            /** Era */
+            era?: string | null;
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * In Gallery
+             * @description Whether the item is in this legacy's gallery.
+             */
+            in_gallery: boolean;
+            /** Location */
+            location?: string | null;
+            /**
+             * Owner Id
+             * Format: uuid
+             * @description Uploading member; resolves in `users`.
+             */
+            owner_id: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /**
+         * WorldMediaUpload
+         * @description An upload the client may now PUT to, then confirm.
+         */
+        WorldMediaUpload: {
+            /**
+             * Expires At
+             * Format: date-time
+             * @description When `upload_url` stops working.
+             */
+            expires_at: string;
+            /**
+             * Media Id
+             * Format: uuid
+             */
+            media_id: string;
+            /**
+             * Upload Headers
+             * @description Headers the PUT must carry, exactly.
+             */
+            upload_headers: {
+                [key: string]: string;
+            };
+            /**
+             * Upload Url
+             * @description Presigned address. PUT the file here with `upload_headers`.
+             */
+            upload_url: string;
+        };
+        /**
+         * WorldMediaUploadRequest
+         * @description Body of ``createMediaUpload``.
+         *
+         *     Fields a later change adds (consent, parts) are ignored, not rejected, so a
+         *     client written against a newer contract still works.
+         */
+        WorldMediaUploadRequest: {
+            /** Content Type */
+            content_type: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Gallery
+             * @description Add the item to this legacy's gallery when confirmed. Leave false for a photo that belongs to a story only.
+             * @default false
+             */
+            gallery: boolean;
+            /** Size Bytes */
+            size_bytes: number;
+        };
         /** WorldNode */
         WorldNode: {
             /**
@@ -670,6 +1050,8 @@ export type components = {
         WorldPresent: {
             /** Claims */
             claims: string[];
+            /** Media */
+            media: string[];
             /** Nodes */
             nodes: string[];
             /** Stories */
@@ -808,6 +1190,11 @@ export type components = {
             cursor: string;
             legacy: components["schemas"]["WorldLegacy"];
             /**
+             * Media
+             * @description Media the caller can read that is in this legacy's gallery or attached to a story above.
+             */
+            media: components["schemas"]["WorldMedia"][];
+            /**
              * Mode
              * @description `full`: replace local state. `delta`: apply changes to it.
              * @enum {string}
@@ -828,6 +1215,11 @@ export type components = {
         };
         /** WorldStory */
         WorldStory: {
+            /**
+             * Attachments
+             * @description Media on the story, by position then media id. Only media the caller can read; each resolves in `media`.
+             */
+            attachments?: components["schemas"]["WorldAttachment"][];
             /**
              * Author Id
              * Format: uuid
@@ -852,6 +1244,59 @@ export type components = {
             title: string;
             /**
              * Visibility
+             * @enum {string}
+             */
+            visibility: "public" | "private" | "personal";
+        };
+        /**
+         * WorldStoryAudience
+         * @description Who could read a story and its files, from the current grants.
+         */
+        WorldStoryAudience: {
+            /**
+             * Audience Version
+             * @description Digest of the effective audience. Send it back as `confirmed_audience` when sharing; a changed audience answers 409.
+             */
+            audience_version: string;
+            /** Audiences */
+            audiences: components["schemas"]["WorldAudienceLegacy"][];
+            /**
+             * Captured
+             * @description The story is a capture, so it cannot be made public.
+             */
+            captured: boolean;
+            /** Derived Text */
+            derived_text: components["schemas"]["WorldAudienceDerivedText"][];
+            /**
+             * Draft
+             * @description Only the author reads a draft. The audiences apply once it is published.
+             */
+            draft: boolean;
+            /** Files */
+            files: components["schemas"]["WorldAudienceFile"][];
+            /**
+             * Legacy Ids
+             * @description The story legacies previewed.
+             */
+            legacy_ids: string[];
+            /**
+             * Only You
+             * @description Nobody but the author can read the story or its files through it, in the previewed state.
+             */
+            only_you: boolean;
+            /**
+             * Public
+             * @description Anyone can read it, signed in or not.
+             */
+            public: boolean;
+            /**
+             * Story Id
+             * Format: uuid
+             */
+            story_id: string;
+            /**
+             * Visibility
+             * @description The visibility previewed.
              * @enum {string}
              */
             visibility: "public" | "private" | "personal";
@@ -1617,6 +2062,186 @@ export interface operations {
             };
         };
     };
+    createMediaUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorldMediaUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldMediaUpload"];
+                };
+            };
+            /** @description The type or size is not allowed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmMediaUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldMedia"];
+                };
+            };
+            /** @description The stored file is missing, oversize or the wrong size */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such upload for this member in this legacy */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMediaContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Redirect to the signed address. */
+            307: {
+                headers: {
+                    /** @description Always `private, no-store`. */
+                    "Cache-Control"?: string;
+                    /** @description The signed address. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such media in this legacy, or not readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listNodes: {
         parameters: {
             query?: {
@@ -1883,6 +2508,223 @@ export interface operations {
                 content?: never;
             };
             /** @description The story is not the caller's own story in this legacy */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listStoryAttachments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                story_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldAttachmentList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such story in this legacy */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attachMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                story_id: string;
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachmentWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldAttachment"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such story in this legacy */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The attachment or the media is not acceptable */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    detachMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                story_id: string;
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such story in this legacy, or no such attachment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getStoryAudience: {
+        parameters: {
+            query?: {
+                /** @description Visibility to preview. Omit for the current one. */
+                visibility?: ("public" | "private" | "personal") | null;
+                /** @description Legacies to preview sharing with, replacing the story's. Omit for the current ones. */
+                legacy_ids?: string[] | null;
+            };
+            header?: never;
+            path: {
+                story_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldStoryAudience"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not the story's author, or not a member */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such story in this legacy */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A legacy to preview is not one of the caller's */
             422: {
                 headers: {
                     [name: string]: unknown;

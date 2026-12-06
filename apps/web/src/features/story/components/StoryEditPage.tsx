@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -7,6 +8,17 @@ import { StoryEditor } from '@/features/editor';
 import { useStory, useCreateStory, useUpdateStory } from '@/features/story/hooks/useStories';
 import { SEOHead } from '@/components/seo';
 import { useRespondToQuestion } from '@/features/questions';
+import {
+  audienceFromConflict,
+  audienceKeys,
+  AttachmentStrip,
+  AudiencePanel,
+  invalidateAudience,
+  useAddPhotos,
+  useStoryAudience,
+} from '@/features/attachments';
+import type { WorldStoryAudience } from '@/sdk/world';
+import type { UpdateStoryInput } from '@/features/story/api/stories';
 
 type Visibility = 'public' | 'private' | 'personal';
 
@@ -59,6 +71,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const { data: existingStory, isLoading: storyLoading } = useStory(storyId);
   const createStory = useCreateStory();
   const updateStory = useUpdateStory();
+  const queryClient = useQueryClient();
   const { mutateAsync: recordQuestionResponse } = useRespondToQuestion(legacyId);
 
   const [title, setTitle] = useState('');
@@ -71,12 +84,33 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const effectiveIdRef = useRef<string | undefined>(storyId);
   const hasCreatedRef = useRef(!isNew);
   const creatingRef = useRef(false);
+  // The in-flight (or finished) create, so a photo added while the first
+  // keystroke is still creating the draft joins it instead of making a second.
+  const createPromiseRef = useRef<Promise<string | undefined> | null>(null);
+  // Set when photos are being added to a new story: the route change that
+  // follows creation waits until the photos settle, because the page remounts
+  // on it and would lose their progress and any failure line.
+  const holdNavigationRef = useRef(false);
+  const [createdId, setCreatedId] = useState<string | undefined>(undefined);
   const questionRecordedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSavingRef = useRef(false);
   const pendingSaveRef = useRef(false);
   const fieldsRef = useRef({ title, content, visibility });
   fieldsRef.current = { title, content, visibility };
+
+  // Sharing a captured story: the preview the author is looking at gives the
+  // version to confirm. `savedVisibilityRef` is the visibility the server holds,
+  // so only a real change is sent with a confirmation.
+  const savedVisibilityRef = useRef<Visibility>('private');
+  const capturedRef = useRef(false);
+  const previewRef = useRef<{ visibility: Visibility; version: string } | null>(null);
+  const confirmOverrideRef = useRef<string | null>(null);
+  const awaitingPreviewRef = useRef(false);
+  const conflictRef = useRef<WorldStoryAudience | null>(null);
+  const [conflict, setConflict] = useState<WorldStoryAudience | null>(null);
+  const [captured, setCaptured] = useState(false);
+  const runAutosaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   // Populate fields from the loaded story, but never once the user has
   // started editing — otherwise a slow initial fetch racing the user's
@@ -89,6 +123,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       setTitle(existingStory.title);
       setContent(existingStory.content);
       setVisibility(existingStory.visibility);
+      savedVisibilityRef.current = existingStory.visibility;
     }
   }, [existingStory, storyId]);
 
@@ -117,11 +152,18 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         setTitle(existingStory.title);
         setContent(existingStory.content);
         setVisibility(existingStory.visibility);
+        savedVisibilityRef.current = existingStory.visibility;
       } else {
         setTitle('');
         setContent(seedContent);
         setVisibility('private');
+        savedVisibilityRef.current = 'private';
       }
+      conflictRef.current = null;
+      setConflict(null);
+      setCaptured(false);
+      capturedRef.current = false;
+      previewRef.current = null;
       setSaveState('idle');
     }
   }, [storyId, isNew, seedContent, existingStory]);
@@ -190,17 +232,50 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       pendingSaveRef.current = true;
       return;
     }
+
+    // What goes up. A visibility change to a captured story carries the version
+    // of the audience the author was shown; with none yet, wait for the preview
+    // rather than save without it. While a conflict waits for an answer, the
+    // visibility change is held back and only the words are saved.
+    const data: UpdateStoryInput = { ...fieldsRef.current };
+    const visibilityChanged = data.visibility !== savedVisibilityRef.current;
+    const confirmation = confirmOverrideRef.current;
+    let sendsVisibility = true;
+    if (visibilityChanged && conflictRef.current) {
+      delete data.visibility;
+      sendsVisibility = false;
+    } else if (visibilityChanged && capturedRef.current) {
+      const preview = previewRef.current;
+      const version =
+        confirmation ?? (preview && preview.visibility === data.visibility ? preview.version : null);
+      if (!version) {
+        awaitingPreviewRef.current = true;
+        return;
+      }
+      data.confirmed_audience = version;
+    }
+    confirmOverrideRef.current = null;
+
     isSavingRef.current = true;
     setSaveState('saving');
     try {
-      await updateStory.mutateAsync({
-        storyId: id,
-        data: { ...fieldsRef.current },
-      });
+      await updateStory.mutateAsync({ storyId: id, data });
+      if (sendsVisibility) savedVisibilityRef.current = fieldsRef.current.visibility;
       setSaveState('saved');
+      void invalidateAudience(queryClient, id);
     } catch (err) {
-      console.error('Failed to autosave story:', err);
-      setSaveState('error');
+      const refreshed = audienceFromConflict(err);
+      if (refreshed) {
+        // The audience moved since the author looked. Nothing was saved: show
+        // the refreshed list and ask again.
+        conflictRef.current = refreshed;
+        setConflict(refreshed);
+        queryClient.setQueryData(audienceKeys.preview(id, { visibility: refreshed.visibility }), refreshed);
+        setSaveState('idle');
+      } else {
+        console.error('Failed to autosave story:', err);
+        setSaveState('error');
+      }
     } finally {
       isSavingRef.current = false;
       if (pendingSaveRef.current) {
@@ -208,7 +283,8 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         void runAutosave();
       }
     }
-  }, [updateStory]);
+  }, [updateStory, queryClient]);
+  runAutosaveRef.current = runAutosave;
 
   const scheduleAutosave = useCallback(() => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -217,58 +293,91 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
     }, AUTOSAVE_DELAY_MS);
   }, [runAutosave]);
 
-  const runCreate = useCallback(async () => {
-    if (creatingRef.current) return;
+  const runCreate = useCallback((): Promise<string | undefined> => {
+    if (creatingRef.current) return createPromiseRef.current ?? Promise.resolve(undefined);
     creatingRef.current = true;
     setSaveState('saving');
     const snapshot = { ...fieldsRef.current };
     const trimmedTitle = snapshot.title.trim();
-    try {
-      const newStory = await createStory.mutateAsync({
-        title: trimmedTitle || undefined,
-        content: snapshot.content,
-        visibility: snapshot.visibility,
-        status: 'draft',
-        legacies: [{ legacy_id: legacyId, role: 'primary', position: 0 }],
-        source_response_id: sourceResponseId,
-      });
-      hasCreatedRef.current = true;
-      effectiveIdRef.current = newStory.id;
-      setSaveState('saved');
+    const run = async (): Promise<string | undefined> => {
+      try {
+        const newStory = await createStory.mutateAsync({
+          title: trimmedTitle || undefined,
+          content: snapshot.content,
+          visibility: snapshot.visibility,
+          status: 'draft',
+          legacies: [{ legacy_id: legacyId, role: 'primary', position: 0 }],
+          source_response_id: sourceResponseId,
+        });
+        hasCreatedRef.current = true;
+        savedVisibilityRef.current = snapshot.visibility;
+        effectiveIdRef.current = newStory.id;
+        setCreatedId(newStory.id);
+        setSaveState('saved');
 
-      // The one write a question card causes, and only now that the member
-      // has typed. Not repeated by later autosaves or a retried create, and
-      // a failure here never gets in the way of writing.
-      if (questionId && !questionRecordedRef.current) {
-        questionRecordedRef.current = true;
-        recordQuestionResponse({ questionId, response: 'answered', storyId: newStory.id }).catch(
-          (err: unknown) => console.warn('Could not record the answered question:', err),
-        );
-      }
-      navigate(`/legacy/${legacyId}/story/${newStory.id}/edit`, { replace: true });
+        // The one write a question card causes, and only now that the member
+        // has typed. Not repeated by later autosaves or a retried create, and
+        // a failure here never gets in the way of writing.
+        if (questionId && !questionRecordedRef.current) {
+          questionRecordedRef.current = true;
+          recordQuestionResponse({ questionId, response: 'answered', storyId: newStory.id }).catch(
+            (err: unknown) => console.warn('Could not record the answered question:', err),
+          );
+        }
+        if (!holdNavigationRef.current) {
+          navigate(`/legacy/${legacyId}/story/${newStory.id}/edit`, { replace: true });
+        }
 
-      const current = fieldsRef.current;
-      if (
-        current.title !== snapshot.title ||
-        current.content !== snapshot.content ||
-        current.visibility !== snapshot.visibility
-      ) {
-        setSaveState('saving');
-        void runAutosave();
+        const current = fieldsRef.current;
+        if (
+          current.title !== snapshot.title ||
+          current.content !== snapshot.content ||
+          current.visibility !== snapshot.visibility
+        ) {
+          setSaveState('saving');
+          void runAutosave();
+        }
+        return newStory.id;
+      } catch (err) {
+        console.error('Failed to create story:', err);
+        creatingRef.current = false;
+        createPromiseRef.current = null;
+        setSaveState('error');
+        return undefined;
       }
-    } catch (err) {
-      console.error('Failed to create story:', err);
-      creatingRef.current = false;
-      setSaveState('error');
-    }
+    };
+    const promise = run();
+    createPromiseRef.current = promise;
+    return promise;
   }, [createStory, legacyId, navigate, questionId, recordQuestionResponse, runAutosave, sourceResponseId]);
+
+  // Adding a photo is a story's first input, so it creates the draft the same
+  // way typing does (and shares that create if typing already started it).
+  const ensureStory = useCallback(async (): Promise<string> => {
+    if (effectiveIdRef.current) return effectiveIdRef.current;
+    holdNavigationRef.current = true;
+    const id = await runCreate();
+    if (!id) {
+      holdNavigationRef.current = false;
+      throw new Error('The story could not be created');
+    }
+    return id;
+  }, [runCreate]);
 
   const handleChange = useCallback(
     (next: Partial<{ title: string; content: string; visibility: Visibility }>) => {
       hasEditedRef.current = true;
       if (next.title !== undefined) setTitle(next.title);
       if (next.content !== undefined) setContent(next.content);
-      if (next.visibility !== undefined) setVisibility(next.visibility);
+      if (next.visibility !== undefined) {
+        setVisibility(next.visibility);
+        // A new choice is a new question: the old conflict and confirmation go.
+        if (next.visibility !== fieldsRef.current.visibility) {
+          conflictRef.current = null;
+          setConflict(null);
+          confirmOverrideRef.current = null;
+        }
+      }
       fieldsRef.current = { ...fieldsRef.current, ...next };
 
       if (!hasCreatedRef.current) {
@@ -290,6 +399,43 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       void runAutosave();
     }
   }, [runCreate, runAutosave]);
+
+  const activeStoryId = storyId ?? createdId;
+  const audienceQuery = useStoryAudience(legacyId, activeStoryId, { visibility });
+  const audience = audienceQuery.data;
+  useEffect(() => {
+    if (!audience) return;
+    setCaptured(audience.captured);
+    capturedRef.current = audience.captured;
+    previewRef.current = { visibility: audience.visibility, version: audience.audience_version };
+    if (awaitingPreviewRef.current && audience.visibility === fieldsRef.current.visibility) {
+      awaitingPreviewRef.current = false;
+      void runAutosaveRef.current();
+    }
+  }, [audience]);
+
+  // The author has looked at the refreshed audience and chosen to go ahead.
+  const handleConfirmAudience = useCallback(() => {
+    const refreshed = conflictRef.current;
+    if (!refreshed) return;
+    confirmOverrideRef.current = refreshed.audience_version;
+    conflictRef.current = null;
+    setConflict(null);
+    void runAutosaveRef.current();
+  }, []);
+
+  const uploads = useAddPhotos(legacyId, activeStoryId ?? ensureStory);
+
+  // Photos were added before the route had a story id: go to the real edit
+  // route once none are still going up or waiting on a retry.
+  const photosSettled = !uploads.items.some(
+    (item) => item.status === 'uploading' || item.status === 'failed',
+  );
+  useEffect(() => {
+    if (!isNew || !createdId || !holdNavigationRef.current || !photosSettled) return;
+    holdNavigationRef.current = false;
+    navigate(`/legacy/${legacyId}/story/${createdId}/edit`, { replace: true });
+  }, [isNew, createdId, photosSettled, legacyId, navigate]);
 
   const handleBack = () => {
     if (effectiveIdRef.current) {
@@ -364,7 +510,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         </div>
       </div>
 
-      <main className="max-w-3xl mx-auto px-6 py-10 space-y-6">
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
         <Input
           value={title}
           onChange={(e) => handleChange({ title: e.target.value })}
@@ -373,24 +519,36 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
           aria-label="Story title"
         />
 
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-neutral-500">Visibility:</span>
-          <div className="flex gap-1.5">
-            {VISIBILITY_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => handleChange({ visibility: opt.value })}
-                className={`text-xs rounded-full px-3 py-1 border transition-colors ${
-                  visibility === opt.value
-                    ? 'bg-theme-primary text-white border-theme-primary'
-                    : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-neutral-500">Visibility:</span>
+            <div className="flex flex-wrap gap-1.5">
+              {VISIBILITY_OPTIONS.map((opt) => {
+                const blocked = opt.value === 'public' && captured;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={blocked}
+                    aria-describedby={blocked ? 'public-blocked-note' : undefined}
+                    onClick={() => handleChange({ visibility: opt.value })}
+                    className={`inline-flex min-h-11 min-w-11 items-center justify-center text-xs rounded-full px-4 py-1 border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      visibility === opt.value
+                        ? 'bg-theme-primary text-white border-theme-primary'
+                        : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+          {captured && (
+            <p id="public-blocked-note" className="text-sm text-neutral-500">
+              A story made from a photo or file can be shared with a legacy, but not made public.
+            </p>
+          )}
         </div>
 
         <StoryEditor
@@ -399,6 +557,19 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
           legacyId={legacyId}
           placeholder="Start writing your story here..."
         />
+
+        <AttachmentStrip legacyId={legacyId} storyId={activeStoryId} uploads={uploads} />
+
+        {activeStoryId && (
+          <AudiencePanel
+            audience={audience}
+            isLoading={audienceQuery.isLoading}
+            isError={audienceQuery.isError}
+            visibility={visibility}
+            conflict={conflict}
+            onConfirm={handleConfirmAudience}
+          />
+        )}
       </main>
     </div>
   );

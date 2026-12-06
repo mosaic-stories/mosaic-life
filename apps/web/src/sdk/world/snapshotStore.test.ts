@@ -1,5 +1,6 @@
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
+import { worldMediaFixture } from './testing';
 import {
   applyWorldResponse,
   createWorldClient,
@@ -39,6 +40,7 @@ function snapshot(over: Partial<WorldSnapshot> = {}): WorldSnapshot {
     claims: [claim('k1'), claim('k2')],
     stories: [],
     users: [],
+    media: [],
     present: null,
     ...over,
   };
@@ -74,6 +76,7 @@ describe('applyWorldResponse', () => {
         nodes: [node('n3')],
         claims: [claim('k1', 'confirmed')],
         present: {
+          media: [],
           nodes: ['n1', 'n2', 'n3'],
           claims: ['k1', 'k2'],
           stories: [],
@@ -99,7 +102,7 @@ describe('applyWorldResponse', () => {
         cursor: 'c2',
         nodes: [],
         claims: [],
-        present: { nodes: ['n1'], claims: ['k2'], stories: [], users: [] },
+        present: { nodes: ['n1'], claims: ['k2'], stories: [], users: [], media: [] },
       }),
       null,
       false,
@@ -116,6 +119,7 @@ describe('applyWorldResponse', () => {
         nodes: [],
         claims: [],
         present: {
+          media: [],
           nodes: ['n1', 'ghost'],
           claims: ['k1'],
           stories: [],
@@ -128,10 +132,87 @@ describe('applyWorldResponse', () => {
     expect(next).toBeNull();
   });
 
+  describe('media', () => {
+    const photo = (id: string, caption: string | null = null) =>
+      worldMediaFixture({ id, caption });
+    const heldWithMedia = (): WorldState =>
+      applyWorldResponse(
+        undefined,
+        snapshot({ media: [photo('m1'), photo('m2')] }),
+        'W/"a"',
+        false,
+      ) as WorldState;
+    const present = (media: string[]) => ({
+      nodes: ['n1', 'n2'],
+      claims: ['k1', 'k2'],
+      stories: [],
+      users: [],
+      media,
+    });
+
+    it('keeps media from a full snapshot', () => {
+      const state = heldWithMedia();
+      expect(state.media.map((m) => m.id)).toEqual(['m1', 'm2']);
+    });
+
+    it('adds, updates and drops media in a delta', () => {
+      const prev = heldWithMedia();
+      const next = applyWorldResponse(
+        prev,
+        snapshot({
+          mode: 'delta',
+          cursor: 'c2',
+          nodes: [],
+          claims: [],
+          media: [photo('m1', 'On the porch'), photo('m3')],
+          present: present(['m1', 'm3']),
+        }),
+        'W/"b"',
+        false,
+      );
+      expect(next?.media.map((m) => m.id)).toEqual(['m1', 'm3']);
+      expect(next?.media[0]?.caption).toBe('On the porch');
+      expect(prev.media.map((m) => m.id)).toEqual(['m1', 'm2']);
+    });
+
+    it('keeps unchanged media by identity', () => {
+      const prev = heldWithMedia();
+      const next = applyWorldResponse(
+        prev,
+        snapshot({
+          mode: 'delta',
+          nodes: [],
+          claims: [],
+          media: [],
+          present: present(['m1', 'm2']),
+        }),
+        null,
+        false,
+      );
+      expect(next?.media[0]).toBe(prev.media[0]);
+    });
+
+    it('returns null when present.media names an unknown id', () => {
+      const next = applyWorldResponse(
+        heldWithMedia(),
+        snapshot({
+          mode: 'delta',
+          nodes: [],
+          claims: [],
+          media: [],
+          present: present(['m1', 'ghost']),
+        }),
+        null,
+        false,
+      );
+      expect(next).toBeNull();
+    });
+  });
+
   it('returns null for a delta with nothing to apply it to', () => {
     const delta = snapshot({
       mode: 'delta',
-      present: { nodes: [], claims: [], stories: [], users: [] },
+      present: { nodes: [], claims: [], stories: [], users: [], media: [] },
     });
     expect(applyWorldResponse(undefined, delta, null, false)).toBeNull();
     expect(applyWorldResponse(held(), delta, null, true)).toBeNull();
@@ -194,6 +275,7 @@ describe('fetchWorld', () => {
             nodes: [],
             claims: [claim('k1', 'confirmed')],
             present: {
+              media: [],
               nodes: ['n1', 'n2'],
               claims: ['k1'],
               stories: [],
@@ -232,6 +314,7 @@ describe('fetchWorld', () => {
                 nodes: [],
                 claims: [],
                 present: {
+                  media: [],
                   nodes: ['n1', 'ghost'],
                   claims: [],
                   stories: [],
@@ -276,6 +359,7 @@ describe('fetchWorld', () => {
             claims: [claim('k1', 'disputed')],
             nodes: [],
             present: {
+              media: [],
               nodes: ['n1', 'n2'],
               claims: ['k1', 'k2'],
               stories: [],
