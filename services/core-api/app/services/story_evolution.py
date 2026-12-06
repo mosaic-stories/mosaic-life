@@ -19,6 +19,7 @@ from app.models.associations import ConversationLegacy, StoryLegacy
 from app.models.story import Story
 from app.models.story_evolution import StoryEvolutionSession
 from app.models.story_version import StoryVersion
+from app.services import capture_rules, story_audience
 from app.services.knowledge import remove_story_knowledge
 from app.services.story_access import require_story_write_access
 from app.services.story_version import (
@@ -582,8 +583,15 @@ async def accept_session(
     user_id: uuid.UUID,
     background_tasks: BackgroundTasks,
     visibility: str | None = None,
+    confirmed_audience: str | None = None,
 ) -> StoryEvolutionSession:
-    """Accept the draft and complete the session."""
+    """Accept the draft and complete the session.
+
+    Publishing opens the story to its audience, so the capture rules run
+    before anything changes: a captured story is never made public (422), and
+    a ``confirmed_audience`` that no longer matches answers 409 with a fresh
+    preview (``story-attachments`` design D1).
+    """
     session = await _get_session(db, session_id, story_id, user_id)
 
     if session.is_terminal:
@@ -608,6 +616,18 @@ async def accept_session(
 
     story_result = await db.execute(select(Story).where(Story.id == story_id))
     story_obj = story_result.scalar_one()
+
+    await capture_rules.ensure_story_visibility_allowed(
+        db, story_obj, visibility, surface="evolution_accept"
+    )
+    await story_audience.require_confirmed_audience(
+        db,
+        story_obj,
+        confirmed_audience,
+        visibility=visibility,
+        legacy_ids=None,
+        surface="evolution_accept",
+    )
 
     draft_version.source_conversation_id = session.conversation_id
 

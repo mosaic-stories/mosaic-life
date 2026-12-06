@@ -19,6 +19,7 @@ from ..schemas.activity import (
     SocialFeedResponse,
 )
 from ..services import activity as activity_service
+from .no_store import private_no_store
 
 router = APIRouter(prefix="/api/activity", tags=["activity"])
 
@@ -105,7 +106,9 @@ async def get_recent_items(
     return RecentItemsResponse(**result)
 
 
-@router.get("/feed", response_model=SocialFeedResponse)
+@router.get(
+    "/feed", response_model=SocialFeedResponse, dependencies=[Depends(private_no_store)]
+)
 async def get_social_feed(
     request: Request,
     cursor: str | None = Query(None, description="ISO timestamp cursor for pagination"),
@@ -128,7 +131,11 @@ async def get_social_feed(
     return SocialFeedResponse(**result)
 
 
-@router.get("/recent/enriched", response_model=EnrichedRecentItemsResponse)
+@router.get(
+    "/recent/enriched",
+    response_model=EnrichedRecentItemsResponse,
+    dependencies=[Depends(private_no_store)],
+)
 async def get_enriched_recent_items(
     request: Request,
     entity_type: EntityTypeParam | None = Query(

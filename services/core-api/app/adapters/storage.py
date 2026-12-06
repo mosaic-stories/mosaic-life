@@ -1,9 +1,13 @@
 # services/core-api/app/adapters/storage.py
 """Storage adapter for media files."""
 
+import hashlib
+import hmac
 import logging
+import time
 from abc import ABC, abstractmethod
 from pathlib import Path
+from urllib.parse import urlencode
 
 import boto3  # type: ignore
 from botocore.config import Config as BotoConfig  # type: ignore
@@ -12,6 +16,41 @@ from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 from ..config import get_settings
 
 logger = logging.getLogger(__name__)
+
+# The longest a newly issued media download URL may live (media-access spec,
+# "Withdrawal bounds new downloads"). Every signer clamps to it, whatever
+# DOWNLOAD_URL_EXPIRY_SECONDS says. Upload URL lifetimes are independent.
+MEDIA_DOWNLOAD_URL_TTL_SECONDS = 300
+
+
+def _now() -> float:
+    """Current Unix time for local download links. Tests replace it."""
+    return time.time()
+
+
+def download_url_ttl_seconds(configured: int) -> int:
+    """The lifetime of a new download URL: the configured value, at most 300s."""
+    return max(1, min(configured, MEDIA_DOWNLOAD_URL_TTL_SECONDS))
+
+
+def _local_signature(secret_key: str, path: str, expires: int) -> str:
+    message = f"{path}\n{expires}".encode()
+    return hmac.new(secret_key.encode(), message, hashlib.sha256).hexdigest()
+
+
+def verify_local_download_url(
+    secret_key: str, path: str, expires: int | None, signature: str | None
+) -> bool:
+    """Whether a local ``/media/{path}`` link is genuine and not yet expired.
+
+    A link is valid only until its ``expires`` time; using it never extends it.
+    """
+    if expires is None or not signature:
+        return False
+    expected = _local_signature(secret_key, path, expires)
+    if not hmac.compare_digest(expected.encode(), signature.encode()):
+        return False
+    return _now() < expires
 
 
 class StorageAdapter(ABC):
@@ -24,7 +63,11 @@ class StorageAdapter(ABC):
 
     @abstractmethod
     def generate_download_url(self, path: str) -> str:
-        """Generate a URL for downloading a file."""
+        """Generate a URL for downloading a file.
+
+        Callers authorize the read first. The URL expires within
+        ``MEDIA_DOWNLOAD_URL_TTL_SECONDS`` of issuance.
+        """
         pass
 
     @abstractmethod
@@ -50,9 +93,14 @@ class StorageAdapter(ABC):
 class LocalStorageAdapter(StorageAdapter):
     """Storage adapter for local filesystem (development)."""
 
-    def __init__(self, base_path: str, api_url: str):
+    def __init__(self, base_path: str, api_url: str, secret_key: str | None = None):
         self.base_path = Path(base_path)
         self.base_path.mkdir(parents=True, exist_ok=True)
+        settings = get_settings()
+        self.download_expiry = download_url_ttl_seconds(
+            settings.download_url_expiry_seconds
+        )
+        self._secret_key = secret_key or settings.session_secret_key
 
     def generate_upload_url(self, path: str, content_type: str) -> str:
         """Generate local upload URL."""
@@ -63,9 +111,21 @@ class LocalStorageAdapter(StorageAdapter):
         return f"/media/{path}"
 
     def generate_download_url(self, path: str) -> str:
-        """Generate local download URL."""
+        """Generate a signed local download URL that expires like an S3 one.
+
+        The serve route checks the signature and expiry, so a link behaves as a
+        presigned URL: the issuing request was authorized, and the link stops
+        working at most 300 seconds later.
+        """
+        expires = int(_now()) + self.download_expiry
+        query = urlencode(
+            {
+                "expires": expires,
+                "signature": _local_signature(self._secret_key, path, expires),
+            }
+        )
         # Use a relative path so local dev can stay same-origin via the web proxy.
-        return f"/media/{path}"
+        return f"/media/{path}?{query}"
 
     def file_exists(self, path: str) -> bool:
         """Check if file exists locally."""
@@ -102,7 +162,9 @@ class S3StorageAdapter(StorageAdapter):
         self.bucket = bucket
         settings = get_settings()
         self.upload_expiry = settings.upload_url_expiry_seconds
-        self.download_expiry = settings.download_url_expiry_seconds
+        self.download_expiry = download_url_ttl_seconds(
+            settings.download_url_expiry_seconds
+        )
 
         creds: dict[str, str] = {}
         if access_key_id and secret_access_key:

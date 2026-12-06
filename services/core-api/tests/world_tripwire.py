@@ -23,8 +23,10 @@ from uuid import UUID
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session, object_session
 
-from app.models.associations import StoryLegacy
+from app.models.associations import MediaLegacy, StoryLegacy
+from app.models.media import Media
 from app.models.story import Story
+from app.models.story_attachment import StoryAttachment
 from app.services.world_changes import noted_changes
 
 LegacyResolver = Callable[[Any], Iterable[UUID | None]]
@@ -168,3 +170,125 @@ def track_story_models(tripwire: WorldTripwire) -> None:
     """Track Story (title, visibility, status, delete) and StoryLegacy rows."""
     tripwire.track(Story, story_legacy_ids)
     tripwire.track(StoryLegacy, story_legacy_link)
+
+
+# The fields WorldMedia carries (story-attachments D6). The rest of a Media row
+# (storage path, favorite count, AI text, upload origin) is not in the snapshot.
+WORLD_MEDIA_FIELDS = (
+    "owner_id",
+    "content_type",
+    "filename",
+    "size_bytes",
+    "caption",
+    "date_taken",
+    "location",
+    "era",
+    "confirmed_at",
+)
+
+
+def _session_rows(session: Session) -> Iterable[Any]:
+    """Every row the session holds (identity map and pending, never the database)."""
+    return chain(session.identity_map.values(), session.new)
+
+
+def _media_in_session(session: Session, media_id: UUID) -> Media | None:
+    return next(
+        (
+            row
+            for row in _session_rows(session)
+            if isinstance(row, Media) and row.id == media_id
+        ),
+        None,
+    )
+
+
+def media_world_legacy_ids(session: Session, media_id: UUID) -> list[UUID]:
+    """Legacies whose view carries a media item: its gallery legacies plus the
+    legacies of the stories it is attached to, from rows the session holds."""
+    rows = list(_session_rows(session))
+    legacy_ids = [
+        row.legacy_id
+        for row in rows
+        if isinstance(row, MediaLegacy) and row.media_id == media_id
+    ]
+    story_ids = {
+        row.story_id
+        for row in rows
+        if isinstance(row, StoryAttachment) and row.media_id == media_id
+    }
+    legacy_ids += [
+        row.legacy_id
+        for row in rows
+        if isinstance(row, StoryLegacy) and row.story_id in story_ids
+    ]
+    return legacy_ids
+
+
+def _unconfirmed(media: Media) -> bool:
+    """True when the row's upload is unconfirmed, without loading anything.
+
+    A row that was never given ``confirmed_at`` holds no value for it, which
+    reads as unconfirmed. An expired attribute is unknown, which reads as
+    confirmed: a listener must not lazy-load, and the stricter answer is safer.
+    """
+    state = inspect(media)
+    if "confirmed_at" in state.expired_attributes:
+        return False
+    return state.dict.get("confirmed_at") is None
+
+
+def media_legacy_ids(media: Media) -> Iterable[UUID | None]:
+    """Legacies a Media write affects; only what the change log carries counts.
+
+    A change to a field ``WorldMedia`` carries, or a delete, is tracked. An
+    unconfirmed upload is visible to nobody else, so it is not, until its
+    confirmation. Bookkeeping columns (favorite count, AI text) are not.
+    """
+    session = object_session(media)
+    if session is None:
+        return []
+    state = inspect(media)
+    confirmation_changed = state.attrs["confirmed_at"].history.has_changes()
+    if _unconfirmed(media) and not confirmation_changed:
+        return []
+    if media not in session.deleted and not (
+        state.pending
+        or any(state.attrs[name].history.has_changes() for name in WORLD_MEDIA_FIELDS)
+    ):
+        return []
+    return media_world_legacy_ids(session, media.id)
+
+
+def media_legacy_link(link: MediaLegacy) -> Iterable[UUID | None]:
+    """A MediaLegacy row counts when added or removed, once its media is visible.
+
+    Role and position do not count. A gallery association made while the upload
+    is still unconfirmed shares nothing yet; confirmation notes it.
+    """
+    session = object_session(link)
+    if session is None:
+        return []
+    if not (inspect(link).pending or link in session.deleted):
+        return []
+    media = _media_in_session(session, link.media_id)
+    if media is not None and _unconfirmed(media):
+        return []
+    return [link.legacy_id]
+
+
+def story_attachment_legacy_ids(attachment: StoryAttachment) -> Iterable[UUID | None]:
+    """A StoryAttachment counts when added or removed, in the story's legacies."""
+    session = object_session(attachment)
+    if session is None:
+        return []
+    if not (inspect(attachment).pending or attachment in session.deleted):
+        return []
+    return [row.legacy_id for row in _story_legacy_rows(session, attachment.story_id)]
+
+
+def track_media_models(tripwire: WorldTripwire) -> None:
+    """Track Media (WorldMedia fields, delete), MediaLegacy and StoryAttachment."""
+    tripwire.track(Media, media_legacy_ids)
+    tripwire.track(MediaLegacy, media_legacy_link)
+    tripwire.track(StoryAttachment, story_attachment_legacy_ids)

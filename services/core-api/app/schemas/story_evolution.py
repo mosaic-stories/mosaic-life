@@ -48,6 +48,13 @@ class AcceptEvolutionRequest(BaseModel):
     """Request to accept the draft and complete the evolution session."""
 
     visibility: Literal["public", "private", "personal"] | None = None
+    confirmed_audience: str | None = Field(
+        None,
+        max_length=128,
+        description="The `audience_version` the author confirmed. For a "
+        "captured story, publishing answers 409 with a fresh preview when the "
+        "audience has changed since. Omit to skip the check.",
+    )
 
 
 class EvolutionSessionResponse(BaseModel):

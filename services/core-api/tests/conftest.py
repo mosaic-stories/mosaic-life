@@ -43,7 +43,11 @@ from app.models.story_version import StoryVersion  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.change_summary import fallback_summary  # noqa: E402
 from tests.kg_support import World, kg_edges_view_sql, seed_world  # noqa: E402
-from tests.world_tripwire import WorldTripwire, track_story_models  # noqa: E402
+from tests.world_tripwire import (  # noqa: E402
+    WorldTripwire,
+    track_media_models,
+    track_story_models,
+)
 
 # Clear the lru_cache on get_settings to pick up test env vars
 get_settings.cache_clear()
@@ -159,6 +163,27 @@ def story_tripwire(
     world_tripwire.armed = False
     request.node._world_tripwire_to_arm = world_tripwire  # type: ignore[attr-defined]
     track_story_models(world_tripwire)
+    return world_tripwire
+
+
+@pytest.fixture
+def media_tripwire(
+    world_tripwire: WorldTripwire, request: pytest.FixtureRequest
+) -> WorldTripwire:
+    """Track ``Media``, ``MediaLegacy`` and ``StoryAttachment``: a commit that
+    changes a field ``WorldMedia`` carries, deletes media, or adds or removes a
+    gallery association or an attachment must note a change.
+
+    Legacies come from rows the session already holds (never the database), so
+    a write path loads the item's gallery rows and attachments first, as
+    ``media_world_legacy_ids`` in the media service does. Fixtures seed rows
+    directly, so the wire is armed only when the test body starts; seed inline
+    inside ``with media_tripwire.paused():``. Use with
+    ``pytestmark = pytest.mark.usefixtures("media_tripwire")``.
+    """
+    world_tripwire.armed = False
+    request.node._world_tripwire_to_arm = world_tripwire  # type: ignore[attr-defined]
+    track_media_models(world_tripwire)
     return world_tripwire
 
 
@@ -713,6 +738,7 @@ async def test_media(
         content_type="image/jpeg",
         size_bytes=1024,
         storage_path=f"user/{test_user.id}/test-media-id.jpg",
+        confirmed_at=datetime.now(timezone.utc),
     )
     db_session.add(media)
     await db_session.flush()

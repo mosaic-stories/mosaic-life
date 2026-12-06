@@ -59,6 +59,27 @@ class Media(Base):
         nullable=False,
         index=True,
     )
+    # Set when the upload is confirmed; null while it is pending. Rows that
+    # predate the column were backfilled to created_at.
+    confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # The legacy a World upload was created for. It grants no reads; it only
+    # lets confirmation check the upload's origin. Null for older media, which
+    # keeps the existing confirmation path, and cleared when the legacy is
+    # deleted so the owner keeps the file. use_alter breaks the cycle with
+    # legacies.profile_image_id / background_image_id.
+    upload_legacy_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey(
+            "legacies.id",
+            ondelete="SET NULL",
+            name="fk_media_upload_legacy_id",
+            use_alter=True,
+        ),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     owner: Mapped["User"] = relationship("User", foreign_keys=[owner_id])

@@ -99,6 +99,9 @@ class Subscriber:
     # digest and change-log version the subscriber is known to be current at.
     digest: str | None = None
     evaluated_version: int = 0
+    # The media this subscriber could read at the last evaluation, or None when
+    # unknown (a resume): a removed item is named only if it was known here.
+    media_ids: frozenset[UUID] | None = None
     wake: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -229,6 +232,7 @@ def set_watcher(watcher: WorldEventWatcher | None) -> None:
 MAX_TYPED_EVENTS = 20
 
 _CLAIM_EVENTS = {"claim.proposed", "claim.confirmed", "claim.disputed"}
+_MEDIA_EVENTS = {"media.created", "media.updated", "media.removed"}
 
 
 def _cursor_for(
@@ -272,6 +276,7 @@ async def establish_baseline(sub: Subscriber) -> None:
         view = await compute_world_view(db, access, include_disputed=include)
     sub.digest = view_digest(view, include_disputed=include)
     sub.evaluated_version = head
+    sub.media_ids = frozenset(m.id for m in view.media)
     sub.role, sub.can_review = access.role, access.can_review
 
 
@@ -341,9 +346,12 @@ async def on_wake(subscriber: Subscriber) -> list[ServerSentEvent]:
     evaluated. Two kinds of events come out:
 
     * knowledge events, only when the digest changed: a typed event for each
-      story or claim change since the last evaluation that is in the view now
-      (story ``created`` wins over ``updated``; a claim keeps its latest status
-      event), or one ``sync`` when the member's role or membership changed, when
+      story, claim or media change since the last evaluation that is in the
+      view now (story and media ``created`` win over ``updated``; a claim keeps
+      its latest status event). ``media.removed`` names an item that is gone
+      from the view, so it is typed only when the subscriber was known to read
+      it at the last evaluation (never after a resume, which knows no media).
+      Otherwise, one ``sync`` when the member's role or membership changed, when
       no typed event describes the change (something left the view, or only
       ``claim.updated``), or when there are more than 20;
     * ``state.updated`` for each app-state document change addressed to the
@@ -371,6 +379,8 @@ async def on_wake(subscriber: Subscriber) -> list[ServerSentEvent]:
     changed = digest != sub.digest
     role_changed = access.role != sub.role
     sub.role, sub.can_review = access.role, access.can_review
+    known_media = sub.media_ids
+    sub.media_ids = frozenset(m.id for m in view.media)
     sub.digest, sub.evaluated_version = digest, max(head, sub.evaluated_version)
     cursor = _cursor_for(sub, version=head, include_disputed=include, digest=digest)
     sync = ServerSentEvent("sync", id=cursor)
@@ -385,6 +395,7 @@ async def on_wake(subscriber: Subscriber) -> list[ServerSentEvent]:
     if changed and not needs_sync:
         story_ids = {s.id for s in view.stories}
         claim_ids = {c.id for c in view.claims}
+        media_ids = sub.media_ids or frozenset()
         for kind, ref_type, ref_id, _key, _aud in rows:
             if ref_id is None:
                 continue
@@ -395,6 +406,17 @@ async def on_wake(subscriber: Subscriber) -> list[ServerSentEvent]:
                     typed.setdefault(("story", ref_id), "story.updated")
             elif ref_type == "claim" and ref_id in claim_ids and kind in _CLAIM_EVENTS:
                 typed[("claim", ref_id)] = kind
+            elif ref_type == "media" and kind in _MEDIA_EVENTS:
+                if kind == "media.removed":
+                    if ref_id in (known_media or ()) and ref_id not in media_ids:
+                        typed[("media", ref_id)] = kind
+                    else:
+                        typed.pop(("media", ref_id), None)
+                elif ref_id in media_ids:
+                    if kind == "media.created":
+                        typed[("media", ref_id)] = kind
+                    else:
+                        typed.setdefault(("media", ref_id), kind)
         needs_sync = not typed
     for _kind, ref_type, _ref_id, ref_key, _aud in rows:
         parts = (ref_key or "").split(":", 2)

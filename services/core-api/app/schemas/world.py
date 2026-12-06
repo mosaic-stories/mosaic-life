@@ -15,10 +15,10 @@ Enumerations and field names are shared with ``app.schemas.knowledge``.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from .knowledge import (
     ClaimSourceKind,
@@ -27,6 +27,10 @@ from .knowledge import (
     MarkValue,
     NodeType,
 )
+
+if TYPE_CHECKING:
+    from ..models.media import Media
+    from ..models.story_attachment import StoryAttachment
 
 SnapshotMode = Literal["full", "delta"]
 StoryVisibility = Literal["public", "private", "personal"]
@@ -96,6 +100,137 @@ class WorldClaim(BaseModel):
     my_mark: MarkValue | None = None
 
 
+# --- Media and story attachments (``story-attachments`` design D2, D5) ---
+
+AttachmentRole = Literal["source", "illustration"]
+
+
+class SpanRange(BaseModel):
+    """A span of a recording or video, in milliseconds."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _start_before_end(self) -> "SpanRange":
+        if self.start_ms >= self.end_ms:
+            raise ValueError("start_ms must be before end_ms")
+        return self
+
+
+class PageRange(BaseModel):
+    """One page of a document, counted from 1."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    page: int = Field(ge=1)
+
+
+# The two shapes have disjoint required fields and forbid extras, so a body
+# that mixes them (or carries anything else) matches neither and is rejected.
+AttachmentRange = SpanRange | PageRange
+
+_RANGE_ADAPTER: TypeAdapter[SpanRange | PageRange | None] = TypeAdapter(
+    AttachmentRange | None
+)
+
+
+def parse_attachment_range(raw: Any) -> SpanRange | PageRange | None:
+    """Validate a stored or supplied range (raises ``ValidationError``)."""
+    return _RANGE_ADAPTER.validate_python(raw)
+
+
+def media_content_path(legacy_id: UUID, media_id: UUID) -> str:
+    """The stable content address of a media item, never a signed URL."""
+    return f"/api/world/v1/legacies/{legacy_id}/media/{media_id}/content"
+
+
+class WorldMedia(BaseModel):
+    """A media item the caller can read, as seen through one legacy."""
+
+    id: UUID
+    owner_id: UUID = Field(description="Uploading member; resolves in `users`.")
+    content_type: str
+    filename: str
+    size_bytes: int
+    caption: str | None = None
+    date_taken: str | None = None
+    location: str | None = None
+    era: str | None = None
+    in_gallery: bool = Field(
+        description="Whether the item is in this legacy's gallery."
+    )
+    content_path: str = Field(
+        description="Stable address of the content. Fetch it to be redirected "
+        "to a short-lived signed URL; it is never itself signed."
+    )
+    created_at: datetime
+
+
+def world_media(media: "Media", legacy_id: UUID, *, in_gallery: bool) -> WorldMedia:
+    """Build a :class:`WorldMedia` for *media* as seen through *legacy_id*."""
+    return WorldMedia(
+        id=media.id,
+        owner_id=media.owner_id,
+        content_type=media.content_type,
+        filename=media.filename,
+        size_bytes=media.size_bytes,
+        caption=media.caption,
+        date_taken=media.date_taken,
+        location=media.location,
+        era=media.era,
+        in_gallery=in_gallery,
+        content_path=media_content_path(legacy_id, media.id),
+        created_at=media.created_at,
+    )
+
+
+class AttachmentWrite(BaseModel):
+    """Body of ``attachMedia``. Attaching again updates the attachment."""
+
+    role: AttachmentRole
+    position: int | None = Field(
+        default=None,
+        ge=0,
+        description="0-based. Omit to append after the story's last attachment.",
+    )
+    range: AttachmentRange | None = None
+
+
+class WorldAttachment(BaseModel):
+    """One media item on a story."""
+
+    media_id: UUID = Field(description="Resolves in `media`.")
+    role: AttachmentRole
+    position: int
+    range: AttachmentRange | None = None
+
+
+class WorldAttachmentWithMedia(BaseModel):
+    """One attachment with its media item, as `listStoryAttachments` returns it."""
+
+    media: WorldMedia
+    role: AttachmentRole
+    position: int
+    range: AttachmentRange | None = None
+
+
+class WorldAttachmentList(BaseModel):
+    attachments: list[WorldAttachmentWithMedia]
+
+
+def world_attachment(row: "StoryAttachment") -> WorldAttachment:
+    """Build a :class:`WorldAttachment` from a stored row."""
+    return WorldAttachment(
+        media_id=row.media_id,
+        role=row.role,  # type: ignore[arg-type]
+        position=row.position,
+        range=parse_attachment_range(row.range),
+    )
+
+
 class WorldStory(BaseModel):
     id: UUID
     title: str
@@ -103,6 +238,11 @@ class WorldStory(BaseModel):
     visibility: StoryVisibility
     status: StoryStatus
     created_at: datetime
+    attachments: list[WorldAttachment] = Field(
+        default_factory=list,
+        description="Media on the story, by position then media id. Only media "
+        "the caller can read; each resolves in `media`.",
+    )
 
 
 class WorldUser(BaseModel):
@@ -113,9 +253,9 @@ class WorldUser(BaseModel):
 class WorldView(BaseModel):
     """What the caller can see of one legacy's world, independent of the request.
 
-    Collections are in a fixed order (nodes by name then id, claims and stories
-    by creation time then id, users by name then id) so identical views
-    serialize to identical bytes.
+    Collections are in a fixed order (nodes by name then id, claims, stories
+    and media by creation time then id, users by name then id) so identical
+    views serialize to identical bytes.
     """
 
     legacy: WorldLegacy
@@ -123,6 +263,10 @@ class WorldView(BaseModel):
     nodes: list[WorldNode]
     claims: list[WorldClaim]
     stories: list[WorldStory]
+    media: list[WorldMedia] = Field(
+        description="Media the caller can read that is in this legacy's gallery "
+        "or attached to a story above."
+    )
     users: list[WorldUser] = Field(
         description="Every user any item above refers to, by id and name."
     )
@@ -134,6 +278,7 @@ class WorldPresent(BaseModel):
     nodes: list[UUID]
     claims: list[UUID]
     stories: list[UUID]
+    media: list[UUID]
     users: list[UUID]
 
 
@@ -263,4 +408,110 @@ class WorldQuestionConversation(BaseModel):
         description="A biographer conversation for the legacy whose first message is "
         "the question. Open the AI chat on it with seed mode `question` so the "
         "biographer's opening streams."
+    )
+
+
+class WorldMediaUploadRequest(BaseModel):
+    """Body of ``createMediaUpload``.
+
+    Fields a later change adds (consent, parts) are ignored, not rejected, so a
+    client written against a newer contract still works.
+    """
+
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=1, max_length=100)
+    size_bytes: int = Field(gt=0)
+    gallery: bool = Field(
+        default=False,
+        description="Add the item to this legacy's gallery when confirmed. "
+        "Leave false for a photo that belongs to a story only.",
+    )
+
+
+class WorldMediaUpload(BaseModel):
+    """An upload the client may now PUT to, then confirm."""
+
+    media_id: UUID
+    upload_url: str = Field(
+        description="Presigned address. PUT the file here with `upload_headers`."
+    )
+    upload_headers: dict[str, str] = Field(
+        description="Headers the PUT must carry, exactly."
+    )
+    expires_at: datetime = Field(description="When `upload_url` stops working.")
+
+
+# --- Audience preview (``story-attachments`` design D1 owner decision, D5) ---
+
+AudienceVia = Literal["story_legacy", "link"]
+
+
+class WorldAudienceLegacy(BaseModel):
+    """One legacy whose members could read the story."""
+
+    legacy_id: UUID
+    legacy_name: str
+    via: AudienceVia = Field(
+        description="`story_legacy`: the story is shared with this legacy. "
+        "`link`: an active legacy link grants it the story."
+    )
+    via_legacy_id: UUID | None = Field(
+        default=None,
+        description="For `link`: the story's legacy whose link grants access.",
+    )
+    member_count: int = Field(description="Active members, the author included.")
+
+
+class WorldAudienceGalleryLegacy(BaseModel):
+    """A legacy whose gallery already holds a file."""
+
+    legacy_id: UUID
+    legacy_name: str
+
+
+class WorldAudienceFile(BaseModel):
+    """A whole file the story opens to its audience."""
+
+    media_id: UUID
+    filename: str
+    content_type: str
+    role: AttachmentRole
+    in_gallery: bool = Field(description="Whether any legacy's gallery holds it.")
+    gallery_audiences: list[WorldAudienceGalleryLegacy] = Field(
+        description="Legacies whose members can already open the file through "
+        "their gallery, whatever happens to the story."
+    )
+
+
+class WorldAudienceDerivedText(BaseModel):
+    """Text made from a file (transcript, page text). Filled by a later change."""
+
+    media_id: UUID | None = None
+    kind: str
+
+
+class WorldStoryAudience(BaseModel):
+    """Who could read a story and its files, from the current grants."""
+
+    story_id: UUID
+    visibility: StoryVisibility = Field(description="The visibility previewed.")
+    legacy_ids: list[UUID] = Field(description="The story legacies previewed.")
+    draft: bool = Field(
+        description="Only the author reads a draft. The audiences apply once "
+        "it is published."
+    )
+    captured: bool = Field(
+        description="The story is a capture, so it cannot be made public."
+    )
+    public: bool = Field(description="Anyone can read it, signed in or not.")
+    only_you: bool = Field(
+        description="Nobody but the author can read the story or its files "
+        "through it, in the previewed state."
+    )
+    audiences: list[WorldAudienceLegacy]
+    files: list[WorldAudienceFile]
+    derived_text: list[WorldAudienceDerivedText]
+    audience_version: str = Field(
+        description="Digest of the effective audience. Send it back as "
+        "`confirmed_audience` when sharing; a changed audience answers 409."
     )

@@ -80,6 +80,14 @@ class StoryUpdate(BaseModel):
         min_length=1,
         description="Updated legacy associations",
     )
+    confirmed_audience: str | None = Field(
+        None,
+        max_length=128,
+        description="The `audience_version` of the audience preview the author "
+        "confirmed. For a captured story, a visibility or legacy change answers "
+        "409 with a fresh preview when the audience has changed since. Omit to "
+        "skip the check.",
+    )
 
 
 class StoryAuthorInfo(BaseModel):

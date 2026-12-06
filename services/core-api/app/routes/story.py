@@ -23,6 +23,7 @@ from ..schemas.story import (
 from ..services import activity as activity_service
 from ..services import story as story_service
 from ..services.ingestion import index_story_chunks
+from .no_store import private_no_store
 
 router = APIRouter(prefix="/api/stories", tags=["stories"])
 logger = logging.getLogger(__name__)
@@ -179,6 +180,7 @@ async def get_story_stats(
     response_model=list[TopLegacyResponse],
     summary="Get top legacies by story count",
     description="Get legacies the user has written the most stories about.",
+    dependencies=[Depends(private_no_store)],
 )
 async def get_top_legacies(
     request: Request,

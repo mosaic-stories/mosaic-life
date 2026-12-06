@@ -13,6 +13,7 @@ from ..schemas.profile import (
 )
 from ..services import profile as profile_service
 from ..services import profile_queries as profile_query_service
+from .no_store import private_no_store
 
 router = APIRouter(prefix="/api/users", tags=["profiles"])
 
@@ -60,7 +61,11 @@ async def update_visibility_settings(
     )
 
 
-@router.get("/{username}", response_model=ProfileResponse)
+@router.get(
+    "/{username}",
+    response_model=ProfileResponse,
+    dependencies=[Depends(private_no_store)],
+)
 async def get_profile(
     username: str,
     request: Request,

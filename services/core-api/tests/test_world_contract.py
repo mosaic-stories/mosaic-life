@@ -44,6 +44,13 @@ WORLD_OPERATIONS: list[tuple[str, str, str]] = [
     ("getMyState", "GET", "/apps/web/state/me/k"),
     ("putMyState", "PUT", "/apps/web/state/me/k"),
     ("deleteMyState", "DELETE", "/apps/web/state/me/k"),
+    ("createMediaUpload", "POST", "/media/uploads"),
+    ("confirmMediaUpload", "POST", f"/media/{uuid4()}/confirm"),
+    ("getMediaContent", "GET", f"/media/{uuid4()}/content"),
+    ("listStoryAttachments", "GET", f"/stories/{uuid4()}/attachments"),
+    ("getStoryAudience", "GET", f"/stories/{uuid4()}/audience"),
+    ("attachMedia", "PUT", f"/stories/{uuid4()}/attachments/{uuid4()}"),
+    ("detachMedia", "DELETE", f"/stories/{uuid4()}/attachments/{uuid4()}"),
 ]
 
 OPERATION_IDS = [op[0] for op in WORLD_OPERATIONS]

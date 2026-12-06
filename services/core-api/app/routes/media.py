@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..adapters.storage import verify_local_download_url
 from ..auth.middleware import require_auth
 from ..config import get_settings
 from ..database import get_db
@@ -27,8 +28,14 @@ from ..schemas.media import (
 from ..schemas.tag import TagCreate, TagResponse
 from ..services import activity as activity_service
 from ..services import media as media_service
+from .no_store import PRIVATE_NO_STORE, private_no_store
 
-router = APIRouter(prefix="/api/media", tags=["media"])
+# Detail and list responses carry signed download URLs: private, never stored.
+router = APIRouter(
+    prefix="/api/media",
+    tags=["media"],
+    dependencies=[Depends(private_no_store)],
+)
 logger = logging.getLogger(__name__)
 
 
@@ -124,7 +131,8 @@ async def get_media(
 ) -> MediaDetail:
     """Get single media item with download URL.
 
-    User must be a member of at least one legacy the media is associated with.
+    Readable by its owner, members of a legacy whose gallery holds it, and
+    readers of a story its owner attached it to. Others get 404.
     """
     session = require_auth(request)
     result = await media_service.get_media_detail(
@@ -156,18 +164,21 @@ async def get_media_content(
     """Resolve media content URL and redirect to fresh signed object URL.
 
     This endpoint is stable and can be safely embedded in story markdown.
+    Every request, including one that resumes playback or fetches a range,
+    checks current grants: it answers 404 for media the caller may not read
+    and issues no URL. The signed URL expires within 300 seconds.
     """
     session = require_auth(request)
-    media = await media_service.get_media_detail(
+    download_url = await media_service.get_media_content_url(
         db=db,
         user_id=session.user_id,
         media_id=media_id,
     )
     response = RedirectResponse(
-        url=media.download_url,
+        url=download_url,
         status_code=status.HTTP_307_TEMPORARY_REDIRECT,
     )
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = PRIVATE_NO_STORE
     return response
 
 
@@ -418,8 +429,19 @@ async def upload_local_file(
 
 
 @local_router.get("/{path:path}")
-async def serve_local_file(path: str, request: Request) -> FileResponse:
-    """Serve file from local storage (dev only)."""
+async def serve_local_file(
+    path: str,
+    request: Request,
+    expires: int | None = Query(None),
+    signature: str | None = Query(None),
+) -> FileResponse:
+    """Serve file from local storage (dev only).
+
+    Behaves as a presigned S3 URL: only a link issued by
+    ``LocalStorageAdapter.generate_download_url`` (after the issuing request
+    passed the media read rule) and not yet expired is served. Anything else
+    answers 404.
+    """
     try:
         require_auth(request)
     except HTTPException:
@@ -438,7 +460,13 @@ async def serve_local_file(path: str, request: Request) -> FileResponse:
     if not full_path.resolve().is_relative_to(base_path.resolve()):
         raise HTTPException(status_code=400, detail="Invalid path")
 
+    if not verify_local_download_url(
+        settings.session_secret_key, path, expires, signature
+    ):
+        logger.warning("media.local_serve_link_invalid", extra={"path": path})
+        raise HTTPException(status_code=404, detail="File not found")
+
     if not full_path.exists():
         raise HTTPException(status_code=404, detail="File not found")
 
-    return FileResponse(full_path)
+    return FileResponse(full_path, headers={"Cache-Control": PRIVATE_NO_STORE})

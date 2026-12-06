@@ -85,6 +85,7 @@ def _assert_references_resolve(body: dict[str, Any]) -> None:
     assert len(claim_ids) == len(body["claims"])
     referenced_nodes: set[str] = set()
     referenced_users = {s["author_id"] for s in body["stories"]}
+    referenced_users.update(m["owner_id"] for m in body["media"])
     for claim in body["claims"]:
         referenced_nodes.add(claim["subject_node_id"])
         if claim["object_node_id"]:
@@ -204,6 +205,7 @@ class TestFullSnapshot:
 
         body = (await _get(client, test_user, legacy)).json()
         assert body["nodes"] == body["claims"] == body["stories"] == []
+        assert body["media"] == []
         assert body["users"] == []
         assert body["cursor"]
         assert body["legacy"] == {
@@ -278,7 +280,9 @@ class TestFullSnapshot:
         finally:
             event.remove(engine, "before_cursor_execute", _count)
         assert len(view.claims) > 5
-        assert len(statements) == small <= 8
+        # Nine: header, claims, evidence, stories, entities, marks, media,
+        # attachments, users (story-attachments design D6).
+        assert len(statements) == small == 9
 
 
 class TestVisibilityMatrix:
