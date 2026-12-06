@@ -31,6 +31,7 @@ rules:
   tasks:
     - Size each task so its PR stays under 400 LOC
     - Every task ends with its validation step (just validate-backend / validate-frontend, tests, e2e where user-facing)
+    - "Every task carries a routing tag after its number ([opus], [sonnet], [haiku], [main] or [owner]) and every task group header names its dependencies; see Task routing in docs/developer/SPEC-DRIVEN-WORKFLOW.md"
     - "Final task is always end-to-end verification: drive the affected flow in the running compose stack and record what was observed"
   specs:
     - Write requirements as observable behavior (user- or API-visible), not implementation detail

@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-COLLECTIONS = ("nodes", "claims", "stories", "users")
+COLLECTIONS = ("nodes", "claims", "stories", "media", "users")
 
 
 @dataclass
@@ -67,7 +67,9 @@ def view_of(body: dict[str, Any]) -> dict[str, Any]:
 def unresolved_references(state: ClientState) -> list[str]:
     """References the held state cannot resolve (empty when it is consistent)."""
     problems: list[str] = []
-    nodes, stories, users = (state.items[n] for n in ("nodes", "stories", "users"))
+    nodes, stories, media, users = (
+        state.items[n] for n in ("nodes", "stories", "media", "users")
+    )
     for claim in state.items["claims"].values():
         for ref in (claim["subject_node_id"], claim["object_node_id"]):
             if ref and ref not in nodes:
@@ -85,5 +87,16 @@ def unresolved_references(state: ClientState) -> list[str]:
         f"story {s['id']} -> user {s['author_id']}"
         for s in stories.values()
         if s["author_id"] not in users
+    ]
+    problems += [
+        f"story {s['id']} -> media {a['media_id']}"
+        for s in stories.values()
+        for a in s.get("attachments", [])
+        if a["media_id"] not in media
+    ]
+    problems += [
+        f"media {m['id']} -> user {m['owner_id']}"
+        for m in media.values()
+        if m["owner_id"] not in users
     ]
     return problems

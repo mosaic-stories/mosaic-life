@@ -14,8 +14,12 @@ from ..models.favorite import UserFavorite
 from ..models.legacy import Legacy
 from ..models.media import Media
 from ..models.story import Story
+from .media_access import can_read_media, require_media_read
 
 logger = logging.getLogger(__name__)
+
+# Sentinel summary for a favorited media item the user may no longer read.
+_UNREADABLE: dict[str, Any] = {}
 
 # Map entity_type to SQLAlchemy model
 ENTITY_MODEL_MAP: dict[str, type] = {
@@ -50,7 +54,13 @@ async def toggle_favorite(
     entity_type: str,
     entity_id: UUID,
 ) -> dict[str, Any]:
-    """Toggle a favorite on/off. Returns {favorited: bool, favorite_count: int}."""
+    """Toggle a favorite on/off. Returns {favorited: bool, favorite_count: int}.
+
+    Media follows the media read rule: an item the user may not read answers
+    404, as on every other media surface.
+    """
+    if entity_type == "media":
+        await require_media_read(db, entity_id, user_id, surface="favorite")
     entity = await _get_entity(db, entity_type, entity_id)
 
     # Check if already favorited
@@ -176,7 +186,13 @@ async def list_favorites(
     items: list[dict[str, Any]] = []
     orphan_found = False
     for fav in favorites:
-        entity_data = await _get_entity_summary(db, fav.entity_type, fav.entity_id)
+        entity_data = await _get_entity_summary(
+            db, fav.entity_type, fav.entity_id, user_id
+        )
+        if entity_data is _UNREADABLE:
+            # Media the user may no longer read: hide it, but keep the
+            # favorite in case access returns.
+            continue
         if entity_data is not None:
             items.append(
                 {
@@ -207,8 +223,13 @@ async def _get_entity_summary(
     db: AsyncSession,
     entity_type: str,
     entity_id: UUID,
+    user_id: UUID,
 ) -> dict[str, Any] | None:
-    """Load a minimal summary of an entity for the favorites list."""
+    """Load a minimal summary of an entity for the favorites list.
+
+    Returns None for a deleted entity and ``_UNREADABLE`` for media the user
+    may not read.
+    """
     model = ENTITY_MODEL_MAP.get(entity_type)
     if not model:
         return None
@@ -247,6 +268,11 @@ async def _get_entity_summary(
             "favorite_count": entity.favorite_count or 0,
         }
     elif entity_type == "media":
+        allowed, _reason = await can_read_media(
+            db, entity, user_id, surface="favorites"
+        )
+        if not allowed:
+            return _UNREADABLE
         # Include first legacy_id for frontend routing
         legacy_id = None
         if hasattr(entity, "legacy_associations") and entity.legacy_associations:

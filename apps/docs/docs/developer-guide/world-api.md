@@ -46,7 +46,8 @@ All World routes go through one access dependency (`world_access` in `app/routes
 | `viewer` | `role` and `can_review` |
 | `nodes` | `id`, `type`, `name`, `created_at` |
 | `claims` | `id`, `subject_node_id`, `predicate`, `object_node_id` or `object_value`, `qualifier`, `status`, `source`, `evidence`, `confirmed_by`, `my_mark` |
-| `stories` | `id`, `title`, `author_id`, `visibility`, `status`, `created_at` |
+| `stories` | `id`, `title`, `author_id`, `visibility`, `status`, `created_at`, `attachments` (see [Media and attachments](#media-and-attachments)) |
+| `media` | The photos the caller may read that are in this legacy's gallery or attached to a returned story (see [Media and attachments](#media-and-attachments)) |
 | `users` | `id` and `name` for every user the items above refer to |
 | `present` | Delta only: the ids of everything visible now, per collection |
 
@@ -58,7 +59,7 @@ What the caller sees follows the knowledge-read rules, applied to the whole lega
 - An entity is visible when a visible claim names it as subject or object.
 - Members below `advocate` get `confirmed` claims only.
 - `disputed` claims are left out unless the caller passes `include=disputed` and can review (`advocate` and above). For anyone else the parameter is ignored.
-- Story bodies and media are not in the snapshot.
+- Story bodies are not in the snapshot. Media the caller can read is, in `media`; see [Media and attachments](#media-and-attachments).
 
 ### Conditional requests
 
@@ -235,6 +236,185 @@ The read and the writes emit the spans `world.questions.read` and `world.questio
 
 The three operations are in the published contract, each marked `x-experimental`. After changing a question route or schema, run `just world-openapi` then `just world-sdk` and commit both generated files; see [Regenerating](#regenerating). The TypeScript client is `apps/web/src/sdk/world/questions.ts`.
 
+## Media and attachments
+
+A member can upload a photo for a legacy, confirm it, and attach it to one of their own stories. A story then carries its attachments, and the photo is readable through the World API by the people who may read that story. Attaching never adds a photo to the legacy's gallery.
+
+!!! warning "Experimental"
+    All seven operations below are marked `x-experimental` in the contract and can change until it is declared stable. They are in the `world-media` tag.
+
+### Operations
+
+All of them are under `/api/world/v1/legacies/{legacy_id}` and need a session cookie and legacy membership, as for every World route. Writes need role `advocate` or above.
+
+| operationId | Method and path (after `/api/world/v1/legacies/{legacy_id}`) | Who may call | Status codes |
+|---|---|---|---|
+| `createMediaUpload` | `POST /media/uploads` | `advocate` and above | 201 created; 400 type or size not allowed; 403; 422 |
+| `confirmMediaUpload` | `POST /media/{media_id}/confirm` | The uploader only, through the legacy the upload was started for | 200; 400 file missing, oversize or wrong size; 403; 404 no such upload for this member in this legacy; 422 |
+| `getMediaContent` | `GET /media/{media_id}/content` | Anyone who may read the item (see [Who can read media](#who-can-read-media)) | 307 to a signed address; 403 not a member; 404 not readable in this legacy; 422 |
+| `listStoryAttachments` | `GET /stories/{story_id}/attachments` | Any member who may read the story | 200; 403 not a member; 404 story not in this legacy or not readable; 422 |
+| `attachMedia` | `PUT /stories/{story_id}/attachments/{media_id}` | `advocate` and above, for their own story | 200; 403 a story written by someone else; 404 story not in this legacy or another author's draft; 422 bad range, 50 attachments already, unconfirmed or not the caller's media |
+| `detachMedia` | `DELETE /stories/{story_id}/attachments/{media_id}` | `advocate` and above, for their own story | 204; 403 a story written by someone else; 404 no such story or attachment; 422 |
+| `getStoryAudience` | `GET /stories/{story_id}/audience` | The story's author only | 200; 403 not the author; 404 story not in this legacy or another author's draft; 422 a `legacy_ids` preview the caller is not a member of |
+
+All seven answer 401 without a session. A 403 for a non-member or a role below `advocate` comes from the shared access check, as on the other routes.
+
+The media item itself stays where it was when it is detached: it is not deleted, and it stays in any gallery and with its owner.
+
+### Previewing a story's audience
+
+`getStoryAudience` tells the author who could read a story and its files, from the current grants. Without parameters it describes the story as it stands. Two optional query parameters preview a change before it is made:
+
+- `visibility`: `public`, `private` or `personal`, the visibility to preview.
+- `legacy_ids`: repeatable; the legacies to preview sharing with, replacing the story's own. Each must be a legacy the caller belongs to, otherwise the answer is 422.
+
+The response (`WorldStoryAudience`) has these fields:
+
+- `only_you`: true when nobody but the author can read the story or its files through it, in the previewed state.
+- `audiences`: each legacy whose members could read the story, with `legacy_id`, `legacy_name`, `member_count` and `via`. `via` is `story_legacy` when the story is shared with that legacy, or `link` when an active legacy link grants it; a `link` entry also carries `via_legacy_id`, the story's legacy whose link grants access.
+- `files`: each whole file the story opens to its audience, with `media_id`, `filename`, `content_type`, `role`, `in_gallery` and `gallery_audiences` (the legacies whose gallery already holds the file).
+- `derived_text`: text made from a file such as a transcript. It is always empty for now; a later change fills it.
+- `audience_version`: a digest of the effective audience.
+
+A captured story (one with an attachment in the `source` role) can never be made public: the server refuses public visibility with 422. When sharing a captured story, send the `audience_version` from a preview back as the optional `confirmed_audience` token on the story update and Evolve accept routes. If the effective audience differs from the one confirmed, the server answers 409 `audience_changed` with a refreshed preview instead of saving.
+
+### Upload, confirm and attach
+
+Upload is three steps. The file goes straight from the client to storage, not through core-api.
+
+1. **Create the upload.** `createMediaUpload` records a pending item owned by the caller and returns where to send the file. The legacy is recorded as the upload's origin, and only that legacy can confirm it.
+2. **PUT the file.** Send the bytes to `upload_url` with exactly the `upload_headers` returned. Send no session cookie or other credentials: the presigned URL is the authorization, and it stops working at `expires_at`.
+3. **Confirm.** `confirmMediaUpload` checks that the stored file has the declared size and is within the maximum. A file that fails is removed and the request answers 400. A confirmed item is listed to its owner and can be attached. An unconfirmed item is visible only to its owner.
+
+Then attach it to a story the caller wrote in this legacy with `attachMedia`. `role` is `source` or `illustration`. `position` is 0-based and defaults to the end of the story's list. `range` is either a span of milliseconds (`{"start_ms": 0, "end_ms": 12000}`) or one page (`{"page": 3}`). A story holds at most 50 attachments. Attaching the same item again updates its role, position or range.
+
+A worked example, with the shapes from the contract. IDs and URLs are shortened.
+
+Create the upload:
+
+```http
+POST /api/world/v1/legacies/{legacy_id}/media/uploads
+Content-Type: application/json
+
+{"filename": "kitchen.jpg", "content_type": "image/jpeg", "size_bytes": 2481930, "gallery": false}
+```
+
+```json
+HTTP/1.1 201 Created
+
+{
+  "media_id": "3f2c9a1e-6b1d-4c1e-9f7a-2d5e8b0c4a11",
+  "upload_url": "https://<bucket>.s3.<region>.amazonaws.com/...signed...",
+  "upload_headers": {"Content-Type": "image/jpeg"},
+  "expires_at": "2026-12-05T18:30:00Z"
+}
+```
+
+PUT the file. The headers are the ones returned, and the request carries no credentials:
+
+```javascript
+await fetch(upload.upload_url, {
+  method: "PUT",
+  headers: upload.upload_headers,
+  body: file,
+  credentials: "omit",
+});
+```
+
+Confirm it:
+
+```http
+POST /api/world/v1/legacies/{legacy_id}/media/3f2c9a1e-6b1d-4c1e-9f7a-2d5e8b0c4a11/confirm
+```
+
+```json
+HTTP/1.1 200 OK
+
+{
+  "id": "3f2c9a1e-6b1d-4c1e-9f7a-2d5e8b0c4a11",
+  "owner_id": "7d0e...",
+  "content_type": "image/jpeg",
+  "filename": "kitchen.jpg",
+  "size_bytes": 2481930,
+  "caption": null,
+  "date_taken": null,
+  "location": null,
+  "era": null,
+  "in_gallery": false,
+  "content_path": "/api/world/v1/legacies/{legacy_id}/media/3f2c9a1e-6b1d-4c1e-9f7a-2d5e8b0c4a11/content",
+  "created_at": "2026-12-05T18:00:00Z"
+}
+```
+
+Attach it to the caller's story:
+
+```http
+PUT /api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments/3f2c9a1e-6b1d-4c1e-9f7a-2d5e8b0c4a11
+Content-Type: application/json
+
+{"role": "illustration"}
+```
+
+```json
+HTTP/1.1 200 OK
+
+{"media_id": "3f2c9a1e-6b1d-4c1e-9f7a-2d5e8b0c4a11", "role": "illustration", "position": 0, "range": null}
+```
+
+List the story's attachments. Each item carries its `media` with `content_path`:
+
+```json
+{
+  "attachments": [
+    {
+      "media": {"id": "3f2c9a1e-...", "content_path": "/api/world/v1/legacies/{legacy_id}/media/3f2c9a1e-.../content", "...": "as WorldMedia above"},
+      "role": "illustration",
+      "position": 0,
+      "range": null
+    }
+  ]
+}
+```
+
+### Who can read media
+
+A confirmed media item is readable by a signed-in user who is its owner, or a non-pending member of a legacy whose gallery holds it, or a user who may read a story the owner attached it to (drafts included, so an author-only draft shows its photos only to its author). No other relationship grants read access. Attaching never adds a photo to a gallery, so a photo attached only to a `personal` story is visible to no one else. An unconfirmed item is visible only to its owner. An item the caller may not read answers 404, not 403, so its existence is not disclosed. The same decision applies to the content route, the story attachment list, the snapshot and the event stream. Read access does not allow changing a photo's caption, date, place, era, tags or people; that stays with the owner and the gallery's members. Only the owner can delete it.
+
+### Content addresses
+
+`content_path` on a `WorldMedia` is the stable address of the file. It is a path, never a signed URL, so an unchanged item looks the same in every snapshot and its entity tag does not change. To show the file, request `getMediaContent` at that path and follow the redirect:
+
+- The answer is `307` with a `Location` header holding a signed address that is valid for at most five minutes. Follow it at once and do not keep it.
+- Every request is authorized again, including each range request for a video. Withdrawing the caller's last grant denies the next request immediately, even when an old signed address has not yet expired.
+- The response carries `Cache-Control: private, no-store`. Do not cache the redirect, and do not share it.
+
+### Snapshot and sync
+
+Attachments appear on the story summaries in the [snapshot](#the-snapshot): each story's `attachments` lists `{media_id, role, position, range}` for the media the caller can read. The media itself is in the snapshot's `media` collection, with `in_gallery` telling a client whether it is also in the gallery. A media item's owner is in `users`. A story's attachments never name a media item the caller cannot read, and a media item never appears in the response unless some visible story or the gallery names it.
+
+### Change kinds
+
+Gallery writes note these changes for each gallery legacy the item is in. Each has `ref_type` `media`:
+
+| Kind | Noted when |
+|---|---|
+| `media.created` | An item is confirmed into a gallery |
+| `media.updated` | A gallery item's caption, date, place, era, tags or people change, or the item joins a legacy's gallery |
+| `media.removed` | A gallery item is deleted |
+
+`attachMedia` and `detachMedia` note `story.updated` for the story in each of its legacies, and nothing for the media item. The story's summary carries the new attachments, and the media that left the view drops out of `present`. Noting a media change as well would resend an unchanged gallery photo to members who cannot see the story.
+
+### Events
+
+The media kinds become events on `GET /events` (see [Events](#events)):
+
+| Event | `data` | Sent when |
+|---|---|---|
+| `media.created`, `media.updated` | `{"ref": {"type": "media", "id": ...}}` | A media item the member can read was added to or changed in the gallery |
+| `media.removed` | `{"ref": {"type": "media", "id": ...}}` | Only when the member already held the item before it was removed. Otherwise a `sync`, or nothing |
+
+A story attach or detach sends `story.updated` for a story the member can read, as for any story change. Treat these as "sync now", as for every event.
+
 ## Events
 
 `GET /events` answers `text/event-stream`. It tells a member that their view of the legacy changed. It is meant to wake a client, not to carry the data.
@@ -243,6 +423,7 @@ The three operations are in the published contract, each marked `x-experimental`
 |---|---|---|
 | `story.created`, `story.updated` | `{"ref": {"type": "story", "id": ...}}` | A story the member can read appeared or changed |
 | `claim.proposed`, `claim.confirmed`, `claim.disputed` | `{"ref": {"type": "claim", "id": ...}}` | A claim the member can see appeared or changed status |
+| `media.created`, `media.updated`, `media.removed` | `{"ref": {"type": "media", "id": ...}}` | A photo the member can read appeared in the legacy's gallery, changed, or left their view |
 | `state.updated` | `{"ref": {"type": "state", "app": ..., "scope": ..., "key": ...}}` | An app-state document the member can read was written or removed |
 | `sync` | `{}` | The view changed in a way no visible reference describes: something left it, the member's role or membership changed, only a claim detail changed, or there were more than 20 typed events |
 
@@ -335,8 +516,8 @@ await db.commit()
 Signature: `note_change(session, legacy_id, kind, ref_type, ref_id=None, ref_key=None, audience_user_id=None)`.
 
 - Call it next to the write and before the commit. It only notes the change on the session; the commit hook records it. Noting the same change twice in one transaction records it once. It raises `ValueError` for an unknown `ref_type`.
-- `ref_type` is one of `node`, `claim`, `story`, `user`, `legacy`, `member` or `state`. Use `ref_id` for rows with an id, and `ref_key` for references without one (an app-state document uses `"{app_id}:{scope}:{key}"`).
-- `kind` names the change. Existing kinds are `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed`, `claim.disputed`, `claim.updated`, `claim.removed`, `node.created`, `node.updated`, `node.removed`, `legacy.updated`, `user.updated`, `member.changed` and `state.updated`. Only `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed` and `claim.disputed` become typed events. Any other kind that changes a member's view reaches clients as a `sync`, which is correct.
+- `ref_type` is one of `node`, `claim`, `story`, `user`, `legacy`, `member`, `state` or `media`. Use `ref_id` for rows with an id, and `ref_key` for references without one (an app-state document uses `"{app_id}:{scope}:{key}"`).
+- `kind` names the change. Existing kinds are `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed`, `claim.disputed`, `claim.updated`, `claim.removed`, `node.created`, `node.updated`, `node.removed`, `legacy.updated`, `user.updated`, `member.changed`, `state.updated`, `media.created`, `media.updated` and `media.removed`. Only `story.created`, `story.updated`, `claim.proposed`, `claim.confirmed`, `claim.disputed` and the three `media.*` kinds become typed events. Any other kind that changes a member's view reaches clients as a `sync`, which is correct.
 - Set `audience_user_id` only for a change that one member alone may ever see: their private app state, or their own membership (`note_member_changed` in `app/services/legacy.py` does the latter). A row with an audience is never sent to anyone else's stream or delta.
 - Note a change for each legacy it affects. A story can belong to several legacies through `story_legacies`.
 

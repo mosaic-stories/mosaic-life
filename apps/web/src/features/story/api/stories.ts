@@ -87,6 +87,11 @@ export interface UpdateStoryInput {
   content?: string;
   visibility?: 'public' | 'private' | 'personal';
   legacies?: LegacyAssociationInput[];
+  /**
+   * The `audience_version` of the preview the author confirmed. For a captured
+   * story the server answers 409 `audience_changed` if the audience moved since.
+   */
+  confirmed_audience?: string;
 }
 
 export interface StoryResponse {

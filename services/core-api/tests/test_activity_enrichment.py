@@ -111,6 +111,7 @@ class TestEnrichEntities:
         result = await enrich_entities(
             db=db_session,
             items=[("legacy", enrichment_legacy.id)],
+            viewer_id=None,
         )
         entity = result.get(("legacy", enrichment_legacy.id))
         assert entity is not None
@@ -128,6 +129,7 @@ class TestEnrichEntities:
         result = await enrich_entities(
             db=db_session,
             items=[("story", enrichment_story.id)],
+            viewer_id=enrichment_user.id,
         )
         entity = result.get(("story", enrichment_story.id))
         assert entity is not None
@@ -139,10 +141,11 @@ class TestEnrichEntities:
         result = await enrich_entities(
             db=db_session,
             items=[("legacy", uuid4())],
+            viewer_id=None,
         )
         assert len(result) == 0
 
     @pytest.mark.asyncio
     async def test_handles_empty_input(self, db_session: AsyncSession):
-        result = await enrich_entities(db=db_session, items=[])
+        result = await enrich_entities(db=db_session, items=[], viewer_id=None)
         assert result == {}

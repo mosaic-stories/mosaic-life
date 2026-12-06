@@ -41,6 +41,8 @@ from .story_access import (
     require_story_write_access,
     visible_stories_criteria,
 )
+from . import capture_rules
+from . import story_audience
 from .knowledge import remove_story_knowledge
 from .world_changes import note_change, note_story_fanout
 from .story_version import create_version as create_story_version
@@ -412,6 +414,11 @@ async def create_story(
     )
     if source_response is not None:
         story.source_story_id = source_response.story_id
+    # A capture is never created public. Nothing is attached yet, so today this
+    # only refuses once page-to-story records capture provenance at creation.
+    await capture_rules.ensure_story_visibility_allowed(
+        db, story, data.visibility, surface="story_create"
+    )
     db.add(story)
     await db.flush()  # Get story.id without committing
 
@@ -846,7 +853,7 @@ async def get_top_legacies(
     Returns legacy_id, legacy_name, profile_image_url, and story_count,
     ordered by story_count descending.
     """
-    from ..services.legacy import get_profile_image_url
+    from ..services.legacy import get_profile_image_url, viewable_legacy_ids
 
     # Count stories per legacy for this author
     result = await db.execute(
@@ -873,6 +880,9 @@ async def get_top_legacies(
         .where(Legacy.id.in_(legacy_ids))
     )
     legacies_by_id = {leg.id: leg for leg in legacy_result.scalars().all()}
+    # The author may have left a legacy, or it may have turned private: its
+    # artwork follows the legacy's current audience.
+    with_artwork = await viewable_legacy_ids(db, legacy_ids, user_id)
 
     items: list[TopLegacyItem] = []
     for legacy_id, story_count in rows:
@@ -882,7 +892,11 @@ async def get_top_legacies(
                 TopLegacyItem(
                     legacy_id=legacy.id,
                     legacy_name=legacy.name,
-                    profile_image_url=get_profile_image_url(legacy),
+                    profile_image_url=(
+                        get_profile_image_url(legacy)
+                        if legacy.id in with_artwork
+                        else None
+                    ),
                     story_count=story_count,
                 )
             )
@@ -1310,6 +1324,28 @@ async def update_story(
         db=db, story_id=story_id, user_id=user_id, action="update"
     )
 
+    # Refusals come before anything changes, so a refused write keeps the
+    # prior audience and notes nothing: contributor access to every new
+    # legacy, the public-placement rule for captures, and the confirmed
+    # audience of a captured story (story-attachments design D1).
+    requested_legacy_ids = (
+        [leg.legacy_id for leg in data.legacies] if data.legacies is not None else None
+    )
+    if requested_legacy_ids is not None:
+        await _ensure_contributor_access(db, user_id, requested_legacy_ids)
+    await capture_rules.ensure_story_visibility_allowed(
+        db, story, data.visibility, surface="story_update"
+    )
+    if data.visibility is not None or requested_legacy_ids is not None:
+        await story_audience.require_confirmed_audience(
+            db,
+            story,
+            data.confirmed_audience,
+            visibility=data.visibility,
+            legacy_ids=requested_legacy_ids,
+            surface="story_update",
+        )
+
     now = datetime.now(timezone.utc)
     settings = get_settings()
 
@@ -1388,10 +1424,7 @@ async def update_story(
 
     # Update legacy associations if provided
     if data.legacies is not None:
-        # Verify user can contribute to every new legacy
-        legacy_ids = [leg.legacy_id for leg in data.legacies]
-        await _ensure_contributor_access(db, user_id, legacy_ids)
-
+        # Contributor access to every new legacy was checked above.
         # Reconcile associations in place: keep rows for legacies that stay
         # (role and position may change), drop the others, add the new ones.
         existing = {assoc.legacy_id: assoc for assoc in story.legacy_associations}

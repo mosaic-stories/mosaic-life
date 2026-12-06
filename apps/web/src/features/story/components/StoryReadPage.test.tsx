@@ -84,6 +84,9 @@ vi.mock('@/features/legacy/components/LegacyMultiSelect', () => ({
 vi.mock('@/features/story-responses/components/ReactionsRow', () => ({
   default: () => createElement('div', { 'data-testid': 'reactions-row' }),
 }));
+vi.mock('@/features/attachments/components/AttachedPhotos', () => ({
+  default: () => createElement('div', { 'data-testid': 'attached-photos' }),
+}));
 vi.mock('@/features/story-responses/components/ResponsesSection', () => ({
   default: () => createElement('div', { 'data-testid': 'responses-section' }),
 }));

@@ -5,7 +5,18 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
-import { mswPath, worldPaths } from '@/sdk/world/testing';
+import {
+  mswPath,
+  worldAudienceFileFixture,
+  worldStoryAudienceFixture,
+  worldAttachmentFixture,
+  worldAttachmentWithMediaFixture,
+  worldMediaFixture,
+  worldMediaUploadFixture,
+  worldPaths,
+} from '@/sdk/world/testing';
+import type { WorldAttachmentWithMedia, WorldStoryAudience } from '@/sdk/world';
+import { ApiError } from '@/lib/api/client';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -23,15 +34,23 @@ vi.mock('react-router-dom', async () => {
 
 vi.mock('@/components/seo', () => ({ SEOHead: () => null }));
 
-const mockExistingStory = {
+interface MockStory {
+  id: string;
+  title: string;
+  content: string;
+  visibility: 'public' | 'private' | 'personal';
+  status: 'draft' | 'published';
+}
+
+const mockExistingStory: MockStory = {
   id: 'story-1',
   title: 'Existing title',
   content: 'Existing content',
-  visibility: 'private' as const,
-  status: 'published' as const,
+  visibility: 'private',
+  status: 'published',
 };
 
-let storyQueryResult: { data: typeof mockExistingStory | undefined; isLoading: boolean } = {
+let storyQueryResult: { data: MockStory | undefined; isLoading: boolean } = {
   data: undefined,
   isLoading: false,
 };
@@ -64,6 +83,17 @@ function renderEditPage(
         <StoryEditPage legacyId="legacy-1" storyId={options.storyId} />
       </MemoryRouter>
     </QueryClientProvider>,
+  );
+}
+
+/**
+ * The close-session requests among a stubbed fetch's calls. The page's
+ * attachments query also reads through `fetch`, so a bare call count would
+ * include it.
+ */
+function closeCalls(fetchMock: ReturnType<typeof vi.fn>): unknown[][] {
+  return fetchMock.mock.calls.filter(
+    (call) => typeof call[0] === 'string' && call[0].includes('/edit-session/close'),
   );
 }
 
@@ -329,7 +359,7 @@ describe('StoryEditPage', () => {
 
       unmount();
 
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(closeCalls(fetchMock)).toHaveLength(1);
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/stories/story-1/edit-session/close',
         expect.objectContaining({
@@ -358,7 +388,7 @@ describe('StoryEditPage', () => {
 
       unmount();
 
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(closeCalls(fetchMock)).toHaveLength(0);
     });
 
     it('does not change the save indicator or throw/reject when the close request fails', async () => {
@@ -376,7 +406,7 @@ describe('StoryEditPage', () => {
       // Fired via pagehide rather than unmount so the component (and its
       // save indicator) is still on screen to assert against afterward.
       expect(() => window.dispatchEvent(new Event('pagehide'))).not.toThrow();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(closeCalls(fetchMock)).toHaveLength(1);
 
       // Flush microtasks so the rejected fetch promise's .catch(() => {})
       // has run; if that handler were missing this would surface as an
@@ -399,7 +429,7 @@ describe('StoryEditPage', () => {
 
       window.dispatchEvent(new Event('pagehide'));
 
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(closeCalls(fetchMock)).toHaveLength(1);
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/stories/story-1/edit-session/close',
         expect.objectContaining({
@@ -427,8 +457,412 @@ describe('StoryEditPage', () => {
       Object.defineProperty(persistedPageHide, 'persisted', { value: true });
       window.dispatchEvent(persistedPageHide);
 
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(closeCalls(fetchMock)).toHaveLength(0);
+    });
+  });
+  describe('attached photos', () => {
+    const UPLOADS = mswPath(worldPaths.mediaUploads);
+    const CONFIRM = mswPath(worldPaths.mediaConfirm);
+    const ATTACHMENTS = mswPath(worldPaths.storyAttachments);
+    const ATTACHMENT = mswPath(worldPaths.storyAttachment);
+    const STORAGE = 'https://uploads.example.test/*';
+
+    interface Served {
+      order: string[];
+      attached: { storyId: string; mediaId: string }[];
+      detached: string[];
+      list: WorldAttachmentWithMedia[];
+    }
+
+    /** Serves the whole photo path, with a list that follows the writes. */
+    function servePhotos(options: { failPut?: () => boolean; list?: WorldAttachmentWithMedia[] } = {}) {
+      const served: Served = { order: [], attached: [], detached: [], list: options.list ?? [] };
+      let n = 0;
+      server.use(
+        http.get(ATTACHMENTS, () => HttpResponse.json({ attachments: served.list })),
+        http.post(UPLOADS, () => {
+          served.order.push('create');
+          const id = `m${(n += 1)}`;
+          return HttpResponse.json(
+            worldMediaUploadFixture({ media_id: id, upload_url: `https://uploads.example.test/${id}` }),
+            { status: 201 },
+          );
+        }),
+        http.put(STORAGE, () => {
+          served.order.push('put');
+          return new HttpResponse(null, { status: options.failPut?.() ? 500 : 200 });
+        }),
+        http.post(CONFIRM, ({ params }) => {
+          served.order.push('confirm');
+          return HttpResponse.json(worldMediaFixture({ id: String(params.media_id) }));
+        }),
+        http.put(ATTACHMENT, ({ params }) => {
+          served.order.push('attach');
+          const mediaId = String(params.media_id);
+          served.attached.push({ storyId: String(params.story_id), mediaId });
+          served.list = [
+            ...served.list,
+            worldAttachmentWithMediaFixture({
+              media: worldMediaFixture({ id: mediaId, filename: `${mediaId}.jpg` }),
+              position: served.list.length,
+            }),
+          ];
+          return HttpResponse.json(worldAttachmentFixture({ media_id: mediaId }));
+        }),
+        http.delete(ATTACHMENT, ({ params }) => {
+          const mediaId = String(params.media_id);
+          served.detached.push(mediaId);
+          served.list = served.list.filter((a) => a.media.id !== mediaId);
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      return served;
+    }
+
+    function photo(name = 'porch.jpg') {
+      return new File([new Uint8Array(8)], name, { type: 'image/jpeg' });
+    }
+
+    function fileInput() {
+      return screen.getByTestId('attachment-file-input');
+    }
+
+    it('creates the draft first when a photo is added before any typing, then attaches to it', async () => {
+      const user = userEvent.setup();
+      const served = servePhotos();
+      renderEditPage();
+      expect(mocks.createStory).not.toHaveBeenCalled();
+
+      await user.upload(fileInput(), photo());
+
+      await waitFor(() => expect(served.attached).toHaveLength(1));
+      expect(mocks.createStory).toHaveBeenCalledTimes(1);
+      expect(mocks.createStory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'draft',
+          legacies: [{ legacy_id: 'legacy-1', role: 'primary', position: 0 }],
+        }),
+      );
+      expect(served.attached[0]?.storyId).toBe('new-story-id');
+      // The route changes once the photo has gone up, not before.
+      await waitFor(() =>
+        expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-1/story/new-story-id/edit', {
+          replace: true,
+        }),
+      );
+      expect(mocks.navigate).toHaveBeenCalledTimes(1);
+      expect(await screen.findByRole('img')).toHaveAttribute(
+        'src',
+        expect.stringContaining('/content'),
+      );
+    });
+
+    it('does not create two drafts when the member types while a photo is being added', async () => {
+      const user = userEvent.setup();
+      let release: () => void = () => undefined;
+      mocks.createStory.mockImplementation(
+        () => new Promise((resolve) => (release = () => resolve({ id: 'new-story-id' }))),
+      );
+      const served = servePhotos();
+      renderEditPage();
+
+      await user.upload(fileInput(), photo());
+      await user.type(screen.getByLabelText(/story title/i), 'A');
+      await waitFor(() => expect(mocks.createStory).toHaveBeenCalledTimes(1));
+      release();
+
+      await waitFor(() => expect(served.attached).toHaveLength(1));
+      expect(mocks.createStory).toHaveBeenCalledTimes(1);
+      expect(served.attached[0]?.storyId).toBe('new-story-id');
+    });
+
+    it('shows attached photos with a remove control, and removing one takes it off', async () => {
+      const user = userEvent.setup();
+      storyQueryResult = { data: mockExistingStory, isLoading: false };
+      const served = servePhotos({
+        list: [
+          worldAttachmentWithMediaFixture({
+            media: worldMediaFixture({ id: 'a', filename: 'porch.jpg' }),
+            position: 0,
+          }),
+          worldAttachmentWithMediaFixture({
+            media: worldMediaFixture({ id: 'b', filename: 'lake.jpg' }),
+            position: 1,
+          }),
+        ],
+      });
+      renderEditPage({ storyId: 'story-1' });
+
+      const porch = await screen.findByRole('img', { name: 'porch.jpg' });
+      expect(porch).toHaveAttribute('src', worldMediaFixture({ id: 'a' }).content_path);
+      expect(screen.getAllByRole('img')).toHaveLength(2);
+
+      await user.click(screen.getByRole('button', { name: /remove photo lake\.jpg/i }));
+
+      await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(1));
+      expect(served.detached).toEqual(['b']);
+      expect(screen.getByRole('img', { name: 'porch.jpg' })).toBeInTheDocument();
+    });
+
+    it('says so quietly when a photo fails, leaves the text alone, and retries', async () => {
+      const user = userEvent.setup();
+      storyQueryResult = { data: mockExistingStory, isLoading: false };
+      let fail = true;
+      const served = servePhotos({ failPut: () => fail });
+      renderEditPage({ storyId: 'story-1' });
+
+      const title = screen.getByLabelText(/story title/i);
+      await user.type(title, ' kept');
+      const typed = (title as HTMLInputElement).value;
+      expect(typed).toBe('Existing title kept');
+
+      await user.upload(fileInput(), photo('porch.jpg'));
+
+      const line = await screen.findByText(/couldn.t add this photo/i);
+      expect(line.closest('[role="status"]')).not.toBeNull();
+      expect(screen.getByLabelText(/story title/i)).toHaveValue(typed);
+      expect(mocks.createStory).not.toHaveBeenCalled();
+      expect(served.attached).toHaveLength(0);
+
+      fail = false;
+      await user.click(screen.getByRole('button', { name: /try again/i }));
+
+      await waitFor(() => expect(served.attached).toHaveLength(1));
+      await waitFor(() =>
+        expect(screen.queryByText(/couldn.t add this photo/i)).not.toBeInTheDocument(),
+      );
+      expect(screen.getByLabelText(/story title/i)).toHaveValue(typed);
+    });
+
+    it('keeps the new-story page in place while a photo is failing, so the line is not lost', async () => {
+      const user = userEvent.setup();
+      servePhotos({ failPut: () => true });
+      renderEditPage();
+
+      await user.upload(fileInput(), photo());
+
+      await screen.findByText(/couldn.t add this photo/i);
+      expect(mocks.createStory).toHaveBeenCalledTimes(1);
+      expect(mocks.navigate).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole('button', { name: /skip/i }));
+      await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+    });
+
+    it('lays out for a 390px screen: wrapping tiles and 44px touch targets', async () => {
+      const user = userEvent.setup();
+      storyQueryResult = { data: mockExistingStory, isLoading: false };
+      servePhotos({
+        failPut: () => true,
+        list: [
+          worldAttachmentWithMediaFixture({
+            media: worldMediaFixture({ id: 'a', filename: 'porch.jpg' }),
+          }),
+        ],
+      });
+      renderEditPage({ storyId: 'story-1' });
+
+      const list = await screen.findByTestId('attachment-list');
+      expect(list.className).toMatch(/\bflex-wrap\b/);
+      expect(screen.getByTestId('attachment-strip').className).toMatch(/\bmin-w-0\b/);
+      const add = screen.getByRole('button', { name: /add photos/i });
+      expect(add.className).toMatch(/\bmin-h-11\b/);
+      expect(screen.getByRole('button', { name: /remove photo porch\.jpg/i }).className).toMatch(
+        /\bsize-11\b/,
+      );
+
+      await user.upload(fileInput(), photo('bad.jpg'));
+      const retry = await screen.findByRole('button', { name: /try again/i });
+      expect(retry.className).toMatch(/\bmin-h-11\b/);
+      expect(screen.getByRole('button', { name: /skip/i }).className).toMatch(/\bmin-h-11\b/);
+    });
+  });
+
+  describe('who can see this', () => {
+    const AUDIENCE = mswPath(worldPaths.storyAudience);
+    const personalDraft: MockStory = {
+      ...mockExistingStory,
+      visibility: 'personal',
+      status: 'draft',
+    };
+    const KAREN = '66666666-6666-4666-8666-666666666666';
+    const PAT = '77777777-7777-4777-8777-777777777777';
+
+    /** Serves the preview: `byVisibility` decides the answer for what was asked. */
+    function serveAudience(byVisibility: (visibility: string) => WorldStoryAudience) {
+      const asked: string[] = [];
+      server.use(
+        http.get(AUDIENCE, ({ request }) => {
+          const visibility = new URL(request.url).searchParams.get('visibility') ?? 'current';
+          asked.push(visibility);
+          return HttpResponse.json(byVisibility(visibility));
+        }),
+      );
+      return asked;
+    }
+
+    const shared = (overrides: Partial<WorldStoryAudience> = {}) =>
+      worldStoryAudienceFixture({
+        visibility: 'private',
+        only_you: true,
+        audiences: [
+          { legacy_id: KAREN, legacy_name: 'Karen Ellis', via: 'story_legacy', member_count: 4 },
+        ],
+        files: [worldAudienceFileFixture({ filename: 'porch.jpg' })],
+        ...overrides,
+      });
+
+    it('says only you can see a private draft, and shows nothing for a story that does not exist yet', async () => {
+      storyQueryResult = { data: personalDraft, isLoading: false };
+      serveAudience(() => worldStoryAudienceFixture({ visibility: 'personal' }));
+      renderEditPage({ storyId: 'story-1' });
+
+      expect(await screen.findByText('Only you can see this')).toBeInTheDocument();
+    });
+
+    it('does not show the panel before the story has an id', () => {
+      renderEditPage();
+      expect(screen.queryByTestId('audience-panel')).not.toBeInTheDocument();
+    });
+
+    it('identifies a photo already in a gallery, even on a personal story', async () => {
+      storyQueryResult = { data: personalDraft, isLoading: false };
+      serveAudience(() =>
+        worldStoryAudienceFixture({
+          visibility: 'personal',
+          files: [
+            worldAudienceFileFixture({
+              filename: 'porch.jpg',
+              in_gallery: true,
+              gallery_audiences: [{ legacy_id: KAREN, legacy_name: 'Karen Ellis' }],
+            }),
+          ],
+        }),
+      );
+      renderEditPage({ storyId: 'story-1' });
+
+      expect(await screen.findByTestId('gallery-audiences')).toHaveTextContent(
+        'This photo is already in Karen Ellis’s gallery, so its members can see it.',
+      );
+    });
+
+    it('previews the named audiences and whole files for the visibility chosen, before saving', async () => {
+      const user = userEvent.setup();
+      storyQueryResult = { data: personalDraft, isLoading: false };
+      const asked = serveAudience((visibility) =>
+        visibility === 'private'
+          ? shared()
+          : worldStoryAudienceFixture({ visibility: 'personal' }),
+      );
+      renderEditPage({ storyId: 'story-1' });
+      await screen.findByText('Only you can see this');
+      expect(screen.queryByTestId('audience-summary')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Members Only' }));
+
+      const who = await screen.findByRole('list', { name: 'Who can see this story' });
+      expect(who).toHaveTextContent('Karen Ellis · 4 members');
+      expect(screen.getByRole('list', { name: 'Files they could open' })).toHaveTextContent(
+        'porch.jpg (illustration)',
+      );
+      expect(asked).toContain('private');
+      // Looking is not saving.
+      expect(mocks.updateStory).not.toHaveBeenCalled();
+    });
+
+    it('does not offer public on a captured story and explains why', async () => {
+      storyQueryResult = { data: personalDraft, isLoading: false };
+      serveAudience(() => worldStoryAudienceFixture({ visibility: 'personal', captured: true }));
+      renderEditPage({ storyId: 'story-1' });
+
+      const publicPill = screen.getByRole('button', { name: 'Public' });
+      await waitFor(() => expect(publicPill).toBeDisabled());
+      expect(publicPill).toHaveAccessibleDescription(/not made public/i);
+      expect(screen.getByRole('button', { name: 'Members Only' })).toBeEnabled();
+    });
+
+    it('sends the previewed version with a captured story visibility change, and asks again on a 409', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ delay: null });
+      storyQueryResult = { data: personalDraft, isLoading: false };
+      serveAudience((visibility) =>
+        visibility === 'private'
+          ? shared({ captured: true, audience_version: 'v1' })
+          : worldStoryAudienceFixture({ visibility: 'personal', captured: true }),
+      );
+      const refreshed = shared({
+        captured: true,
+        audience_version: 'v2',
+        audiences: [
+          { legacy_id: KAREN, legacy_name: 'Karen Ellis', via: 'story_legacy', member_count: 4 },
+          { legacy_id: PAT, legacy_name: 'Pat Doyle', via: 'link', via_legacy_id: KAREN, member_count: 2 },
+        ],
+      });
+      mocks.updateStory.mockRejectedValueOnce(
+        new ApiError(409, 'API Error: 409', {
+          detail: { code: 'audience_changed', message: 'Who can see this changed.', audience: refreshed },
+        }),
+      );
+      renderEditPage({ storyId: 'story-1' });
+      await screen.findByText('Only you can see this');
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Public' })).toBeDisabled());
+
+      await user.click(screen.getByRole('button', { name: 'Members Only' }));
+      await screen.findByRole('list', { name: 'Who can see this story' });
+      await vi.advanceTimersByTimeAsync(1500);
+
+      // First save carries the version the author was shown, and is refused.
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1));
+      expect(mocks.updateStory.mock.calls[0]?.[0]).toMatchObject({
+        storyId: 'story-1',
+        data: { visibility: 'private', confirmed_audience: 'v1' },
+      });
+      const notice = await screen.findByRole('alert');
+      expect(notice).toHaveTextContent('The audience changed. Please look again before sharing.');
+      expect(screen.getByRole('list', { name: 'Who can see this story' })).toHaveTextContent(
+        'Pat Doyle',
+      );
+      // Nothing saved silently: still one call, and no "Saved".
+      expect(mocks.updateStory).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(2));
+      expect(mocks.updateStory.mock.calls[1]?.[0]).toMatchObject({
+        data: { visibility: 'private', confirmed_audience: 'v2' },
+      });
+      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    });
+
+    it('sends no confirmation for an ordinary story', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ delay: null });
+      storyQueryResult = { data: personalDraft, isLoading: false };
+      serveAudience((visibility) =>
+        visibility === 'private' ? shared() : worldStoryAudienceFixture({ visibility: 'personal' }),
+      );
+      renderEditPage({ storyId: 'story-1' });
+      await screen.findByText('Only you can see this');
+
+      await user.click(screen.getByRole('button', { name: 'Members Only' }));
+      await vi.advanceTimersByTimeAsync(1500);
+
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1));
+      const sent = mocks.updateStory.mock.calls[0]?.[0] as { data: Record<string, unknown> };
+      expect(sent.data.visibility).toBe('private');
+      expect(sent.data).not.toHaveProperty('confirmed_audience');
+    });
+
+    it('lays out for 390px: wrapping pills with 44px touch targets', async () => {
+      storyQueryResult = { data: personalDraft, isLoading: false };
+      serveAudience(() => worldStoryAudienceFixture({ visibility: 'personal' }));
+      renderEditPage({ storyId: 'story-1' });
+
+      for (const name of ['Members Only', 'Public', 'Personal']) {
+        expect(screen.getByRole('button', { name }).className).toMatch(/\bmin-h-11\b/);
+      }
+      expect((await screen.findByTestId('audience-panel')).className).toMatch(/\bmin-w-0\b/);
     });
   });
 });
-

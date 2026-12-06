@@ -21,6 +21,7 @@ from .legacy_access_request import LegacyAccessRequest
 from .legacy_link import LegacyLink, LegacyLinkShare
 from .memory import ConversationChunk, LegacyFact
 from .media import Media
+from .media_storage_cleanup import MediaStorageCleanup
 from .tag import Tag
 from .notification import Notification
 from .person import Person
@@ -28,6 +29,7 @@ from .profile_settings import ProfileSettings
 from .question_response import QuestionResponse
 from .relationship import Relationship
 from .story import Story
+from .story_attachment import StoryAttachment
 from .story_context import ContextFact, StoryContext
 from .story_evolution import StoryEvolutionSession
 from .story_reaction import StoryReaction
@@ -64,6 +66,7 @@ __all__ = [
     "Media",
     "MediaLegacy",
     "MediaPerson",
+    "MediaStorageCleanup",
     "MediaTag",
     "Notification",
     "Person",
@@ -71,6 +74,7 @@ __all__ = [
     "QuestionResponse",
     "Relationship",
     "Story",
+    "StoryAttachment",
     "StoryChunk",
     "StoryContext",
     "StoryEvolutionSession",

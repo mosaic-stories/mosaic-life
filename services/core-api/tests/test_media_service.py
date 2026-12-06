@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import pytest
+from prometheus_client import REGISTRY
 from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -17,6 +18,9 @@ from app.models.user import User
 from app.schemas.associations import LegacyAssociationCreate
 from app.schemas.media import UploadUrlRequest
 from app.services import media as media_service
+
+# Gallery writes must note a world change (see tests/world_tripwire.py).
+pytestmark = pytest.mark.usefixtures("media_tripwire")
 
 
 class TestValidateUploadRequest:
@@ -125,9 +129,9 @@ class TestLocalStorageAdapter:
             adapter.generate_upload_url("users/test/file.jpg", "image/jpeg")
             == "/media/users/test/file.jpg"
         )
-        assert (
-            adapter.generate_download_url("users/test/file.jpg")
-            == "/media/users/test/file.jpg"
+        # Download links are signed and expire (see test_media_delivery.py).
+        assert adapter.generate_download_url("users/test/file.jpg").startswith(
+            "/media/users/test/file.jpg?expires="
         )
 
 
@@ -346,6 +350,18 @@ class TestClearLegacyImages:
         assert refreshed_legacy.background_image_id is None
 
 
+def _rejected(reason: str) -> float:
+    """Current value of core_api_media_confirm_rejected_total for a reason."""
+    value = REGISTRY.get_sample_value(
+        "core_api_media_confirm_rejected_total", {"reason": reason}
+    )
+    return value or 0.0
+
+
+def _rejected_total() -> float:
+    return sum(_rejected(r) for r in ("oversize", "size_mismatch", "missing"))
+
+
 class TestConfirmUpload:
     """Tests for confirm_upload's storage-verified size enforcement (12c).
 
@@ -364,6 +380,7 @@ class TestConfirmUpload:
     ):
         """An object larger than the max upload size is rejected and purged."""
         deleted_paths: list[str] = []
+        before = _rejected("oversize")
 
         class DummyStorage:
             def file_exists(self, path: str) -> bool:
@@ -389,6 +406,7 @@ class TestConfirmUpload:
         assert exc.value.status_code == 400
         assert "exceeds maximum" in exc.value.detail
         assert deleted_paths == [test_media.storage_path]
+        assert _rejected("oversize") == before + 1
 
         # The record must not be left confirmed with the bad size.
         media_result = await db_session.execute(
@@ -407,6 +425,7 @@ class TestConfirmUpload:
     ):
         """A file_exists() True but get_file_size() None race is treated as invalid."""
         deleted_paths: list[str] = []
+        before = _rejected("missing")
 
         class DummyStorage:
             def file_exists(self, path: str) -> bool:
@@ -433,6 +452,39 @@ class TestConfirmUpload:
         assert "could not be verified" in exc.value.detail
         assert "exceeds maximum" not in exc.value.detail
         assert deleted_paths == [test_media.storage_path]
+        assert _rejected("missing") == before + 1
+
+    @pytest.mark.asyncio
+    async def test_absent_object_rejected_and_counted(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_media: Media,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """An object that was never uploaded is rejected and counted as missing."""
+        test_media.confirmed_at = None
+        await db_session.commit()
+        before = _rejected("missing")
+
+        class DummyStorage:
+            def file_exists(self, path: str) -> bool:
+                return False
+
+        monkeypatch.setattr(
+            media_service, "get_storage_adapter", lambda: DummyStorage()
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            await media_service.confirm_upload(
+                db=db_session, user_id=test_user.id, media_id=test_media.id
+            )
+
+        assert exc.value.status_code == 400
+        assert "not found in storage" in exc.value.detail
+        assert _rejected("missing") == before + 1
+        await db_session.refresh(test_media)
+        assert test_media.confirmed_at is None
 
     @pytest.mark.asyncio
     async def test_in_limit_upload_persists_storage_verified_size(
@@ -442,9 +494,10 @@ class TestConfirmUpload:
         test_media: Media,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        """A within-limit confirm succeeds and persists the *actual* size,
-        not the client-declared size_bytes from the upload-url request."""
-        actual_size = 2048  # differs from test_media fixture's declared 1024
+        """A within-limit, matching-size confirm succeeds, persists the size read
+        from storage and sets confirmed_at once."""
+        actual_size = 1024  # equals test_media fixture's declared size
+        rejected_before = _rejected_total()
 
         class DummyStorage:
             def file_exists(self, path: str) -> bool:
@@ -475,3 +528,91 @@ class TestConfirmUpload:
         )
         media = media_result.scalar_one()
         assert media.size_bytes == actual_size
+        assert media.confirmed_at is not None
+        assert _rejected_total() == rejected_before
+
+    @pytest.mark.asyncio
+    async def test_size_mismatch_rejected_deleted_and_not_confirmed(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_media: Media,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        """An in-limit object whose size differs from the declared size is
+        rejected, deleted, counted and logged without file name or caption."""
+        deleted_paths: list[str] = []
+        test_media.confirmed_at = None
+        await db_session.commit()
+        before = _rejected("size_mismatch")
+
+        class DummyStorage:
+            def file_exists(self, path: str) -> bool:
+                return True
+
+            def get_file_size(self, path: str) -> int | None:
+                return 2048  # declared 1024, under the 10 MB maximum
+
+            def delete_file(self, path: str) -> None:
+                deleted_paths.append(path)
+
+        monkeypatch.setattr(
+            media_service, "get_storage_adapter", lambda: DummyStorage()
+        )
+
+        with caplog.at_level("WARNING", logger=media_service.logger.name):
+            with pytest.raises(HTTPException) as exc:
+                await media_service.confirm_upload(
+                    db=db_session,
+                    user_id=test_user.id,
+                    media_id=test_media.id,
+                )
+
+        assert exc.value.status_code == 400
+        assert "does not match" in exc.value.detail
+        assert deleted_paths == [test_media.storage_path]
+        assert _rejected("size_mismatch") == before + 1
+
+        record = next(
+            r for r in caplog.records if r.getMessage() == "media.upload_size_mismatch"
+        )
+        assert test_media.filename not in repr(record.__dict__)
+
+        media = (
+            await db_session.execute(select(Media).where(Media.id == test_media.id))
+        ).scalar_one()
+        assert media.confirmed_at is None
+        assert media.size_bytes == 1024
+
+    @pytest.mark.asyncio
+    async def test_confirm_keeps_first_confirmation_time(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_media: Media,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Confirming again does not move confirmed_at."""
+        first = test_media.confirmed_at
+        assert first is not None
+
+        class DummyStorage:
+            def file_exists(self, path: str) -> bool:
+                return True
+
+            def get_file_size(self, path: str) -> int | None:
+                return 1024
+
+            def delete_file(self, path: str) -> None:
+                raise AssertionError("delete_file should not be called")
+
+        monkeypatch.setattr(
+            media_service, "get_storage_adapter", lambda: DummyStorage()
+        )
+
+        await media_service.confirm_upload(
+            db=db_session, user_id=test_user.id, media_id=test_media.id
+        )
+        await db_session.refresh(test_media)
+        assert test_media.confirmed_at == first

@@ -14,6 +14,7 @@ from ..schemas.invitation import (
     InvitationResponse,
 )
 from ..services import invitation as invitation_service
+from .no_store import private_no_store
 
 router = APIRouter(tags=["invitations"])
 
@@ -102,6 +103,7 @@ token_router = APIRouter(prefix="/api/invitations")
     "/{token}",
     response_model=InvitationPreview,
     summary="Get invitation preview",
+    dependencies=[Depends(private_no_store)],
 )
 async def get_invitation_preview(
     token: str,

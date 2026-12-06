@@ -109,7 +109,7 @@ The card SHALL list at most three legacies at first, those with the most recentl
 
 #### Scenario: Rest of the page does not wait
 - **WHEN** a member opens Overview
-- **THEN** the greeting, story prompt, legacies and recent stories appear without waiting for the card
+- **THEN** the greeting, question card, legacies and recent stories appear without waiting for the card
 
 #### Scenario: Member of very many legacies
 - **WHEN** a member can review in more than 24 legacies

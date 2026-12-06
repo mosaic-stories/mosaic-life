@@ -14,9 +14,13 @@ knowledge read rules, applied to the whole legacy at once:
   point at it; ``legacy.subject_node_id`` is set only then;
 * stories are every story the caller can read that belongs to this legacy, and
   evidence lists name only those stories;
-* users are everyone any returned item refers to.
+* media (``story-attachments`` design D6) are the items the caller may read
+  (``readable_media_filters``) that are in this legacy's gallery or attached to
+  a returned story; a story lists only attachments whose media is returned, so
+  an attachment appears only on a readable story and only to readable media;
+* users are everyone any returned item refers to, media owners included.
 
-``compute_world_view`` is a fixed number of queries (seven) however large the
+``compute_world_view`` is a fixed number of queries (nine) however large the
 legacy is, and returns collections in a deterministic order. Later groups build
 on it: the entity tag digests the view, and sync filters a freshly computed view
 to the items named in the change log.
@@ -30,11 +34,11 @@ import logging
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from opentelemetry import trace
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -46,7 +50,9 @@ from ..models.knowledge_graph import (
     KgNode,
 )
 from ..models.legacy import Legacy
+from ..models.media import Media
 from ..models.story import Story
+from ..models.story_attachment import StoryAttachment
 from ..models.user import User
 from ..models.world import WorldChange, WorldHead
 from ..observability.metrics import WORLD_SNAPSHOT_BYTES, WORLD_SNAPSHOT_DURATION
@@ -58,13 +64,16 @@ from ..schemas.knowledge import (
     NodeType,
 )
 from ..schemas.world import (
+    AttachmentRole,
     MemberRole,
     StoryStatus,
     StoryVisibility,
     WorldClaim,
     WorldClaimSource,
     WorldEvidence,
+    WorldAttachment,
     WorldLegacy,
+    WorldMedia,
     WorldNode,
     WorldPresent,
     WorldSnapshot,
@@ -72,6 +81,8 @@ from ..schemas.world import (
     WorldUser,
     WorldView,
     WorldViewer,
+    media_content_path,
+    parse_attachment_range,
 )
 from .knowledge import IDENTITY_PREDICATE, VOTE_CONFIRM
 from .knowledge_read import (
@@ -81,6 +92,7 @@ from .knowledge_read import (
     _visible_claims_where,
     readable_story_filters,
 )
+from .media_access import in_legacy_gallery, readable_media_filters
 from .world_cursor import decode_cursor, encode_cursor
 
 logger = logging.getLogger(__name__)
@@ -159,6 +171,7 @@ class ChangedIds:
     claims: set[UUID] = field(default_factory=set)
     stories: set[UUID] = field(default_factory=set)
     users: set[UUID] = field(default_factory=set)
+    media: set[UUID] = field(default_factory=set)
     membership_changed: bool = False
 
 
@@ -168,6 +181,7 @@ _COLLECTION_OF_REF = {
     "claim": "claims",
     "story": "stories",
     "user": "users",
+    "media": "media",
 }
 
 
@@ -258,14 +272,16 @@ def build_delta(view: WorldView, changed: ChangedIds, *, cursor: str) -> WorldSn
     *view* is the caller's current full view, so an item named in the log that
     the caller cannot see (deleted or hidden) is simply absent, and so is
     anything the log never named. Each included claim brings the entities,
-    stories and users it refers to, and each included story its author, so a
-    client that never held them can still resolve every reference. ``present``
-    lists every identifier currently visible; the client drops what it holds
-    that is not in it. The legacy header and viewer are always current.
+    stories and users it refers to, each included story its author and the
+    media attached to it, and each included media item its owner, so a client
+    that never held them can still resolve every reference. ``present`` lists
+    every identifier currently visible; the client drops what it holds that is
+    not in it. The legacy header and viewer are always current.
     """
     claims = [c for c in view.claims if c.id in changed.claims]
     node_ids = set(changed.nodes)
     story_ids = set(changed.stories)
+    media_ids = set(changed.media)
     user_ids = set(changed.users)
     for claim in claims:
         node_ids.add(claim.subject_node_id)
@@ -276,7 +292,11 @@ def build_delta(view: WorldView, changed: ChangedIds, *, cursor: str) -> WorldSn
         if claim.source.asserted_by:
             user_ids.add(claim.source.asserted_by)
     stories = [s for s in view.stories if s.id in story_ids]
-    user_ids.update(s.author_id for s in stories)
+    for story in stories:
+        user_ids.add(story.author_id)
+        media_ids.update(a.media_id for a in story.attachments)
+    media = [m for m in view.media if m.id in media_ids]
+    user_ids.update(m.owner_id for m in media)
     return WorldSnapshot(
         mode="delta",
         cursor=cursor,
@@ -285,11 +305,13 @@ def build_delta(view: WorldView, changed: ChangedIds, *, cursor: str) -> WorldSn
         nodes=[n for n in view.nodes if n.id in node_ids],
         claims=claims,
         stories=stories,
+        media=media,
         users=[u for u in view.users if u.id in user_ids],
         present=WorldPresent(
             nodes=[n.id for n in view.nodes],
             claims=[c.id for c in view.claims],
             stories=[s.id for s in view.stories],
+            media=[m.id for m in view.media],
             users=[u.id for u in view.users],
         ),
     )
@@ -373,38 +395,33 @@ async def compute_world_view(
     claims = [c for c in claims if evidence.get(c.id)]
     status_of = {c.id: c.status for c in claims}
 
-    # 4. Readable stories of this legacy.
-    stories = [
-        WorldStory(
-            id=row.id,
-            title=row.title,
-            author_id=row.author_id,
-            visibility=cast(StoryVisibility, row.visibility),
-            status=cast(StoryStatus, row.status),
-            created_at=row.created_at,
-        )
-        for row in (
-            await db.execute(
-                select(
-                    Story.id,
-                    Story.title,
-                    Story.author_id,
-                    Story.visibility,
-                    Story.status,
-                    Story.created_at,
-                )
-                .join(
-                    StoryLegacy,
-                    and_(
-                        StoryLegacy.story_id == Story.id,
-                        StoryLegacy.legacy_id == legacy_id,
-                    ),
-                )
-                .where(*readable_story_filters(access))
-                .order_by(Story.created_at, Story.id)
+    # 4. Readable stories of this legacy (summaries; attachments come from 8).
+    def readable_stories_of_legacy(*columns: Any) -> Select[Any]:
+        return (
+            select(*columns)
+            .join(
+                StoryLegacy,
+                and_(
+                    StoryLegacy.story_id == Story.id,
+                    StoryLegacy.legacy_id == legacy_id,
+                ),
             )
-        ).all()
-    ]
+            .where(*readable_story_filters(access))
+        )
+
+    story_rows = (
+        await db.execute(
+            readable_stories_of_legacy(
+                Story.id,
+                Story.title,
+                Story.author_id,
+                Story.visibility,
+                Story.status,
+                Story.created_at,
+            ).order_by(Story.created_at, Story.id)
+        )
+    ).all()
+    story_ids = {row.id for row in story_rows}
 
     # 5. Entities named by a returned claim (this legacy's rows, filtered here).
     referenced = {c.subject_node_id for c in claims} | {
@@ -475,8 +492,110 @@ async def compute_world_view(
         for c in claims
     ]
 
-    # 7. Every user any returned item refers to.
-    user_ids = {s.author_id for s in stories}
+    # 7. Readable media in this legacy's gallery or attached to a returned
+    # story. ``readable_media_filters`` alone also admits the caller's own media
+    # from anywhere, hence the restriction.
+    returned_story_ids = readable_stories_of_legacy(Story.id)
+    in_gallery = in_legacy_gallery(legacy_id)
+    on_returned_story = (
+        select(StoryAttachment.media_id)
+        .where(
+            StoryAttachment.media_id == Media.id,
+            StoryAttachment.story_id.in_(returned_story_ids),
+        )
+        .correlate(Media)
+        .exists()
+    )
+    media_rows = (
+        await db.execute(
+            select(
+                Media.id,
+                Media.owner_id,
+                Media.content_type,
+                Media.filename,
+                Media.size_bytes,
+                Media.caption,
+                Media.date_taken,
+                Media.location,
+                Media.era,
+                Media.created_at,
+                in_gallery.label("in_gallery"),
+            )
+            .where(*readable_media_filters(access), or_(in_gallery, on_returned_story))
+            .order_by(Media.created_at, Media.id)
+        )
+    ).all()
+    readable_media_ids = {row.id for row in media_rows}
+
+    # 8. Attachments of the returned stories whose media is returned. Filtering
+    # here against 4 and 7 keeps every attachment on a readable story and on
+    # readable media, even if a row changed between the queries.
+    attachments: dict[UUID, list[WorldAttachment]] = defaultdict(list)
+    for story_id, media_id, role, position, stored_range in (
+        await db.execute(
+            select(
+                StoryAttachment.story_id,
+                StoryAttachment.media_id,
+                StoryAttachment.role,
+                StoryAttachment.position,
+                StoryAttachment.range,
+            )
+            .where(StoryAttachment.story_id.in_(returned_story_ids))
+            .order_by(
+                StoryAttachment.story_id,
+                StoryAttachment.position,
+                StoryAttachment.media_id,
+            )
+        )
+    ).all():
+        if story_id in story_ids and media_id in readable_media_ids:
+            attachments[story_id].append(
+                WorldAttachment(
+                    media_id=media_id,
+                    role=cast(AttachmentRole, role),
+                    position=position,
+                    range=parse_attachment_range(stored_range),
+                )
+            )
+    attached_media = {a.media_id for items in attachments.values() for a in items}
+
+    stories = [
+        WorldStory(
+            id=row.id,
+            title=row.title,
+            author_id=row.author_id,
+            visibility=cast(StoryVisibility, row.visibility),
+            status=cast(StoryStatus, row.status),
+            created_at=row.created_at,
+            attachments=attachments.get(row.id, []),
+        )
+        for row in story_rows
+    ]
+    # Media attached only to a story outside the returned set (a change between
+    # the queries) is left out, so the media list matches the attachments.
+    media = [
+        WorldMedia(
+            id=row.id,
+            owner_id=row.owner_id,
+            content_type=row.content_type,
+            filename=row.filename,
+            size_bytes=row.size_bytes,
+            caption=row.caption,
+            date_taken=row.date_taken,
+            location=row.location,
+            era=row.era,
+            in_gallery=bool(row.in_gallery),
+            # The stable World address, never a signed URL, so an unchanged
+            # item serializes identically and the entity tag holds.
+            content_path=media_content_path(legacy_id, row.id),
+            created_at=row.created_at,
+        )
+        for row in media_rows
+        if row.in_gallery or row.id in attached_media
+    ]
+
+    # 9. Every user any returned item refers to.
+    user_ids = {s.author_id for s in stories} | {m.owner_id for m in media}
     for c in world_claims:
         user_ids.update(c.confirmed_by)
         if c.source.asserted_by:
@@ -510,6 +629,7 @@ async def compute_world_view(
         ],
         claims=world_claims,
         stories=stories,
+        media=media,
         users=users,
     )
 
@@ -581,6 +701,7 @@ def _record(
         "nodes": len((snapshot or view).nodes),
         "claims": len((snapshot or view).claims),
         "stories": len((snapshot or view).stories),
+        "media": len((snapshot or view).media),
         "users": len((snapshot or view).users),
     }
     span.set_attribute("mode", result.mode)

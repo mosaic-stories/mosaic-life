@@ -20,6 +20,7 @@ import { SEOHead } from '@/components/seo';
 import { getStoryDisplayTitle } from '@/features/story/utils/displayTitle';
 import ReactionsRow from '@/features/story-responses/components/ReactionsRow';
 import ResponsesSection from '@/features/story-responses/components/ResponsesSection';
+import AttachedPhotos from '@/features/attachments/components/AttachedPhotos';
 import StoryBacklinks from './StoryBacklinks';
 
 interface StoryReadPageProps {
@@ -209,6 +210,10 @@ export default function StoryReadPage({ legacyId, storyId }: StoryReadPageProps)
             sourceStory={existingStory.source_story}
             grownStories={existingStory.grown_from_responses}
           />
+        )}
+
+        {!isPreviewing && existingStory && (
+          <AttachedPhotos legacyId={legacyId} storyId={existingStory.id} />
         )}
 
         {!isPreviewing && existingStory && (

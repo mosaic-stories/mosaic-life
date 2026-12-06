@@ -48,6 +48,28 @@ For assistants: if you find yourself implementing against an unapproved proposal
 
 Implement tasks in order. Work on `develop` or a feature branch in the main workspace (no git worktrees — they disconnect from the running compose stack). Each task lands as its own commit(s); Conventional Commits format.
 
+#### Task routing
+
+Assistants apply a change by handing tasks to subagents. Every task in `tasks.md` carries a routing tag right after its number, naming who should do it:
+
+```markdown
+## 2. Media read rule (PR 2)
+Depends on: 1. Parallel with: 3.
+
+- [ ] 2.1 [opus] Add `can_read_media` ... Verify with ...
+- [ ] 2.2 [sonnet] Route every media read through it ... Run `just validate-backend`
+```
+
+| Tag | Who | Use for |
+| --- | --- | --- |
+| `[opus]` | Highest-capability subagent | Deciding or enforcing who can see what (authorization, visibility filters, export and deletion of other people's data); locking and concurrency; migrations that rewrite existing rows; a new public contract shape; anything the design calls subtle |
+| `[sonnet]` | Standard subagent (the default) | Backend or frontend work against a settled design, with its tests |
+| `[haiku]` | Low-cost subagent | Mechanical work with an exact recipe: regenerating the contract and SDK, config and env entries, header lines, docs pages written from the design |
+| `[main]` | The orchestrating session | Verification that drives the running app or staging, and steps that need the user's judgment mid-flight |
+| `[owner]` | A human | Copy review, cost approval, console checks the assistant cannot make |
+
+Each task group header names its dependencies (`Depends on:`) and, where useful, the groups it can run beside (`Parallel with:`). The orchestrator briefs each subagent with the change's proposal, design, the relevant spec deltas and its task group, and treats a task as done only when its validation step has run.
+
 ### 4. Validate (quality gates — all changes, every time)
 
 | Gate | Command / action | Applies to |

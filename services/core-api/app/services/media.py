@@ -2,21 +2,25 @@
 """Service layer for media operations."""
 
 import logging
+from collections.abc import Collection
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..adapters.storage import get_storage_adapter
 from ..config import get_settings
-from ..models.associations import MediaLegacy, MediaPerson, MediaTag
+from ..models.associations import MediaLegacy, MediaPerson, MediaTag, StoryLegacy
 from ..models.legacy import Legacy, LegacyMember
 from ..models.media import Media
 from ..models.person import Person
+from ..models.story_attachment import StoryAttachment
 from ..models.tag import Tag
+from ..observability.metrics import MEDIA_CONFIRM_REJECTED
 from ..schemas.associations import LegacyAssociationResponse
 from ..schemas.media import (
     AddMediaLegacyAssociationRequest,
@@ -30,8 +34,146 @@ from ..schemas.media import (
     UploadUrlResponse,
 )
 from ..schemas.tag import TagResponse
+from .media_access import (
+    require_media_manage,
+    require_media_owner,
+    require_media_read,
+)
+from .capture_rules import ensure_artwork_allowed
+from .legacy import ROLE_LEVELS
+from .media_storage_cleanup import attempt_storage_cleanup, enqueue_storage_cleanup
+from .story_access import ACTIVE_ROLES
+from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
+
+LEGACY_ADMIN_ROLES = ("creator", "admin")
+
+# Roles that may upload through the World API (``advocate`` and above), the
+# same rule as ``KnowledgeAccess.can_review``.
+WORLD_UPLOAD_ROLES = tuple(
+    role for role, level in ROLE_LEVELS.items() if level >= ROLE_LEVELS["advocate"]
+)
+
+# Session.info key for the rows _load_world_legacies keeps alive.
+_WORLD_ROWS = "media.world_rows"
+
+
+async def _member_legacy_ids(
+    db: AsyncSession,
+    user_id: UUID,
+    legacy_ids: Collection[UUID],
+    roles: Collection[str] = ACTIVE_ROLES,
+) -> set[UUID]:
+    """Return which of ``legacy_ids`` the user is a member of with one of ``roles``.
+
+    Legacy-level checks only (uploading into, listing or administering a
+    legacy's gallery). Whether a user may read or change a media item is
+    decided in ``media_access``. Returns a set, so any number of matching
+    memberships is safe.
+    """
+    if not legacy_ids:
+        return set()
+    result = await db.execute(
+        select(LegacyMember.legacy_id).where(
+            LegacyMember.user_id == user_id,
+            LegacyMember.legacy_id.in_(list(legacy_ids)),
+            LegacyMember.role.in_(list(roles)),
+        )
+    )
+    return set(result.scalars().all())
+
+
+async def _load_world_legacies(db: AsyncSession, media_id: UUID) -> list[UUID]:
+    """The legacies whose World view carries a media item (story-attachments D6).
+
+    These are its gallery legacies plus the legacies of the stories it is
+    attached to. Call it BEFORE changing or deleting the item: the rows are
+    loaded as entities, so the test tripwire (which reads only what the session
+    holds) sees them, and a delete still finds them.
+    """
+    gallery = (
+        (await db.execute(select(MediaLegacy).where(MediaLegacy.media_id == media_id)))
+        .scalars()
+        .all()
+    )
+    attachments = (
+        (
+            await db.execute(
+                select(StoryAttachment).where(StoryAttachment.media_id == media_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    story_ids = {row.story_id for row in attachments}
+    story_legacies = (
+        (
+            await db.execute(
+                select(StoryLegacy).where(StoryLegacy.story_id.in_(story_ids))
+            )
+        )
+        .scalars()
+        .all()
+        if story_ids
+        else []
+    )
+    # The identity map holds rows weakly. Keep these alive until the commit, so
+    # the test tripwire (which reads only what the session holds) can resolve
+    # the item's legacies.
+    db.info[_WORLD_ROWS] = [*gallery, *attachments, *story_legacies]
+    return sorted(
+        {row.legacy_id for row in gallery} | {row.legacy_id for row in story_legacies},
+        key=str,
+    )
+
+
+async def world_legacies_by_media(
+    db: AsyncSession, media_ids: Collection[UUID]
+) -> dict[UUID, set[UUID]]:
+    """:func:`_load_world_legacies` for many items at once, for bulk deletes.
+
+    Maps each item to its gallery legacies plus the legacies of the stories it
+    is attached to; items in none are absent. Reads columns only, in two
+    queries per chunk: a bulk path bypasses the test tripwire and is tested
+    directly instead.
+    """
+    ids = sorted(set(media_ids), key=str)
+    found: dict[UUID, set[UUID]] = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start : start + 500]
+        gallery = await db.execute(
+            select(MediaLegacy.media_id, MediaLegacy.legacy_id).where(
+                MediaLegacy.media_id.in_(chunk)
+            )
+        )
+        attached = await db.execute(
+            select(StoryAttachment.media_id, StoryLegacy.legacy_id)
+            .join(StoryLegacy, StoryLegacy.story_id == StoryAttachment.story_id)
+            .where(StoryAttachment.media_id.in_(chunk))
+        )
+        for media_id, legacy_id in [*gallery.all(), *attached.all()]:
+            found.setdefault(media_id, set()).add(legacy_id)
+    return found
+
+
+async def _visible_world_legacies(db: AsyncSession, media: Media) -> list[UUID]:
+    """:func:`_load_world_legacies` for a confirmed item, nothing for a pending one.
+
+    An unconfirmed upload is visible to nobody but its owner, so a change to it
+    is not a change to any legacy's view.
+    """
+    if media.confirmed_at is None:
+        return []
+    return await _load_world_legacies(db, media.id)
+
+
+def _note_media(
+    db: AsyncSession, kind: str, media_id: UUID, legacy_ids: Collection[UUID]
+) -> None:
+    """Note ``media.created``, ``media.updated`` or ``media.removed`` in each legacy."""
+    for legacy_id in sorted(set(legacy_ids), key=str):
+        note_change(db, legacy_id, kind, "media", media_id)
 
 
 def get_file_extension(filename: str) -> str:
@@ -103,7 +245,8 @@ async def request_upload_url(
     """Generate presigned upload URL and create pending media record.
 
     Media is now owned by users and can be associated with multiple legacies.
-    If legacies are provided, user must be a member of at least one.
+    If legacies are provided, the user must be a non-pending member of each,
+    because a gallery association shares the item with that legacy's members.
 
     Args:
         db: Database session
@@ -114,32 +257,22 @@ async def request_upload_url(
         Upload URL and media metadata
 
     Raises:
-        HTTPException: 403 if user not a member of any provided legacy
+        HTTPException: 403 if user is not a member of every provided legacy
     """
-    # If legacies provided, verify user is a member of at least one
     if data.legacies:
-        legacy_ids = [leg.legacy_id for leg in data.legacies]
-
-        member_result = await db.execute(
-            select(LegacyMember).where(
-                LegacyMember.user_id == user_id,
-                LegacyMember.legacy_id.in_(legacy_ids),
-                LegacyMember.role != "pending",
-            )
-        )
-        member = member_result.scalar_one_or_none()
-
-        if not member:
+        legacy_ids = {leg.legacy_id for leg in data.legacies}
+        missing = legacy_ids - await _member_legacy_ids(db, user_id, legacy_ids)
+        if missing:
             logger.warning(
                 "media.upload_denied",
                 extra={
                     "user_id": str(user_id),
-                    "legacy_ids": [str(lid) for lid in legacy_ids],
+                    "legacy_ids": [str(lid) for lid in sorted(missing, key=str)],
                 },
             )
             raise HTTPException(
                 status_code=403,
-                detail="Must be a member of at least one legacy to upload media",
+                detail="Must be a member of each legacy to upload media to it",
             )
 
     # Validate request
@@ -212,51 +345,73 @@ async def confirm_upload(
         Confirmed media metadata
 
     Raises:
-        HTTPException: 404 if not found, 403 if not owner
+        HTTPException: 404 if not found or not readable, 403 if a reader
+            who is not the owner
     """
-    # Load media record
-    result = await db.execute(select(Media).where(Media.id == media_id))
-    media = result.scalar_one_or_none()
+    media = await require_media_owner(
+        db, media_id, user_id, surface="confirm", detail="Not authorized"
+    )
 
-    if not media:
+    # A World upload is private to its origin (story-attachments D5): only its
+    # uploader, still an advocate or above in the originating legacy, confirms.
+    # No origin (older upload, or the legacy was deleted) keeps the owner path.
+    if media.upload_legacy_id is not None and media.upload_legacy_id not in (
+        await _member_legacy_ids(
+            db, user_id, (media.upload_legacy_id,), WORLD_UPLOAD_ROLES
+        )
+    ):
         raise HTTPException(status_code=404, detail="Media not found")
-
-    # Check user is the owner
-    if media.owner_id != user_id:
-        raise HTTPException(status_code=403, detail="Not authorized")
 
     # Verify file exists in storage
     storage = get_storage_adapter()
     if not storage.file_exists(media.storage_path):
+        MEDIA_CONFIRM_REJECTED.labels(reason="missing").inc()
         raise HTTPException(
             status_code=400,
             detail="File not found in storage. Upload may have failed.",
         )
 
-    # Verify the actual uploaded object size against the configured maximum.
-    # The client-declared size_bytes on the record cannot be trusted — it was
-    # supplied before the file was ever uploaded.
+    # Verify the actual uploaded object size against the configured maximum and
+    # the size declared at presign time. The declared size_bytes on the record
+    # was supplied before the file was ever uploaded, so it is a claim to check,
+    # not a fact. A rejected object is removed from storage.
     settings = get_settings()
     actual_size = storage.get_file_size(media.storage_path)
-    if actual_size is None or actual_size > settings.max_upload_size_bytes:
+    reason: str | None = None
+    if actual_size is None:
+        reason = "missing"
+        detail = "Uploaded file could not be verified in storage."
+    elif actual_size > settings.max_upload_size_bytes:
+        reason = "oversize"
+        max_mb = settings.max_upload_size_bytes / (1024 * 1024)
+        detail = f"Uploaded file exceeds maximum of {max_mb:.0f} MB"
+    elif actual_size != media.size_bytes:
+        reason = "size_mismatch"
+        detail = "Uploaded file size does not match the declared size."
+    if reason is not None:
         storage.delete_file(media.storage_path)
+        MEDIA_CONFIRM_REJECTED.labels(reason=reason).inc()
         logger.warning(
             "media.upload_size_mismatch",
             extra={
                 "media_id": str(media_id),
+                "reason": reason,
                 "declared_size": media.size_bytes,
                 "actual_size": actual_size,
             },
         )
-        if actual_size is None:
-            detail = "Uploaded file could not be verified in storage."
-        else:
-            max_mb = settings.max_upload_size_bytes / (1024 * 1024)
-            detail = f"Uploaded file exceeds maximum of {max_mb:.0f} MB"
         raise HTTPException(status_code=400, detail=detail)
+    assert actual_size is not None
 
     # Persist the storage-verified size rather than the client-declared value.
     media.size_bytes = actual_size
+    # Lists and non-owner reads require confirmation (media-upload-integrity).
+    # Keep the first confirmation time if the owner confirms again. The item
+    # first becomes visible to its gallery legacies here, not at request time.
+    if media.confirmed_at is None:
+        legacy_ids = await _load_world_legacies(db, media.id)
+        media.confirmed_at = datetime.now(UTC)
+        _note_media(db, "media.created", media.id, legacy_ids)
     await db.commit()
     await db.refresh(media)
 
@@ -281,14 +436,17 @@ async def list_user_media(
     db: AsyncSession,
     user_id: UUID,
 ) -> list[MediaSummary]:
-    """List all media uploaded by the current user across all legacies."""
+    """List the confirmed media the current user owns, across all legacies.
+
+    An upload the owner never confirmed is not listed (media-upload-integrity).
+    """
     result = await db.execute(
         select(Media)
         .options(
             selectinload(Media.owner),
             selectinload(Media.legacy_associations),
         )
-        .where(Media.owner_id == user_id)
+        .where(Media.owner_id == user_id, Media.confirmed_at.is_not(None))
         .order_by(Media.created_at.desc())
     )
     media_list = result.scalars().unique().all()
@@ -382,9 +540,11 @@ async def list_legacy_media(
     user_id: UUID,
     legacy_id: UUID,
 ) -> list[MediaSummary]:
-    """List all media associated with a legacy.
+    """List the confirmed media in a legacy's gallery.
 
-    Uses union access: user must be a member of the legacy to view media.
+    The caller must be a non-pending member of the legacy. Every item in the
+    gallery is then readable by the gallery rule in ``media_access``, so the
+    list and the detail route agree. Unconfirmed uploads are not listed.
 
     Args:
         db: Database session
@@ -392,25 +552,17 @@ async def list_legacy_media(
         legacy_id: Legacy ID to filter by
 
     Returns:
-        List of media associated with the legacy
-    """
-    # Check if user is a member (not pending)
-    member_result = await db.execute(
-        select(LegacyMember).where(
-            LegacyMember.legacy_id == legacy_id,
-            LegacyMember.user_id == user_id,
-            LegacyMember.role != "pending",
-        )
-    )
-    member = member_result.scalar_one_or_none()
+        List of media in the legacy's gallery
 
-    if not member:
+    Raises:
+        HTTPException: 403 if the caller is not a member of the legacy
+    """
+    if legacy_id not in await _member_legacy_ids(db, user_id, (legacy_id,)):
         raise HTTPException(
             status_code=403,
             detail="Must be a member of the legacy to view media",
         )
 
-    # Get media associated with this legacy
     result = await db.execute(
         select(Media)
         .options(
@@ -418,7 +570,7 @@ async def list_legacy_media(
             selectinload(Media.legacy_associations),
         )
         .join(MediaLegacy, Media.id == MediaLegacy.media_id)
-        .where(MediaLegacy.legacy_id == legacy_id)
+        .where(MediaLegacy.legacy_id == legacy_id, Media.confirmed_at.is_not(None))
         .order_by(Media.created_at.desc())
     )
     media_list = result.scalars().unique().all()
@@ -500,8 +652,7 @@ async def get_media_detail(
 ) -> MediaDetail:
     """Get single media item with download URL.
 
-    Uses union access: user can view media if they are a member of ANY
-    legacy the media is associated with.
+    Access follows ``media_access.require_media_read``.
 
     Args:
         db: Database session
@@ -512,10 +663,24 @@ async def get_media_detail(
         Media details with download URL
 
     Raises:
-        HTTPException: 404 if not found, 403 if no access
+        HTTPException: 404 if missing or not readable by the user
     """
-    media = await _check_media_access(db, user_id, media_id)
+    media = await require_media_read(db, media_id, user_id, surface="detail")
     return await _build_media_detail(db, media)
+
+
+async def get_media_content_url(
+    db: AsyncSession,
+    user_id: UUID,
+    media_id: UUID,
+) -> str:
+    """Return a fresh signed URL for a media item's file.
+
+    Raises:
+        HTTPException: 404 if missing or not readable by the user
+    """
+    media = await require_media_read(db, media_id, user_id, surface="content")
+    return get_storage_adapter().generate_download_url(media.storage_path)
 
 
 async def delete_media(
@@ -536,29 +701,29 @@ async def delete_media(
         Dict with filename of the deleted media
 
     Raises:
-        HTTPException: 404 if not found, 403 if not owner
+        HTTPException: 404 if not found or not readable, 403 if a reader who
+            is not the owner
     """
-    result = await db.execute(select(Media).where(Media.id == media_id))
-    media = result.scalar_one_or_none()
-
-    if not media:
-        raise HTTPException(status_code=404, detail="Media not found")
-
-    # Only owner can delete
-    if media.owner_id != user_id:
-        raise HTTPException(
-            status_code=403,
-            detail="Only the owner can delete media",
-        )
-
-    # Delete from storage
-    storage = get_storage_adapter()
-    storage.delete_file(media.storage_path)
+    media = await require_media_owner(
+        db,
+        media_id,
+        user_id,
+        surface="delete",
+        detail="Only the owner can delete media",
+    )
 
     media_filename = media.filename
+    storage_path = media.storage_path
 
-    # Delete record (cascade will handle associations)
+    # Resolve the legacies before the rows go: the cascade removes them.
+    legacy_ids = await _visible_world_legacies(db, media)
+
+    # Delete record (cascade will handle associations). The file's cleanup is
+    # recorded in the same transaction and attempted after commit, so a storage
+    # failure leaves it pending for retry instead of failing the delete (D8).
+    await enqueue_storage_cleanup(db, [storage_path])
     await db.delete(media)
+    _note_media(db, "media.removed", media_id, legacy_ids)
     await db.commit()
 
     logger.info(
@@ -569,7 +734,60 @@ async def delete_media(
         },
     )
 
+    await attempt_storage_cleanup(db, get_storage_adapter, [storage_path])
+
     return {"filename": media_filename}
+
+
+async def _require_legacy_admin(
+    db: AsyncSession, user_id: UUID, legacy_id: UUID, action: str
+) -> None:
+    """Require the user to be creator or admin of the legacy (artwork, D3)."""
+    if legacy_id not in await _member_legacy_ids(
+        db, user_id, (legacy_id,), LEGACY_ADMIN_ROLES
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Must be creator or admin to {action}",
+        )
+
+
+async def _require_in_gallery(
+    db: AsyncSession, media_id: UUID, legacy_id: UUID
+) -> None:
+    """Require a confirmed media item to be in the legacy's gallery.
+
+    Legacy artwork must come from that legacy's gallery (design D3). This is a
+    property of the legacy, not a read decision: the caller has already been
+    checked as the legacy's creator or admin, and every gallery member may read
+    a gallery item.
+    """
+    in_gallery = (
+        await db.execute(
+            select(
+                exists().where(
+                    MediaLegacy.media_id == media_id,
+                    MediaLegacy.legacy_id == legacy_id,
+                    Media.id == MediaLegacy.media_id,
+                    Media.confirmed_at.is_not(None),
+                )
+            )
+        )
+    ).scalar()
+    if not in_gallery:
+        raise HTTPException(
+            status_code=404,
+            detail="Media not found in this legacy",
+        )
+
+
+async def _load_legacy(db: AsyncSession, legacy_id: UUID) -> Legacy:
+    legacy = (
+        await db.execute(select(Legacy).where(Legacy.id == legacy_id))
+    ).scalar_one_or_none()
+    if legacy is None:
+        raise HTTPException(status_code=404, detail="Legacy not found")
+    return legacy
 
 
 async def set_profile_image(
@@ -580,51 +798,19 @@ async def set_profile_image(
 ) -> None:
     """Set legacy profile image from existing media.
 
-    Media must be associated with the legacy. User must be an editor or creator.
-
-    Args:
-        db: Database session
-        user_id: User setting the profile image
-        legacy_id: Legacy ID
-        media_id: Media ID to use as profile image
+    The user must be creator or admin of the legacy, and the media must be a
+    confirmed item in its gallery.
 
     Raises:
-        HTTPException: 404 if media not found or not associated, 403 if no access
+        HTTPException: 403 if not creator or admin, 404 if the media is not
+            in this legacy's gallery, 422 if it is a capture source (artwork
+            on a public legacy is served to anyone)
     """
-    # Check user is creator or admin
-    member_result = await db.execute(
-        select(LegacyMember).where(
-            LegacyMember.legacy_id == legacy_id,
-            LegacyMember.user_id == user_id,
-            LegacyMember.role.in_(["creator", "admin"]),
-        )
-    )
-    member = member_result.scalar_one_or_none()
+    await _require_legacy_admin(db, user_id, legacy_id, "set profile image")
+    await _require_in_gallery(db, media_id, legacy_id)
+    await ensure_artwork_allowed(db, media_id)
 
-    if not member:
-        raise HTTPException(
-            status_code=403,
-            detail="Must be creator or admin to set profile image",
-        )
-
-    # Verify media is associated with this legacy
-    assoc_result = await db.execute(
-        select(MediaLegacy).where(
-            MediaLegacy.media_id == media_id,
-            MediaLegacy.legacy_id == legacy_id,
-        )
-    )
-    association = assoc_result.scalar_one_or_none()
-
-    if not association:
-        raise HTTPException(
-            status_code=404,
-            detail="Media not found in this legacy",
-        )
-
-    # Update legacy
-    legacy_result = await db.execute(select(Legacy).where(Legacy.id == legacy_id))
-    legacy = legacy_result.scalar_one()
+    legacy = await _load_legacy(db, legacy_id)
     legacy.profile_image_id = media_id
 
     await db.commit()
@@ -647,51 +833,19 @@ async def set_background_image(
 ) -> None:
     """Set legacy background image from existing media.
 
-    Media must be associated with the legacy. User must be an editor or creator.
-
-    Args:
-        db: Database session
-        user_id: User setting the background image
-        legacy_id: Legacy ID
-        media_id: Media ID to use as background image
+    The user must be creator or admin of the legacy, and the media must be a
+    confirmed item in its gallery.
 
     Raises:
-        HTTPException: 404 if media not found or not associated, 403 if no access
+        HTTPException: 403 if not creator or admin, 404 if the media is not
+            in this legacy's gallery, 422 if it is a capture source (artwork
+            on a public legacy is served to anyone)
     """
-    # Check user is creator or admin
-    member_result = await db.execute(
-        select(LegacyMember).where(
-            LegacyMember.legacy_id == legacy_id,
-            LegacyMember.user_id == user_id,
-            LegacyMember.role.in_(["creator", "admin"]),
-        )
-    )
-    member = member_result.scalar_one_or_none()
+    await _require_legacy_admin(db, user_id, legacy_id, "set background image")
+    await _require_in_gallery(db, media_id, legacy_id)
+    await ensure_artwork_allowed(db, media_id)
 
-    if not member:
-        raise HTTPException(
-            status_code=403,
-            detail="Must be creator or admin to set background image",
-        )
-
-    # Verify media is associated with this legacy
-    assoc_result = await db.execute(
-        select(MediaLegacy).where(
-            MediaLegacy.media_id == media_id,
-            MediaLegacy.legacy_id == legacy_id,
-        )
-    )
-    association = assoc_result.scalar_one_or_none()
-
-    if not association:
-        raise HTTPException(
-            status_code=404,
-            detail="Media not found in this legacy",
-        )
-
-    # Update legacy
-    legacy_result = await db.execute(select(Legacy).where(Legacy.id == legacy_id))
-    legacy = legacy_result.scalar_one()
+    legacy = await _load_legacy(db, legacy_id)
     legacy.background_image_id = media_id
 
     await db.commit()
@@ -712,26 +866,9 @@ async def clear_profile_image(
     legacy_id: UUID,
 ) -> None:
     """Clear the legacy profile image."""
-    member_result = await db.execute(
-        select(LegacyMember).where(
-            LegacyMember.legacy_id == legacy_id,
-            LegacyMember.user_id == user_id,
-            LegacyMember.role.in_(["creator", "admin"]),
-        )
-    )
-    member = member_result.scalar_one_or_none()
+    await _require_legacy_admin(db, user_id, legacy_id, "clear profile image")
 
-    if not member:
-        raise HTTPException(
-            status_code=403,
-            detail="Must be creator or admin to clear profile image",
-        )
-
-    legacy_result = await db.execute(select(Legacy).where(Legacy.id == legacy_id))
-    legacy = legacy_result.scalar_one_or_none()
-    if not legacy:
-        raise HTTPException(status_code=404, detail="Legacy not found")
-
+    legacy = await _load_legacy(db, legacy_id)
     legacy.profile_image_id = None
     await db.commit()
 
@@ -750,26 +887,9 @@ async def clear_background_image(
     legacy_id: UUID,
 ) -> None:
     """Clear the legacy background image."""
-    member_result = await db.execute(
-        select(LegacyMember).where(
-            LegacyMember.legacy_id == legacy_id,
-            LegacyMember.user_id == user_id,
-            LegacyMember.role.in_(["creator", "admin"]),
-        )
-    )
-    member = member_result.scalar_one_or_none()
+    await _require_legacy_admin(db, user_id, legacy_id, "clear background image")
 
-    if not member:
-        raise HTTPException(
-            status_code=403,
-            detail="Must be creator or admin to clear background image",
-        )
-
-    legacy_result = await db.execute(select(Legacy).where(Legacy.id == legacy_id))
-    legacy = legacy_result.scalar_one_or_none()
-    if not legacy:
-        raise HTTPException(status_code=404, detail="Legacy not found")
-
+    legacy = await _load_legacy(db, legacy_id)
     legacy.background_image_id = None
     await db.commit()
 
@@ -788,36 +908,23 @@ async def add_media_legacy_association(
     media_id: UUID,
     data: AddMediaLegacyAssociationRequest,
 ) -> MediaDetail:
-    """Associate an existing user-owned media item with a legacy."""
-    media_result = await db.execute(
-        select(Media)
-        .options(
-            selectinload(Media.owner),
-            selectinload(Media.legacy_associations),
-            selectinload(Media.tag_associations),
-            selectinload(Media.person_associations),
-        )
-        .where(Media.id == media_id)
-    )
-    media = media_result.scalar_one_or_none()
-    if not media:
-        raise HTTPException(status_code=404, detail="Media not found")
+    """Add an item the user owns to a legacy's gallery.
 
-    if media.owner_id != user_id:
-        raise HTTPException(
-            status_code=403,
-            detail="Only the owner can associate media with a legacy",
-        )
+    Owner only, and the owner must be a non-pending member of the legacy.
 
-    member_result = await db.execute(
-        select(LegacyMember).where(
-            LegacyMember.legacy_id == data.legacy_id,
-            LegacyMember.user_id == user_id,
-            LegacyMember.role != "pending",
-        )
+    Raises:
+        HTTPException: 404 if not readable, 403 if not the owner or not a
+            member of the legacy
+    """
+    media = await require_media_owner(
+        db,
+        media_id,
+        user_id,
+        surface="legacy_association",
+        detail="Only the owner can associate media with a legacy",
     )
-    member = member_result.scalar_one_or_none()
-    if not member:
+
+    if data.legacy_id not in await _member_legacy_ids(db, user_id, (data.legacy_id,)):
         raise HTTPException(
             status_code=403,
             detail="Must be a legacy member to associate media",
@@ -831,9 +938,13 @@ async def add_media_legacy_association(
         ),
         None,
     )
+    # A pending upload shares nothing yet; its confirmation notes the item.
+    visible = media.confirmed_at is not None
     if existing_assoc:
         existing_assoc.role = data.role
         existing_assoc.position = data.position
+        if visible:
+            _note_media(db, "media.updated", media_id, [data.legacy_id])
     else:
         db.add(
             MediaLegacy(
@@ -843,6 +954,9 @@ async def add_media_legacy_association(
                 position=data.position,
             )
         )
+        # The item appears in this legacy's view.
+        if visible:
+            _note_media(db, "media.created", media_id, [data.legacy_id])
 
     await db.commit()
 
@@ -860,78 +974,13 @@ async def add_media_legacy_association(
     return await _build_media_detail(db, media)
 
 
-async def _check_media_access(
-    db: AsyncSession,
-    user_id: UUID,
-    media_id: UUID,
-) -> Media:
-    """Load media and verify the user has access.
-
-    Access is granted if the user is the owner OR is a non-pending member
-    of at least one legacy the media is associated with.
-
-    Args:
-        db: Database session
-        user_id: User requesting access
-        media_id: Media ID to check
-
-    Returns:
-        Media ORM object (with legacy_associations loaded)
-
-    Raises:
-        HTTPException: 404 if not found, 403 if no access
-    """
-    result = await db.execute(
-        select(Media)
-        .options(
-            selectinload(Media.owner),
-            selectinload(Media.legacy_associations),
-        )
-        .where(Media.id == media_id)
-    )
-    media = result.scalar_one_or_none()
-
-    if not media:
-        raise HTTPException(status_code=404, detail="Media not found")
-
-    # Owner always has access
-    if media.owner_id == user_id:
-        return media
-
-    # Otherwise user must be a non-pending member of an associated legacy
-    if media.legacy_associations:
-        legacy_ids = [assoc.legacy_id for assoc in media.legacy_associations]
-        member_result = await db.execute(
-            select(LegacyMember).where(
-                LegacyMember.user_id == user_id,
-                LegacyMember.legacy_id.in_(legacy_ids),
-                LegacyMember.role != "pending",
-            )
-        )
-        member = member_result.scalar_one_or_none()
-        if member:
-            return media
-
-    raise HTTPException(
-        status_code=403,
-        detail="Not authorized to access this media",
-    )
-
-
 async def _require_legacy_membership(
     db: AsyncSession,
     user_id: UUID,
     legacy_id: UUID,
 ) -> None:
-    """Require that a user is a non-pending member of the given legacy."""
-    member_result = await db.execute(
-        select(LegacyMember).where(
-            LegacyMember.legacy_id == legacy_id,
-            LegacyMember.user_id == user_id,
-            LegacyMember.role != "pending",
-        )
-    )
-    if member_result.scalar_one_or_none() is None:
+    """Require a non-pending membership of the legacy, for its legacy-scoped tags."""
+    if legacy_id not in await _member_legacy_ids(db, user_id, (legacy_id,)):
         raise HTTPException(
             status_code=403,
             detail="Must be a member of the legacy to manage tags",
@@ -1020,7 +1069,8 @@ async def update_media(
 ) -> MediaDetail:
     """Update media metadata fields.
 
-    Only the owner or a non-pending legacy member may update media.
+    Access follows ``media_access.require_media_manage``: the owner or a
+    non-pending gallery member. A reader through a story may not change it.
 
     Args:
         db: Database session
@@ -1032,48 +1082,20 @@ async def update_media(
         Updated MediaDetail
 
     Raises:
-        HTTPException: 404 if not found, 403 if no access
+        HTTPException: 404 if not readable, 403 if readable but not changeable
     """
-    # Load media with all needed relationships
-    result = await db.execute(
-        select(Media)
-        .options(
-            selectinload(Media.owner),
-            selectinload(Media.legacy_associations),
-            selectinload(Media.tag_associations),
-            selectinload(Media.person_associations),
-        )
-        .where(Media.id == media_id)
-    )
-    media = result.scalar_one_or_none()
-
-    if not media:
-        raise HTTPException(status_code=404, detail="Media not found")
-
-    # Check access: owner or non-pending legacy member
-    has_access = media.owner_id == user_id
-    if not has_access and media.legacy_associations:
-        legacy_ids = [assoc.legacy_id for assoc in media.legacy_associations]
-        member_result = await db.execute(
-            select(LegacyMember).where(
-                LegacyMember.user_id == user_id,
-                LegacyMember.legacy_id.in_(legacy_ids),
-                LegacyMember.role != "pending",
-            )
-        )
-        has_access = member_result.scalar_one_or_none() is not None
-
-    if not has_access:
-        raise HTTPException(
-            status_code=403, detail="Not authorized to update this media"
-        )
+    media = await require_media_manage(db, media_id, user_id, surface="update")
+    legacy_ids = await _visible_world_legacies(db, media)
 
     # Apply only the fields that were explicitly set
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(media, field, value)
+    _note_media(db, "media.updated", media_id, legacy_ids)
 
     await db.commit()
     await db.refresh(media)
+    # Relationships are expired by the commit; reload them for the response.
+    await db.refresh(media, attribute_names=["owner", "legacy_associations"])
 
     logger.info(
         "media.updated",
@@ -1102,9 +1124,9 @@ async def list_media_people(
         List of people tagged in the media
 
     Raises:
-        HTTPException: 404 if media not found, 403 if no access
+        HTTPException: 404 if missing or not readable by the user
     """
-    await _check_media_access(db, user_id, media_id)
+    await require_media_read(db, media_id, user_id, surface="people")
 
     result = await db.execute(
         select(MediaPerson.person_id, Person.canonical_name, MediaPerson.role)
@@ -1137,10 +1159,10 @@ async def tag_person(
         Created person tag
 
     Raises:
-        HTTPException: 400 if neither person_id nor name given, 404/403 access,
-                       409 if already tagged
+        HTTPException: 400 if neither person_id nor name given, 404 if not
+            readable, 403 if not changeable, 409 if already tagged
     """
-    await _check_media_access(db, user_id, media_id)
+    media = await require_media_manage(db, media_id, user_id, surface="people")
 
     if data.person_id is None and not data.name:
         raise HTTPException(
@@ -1188,6 +1210,7 @@ async def tag_person(
         role=data.role,
     )
     db.add(association)
+    _note_media(db, "media.updated", media_id, await _visible_world_legacies(db, media))
     await db.commit()
 
     logger.info(
@@ -1221,9 +1244,9 @@ async def untag_person(
         person_id: Person ID to remove
 
     Raises:
-        HTTPException: 404 if association not found, 403 if no access
+        HTTPException: 404 if not readable or no such tag, 403 if not changeable
     """
-    await _check_media_access(db, user_id, media_id)
+    media = await require_media_manage(db, media_id, user_id, surface="people")
 
     result = await db.execute(
         select(MediaPerson).where(
@@ -1240,6 +1263,7 @@ async def untag_person(
         )
 
     await db.delete(association)
+    _note_media(db, "media.updated", media_id, await _visible_world_legacies(db, media))
     await db.commit()
 
     logger.info(
@@ -1268,9 +1292,9 @@ async def list_media_tags(
         List of tags on the media
 
     Raises:
-        HTTPException: 404 if media not found, 403 if no access
+        HTTPException: 404 if missing or not readable by the user
     """
-    await _check_media_access(db, user_id, media_id)
+    await require_media_read(db, media_id, user_id, surface="tags")
 
     result = await db.execute(
         select(Tag.id, Tag.name)
@@ -1303,9 +1327,10 @@ async def add_media_tag(
         The applied tag
 
     Raises:
-        HTTPException: 403/404 access errors, 409 if tag already on media
+        HTTPException: 404 if not readable, 403 if not changeable, 409 if
+            the tag is already on the media
     """
-    media = await _check_media_access(db, user_id, media_id)
+    media = await require_media_manage(db, media_id, user_id, surface="tags")
     await _require_legacy_membership(db, user_id, legacy_id)
 
     if all(assoc.legacy_id != legacy_id for assoc in media.legacy_associations):
@@ -1340,6 +1365,7 @@ async def add_media_tag(
 
     association = MediaTag(media_id=media_id, tag_id=tag.id)
     db.add(association)
+    _note_media(db, "media.updated", media_id, await _visible_world_legacies(db, media))
     await db.commit()
 
     logger.info(
@@ -1370,9 +1396,9 @@ async def remove_media_tag(
         tag_id: Tag ID to remove
 
     Raises:
-        HTTPException: 404 if association not found, 403 if no access
+        HTTPException: 404 if not readable or no such tag, 403 if not changeable
     """
-    await _check_media_access(db, user_id, media_id)
+    media = await require_media_manage(db, media_id, user_id, surface="tags")
 
     result = await db.execute(
         select(MediaTag).where(
@@ -1389,6 +1415,7 @@ async def remove_media_tag(
         )
 
     await db.delete(association)
+    _note_media(db, "media.updated", media_id, await _visible_world_legacies(db, media))
     await db.commit()
 
     logger.info(

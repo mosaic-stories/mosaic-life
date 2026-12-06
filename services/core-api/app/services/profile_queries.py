@@ -24,7 +24,7 @@ from ..schemas.profile import (
     VisibilityContext,
 )
 from .connection import is_connected as check_connected
-from .legacy import get_profile_image_url, get_story_counts
+from .legacy import get_profile_image_url, get_story_counts, viewable_legacy_ids
 from .story import create_content_preview
 
 logger = logging.getLogger(__name__)
@@ -129,7 +129,7 @@ async def get_profile_by_username(
     )
 
     legacies = (
-        await _list_profile_legacies(db, user.id)
+        await _list_profile_legacies(db, user.id, viewer_user_id)
         if visibility_context.show_legacies
         else None
     )
@@ -158,7 +158,7 @@ async def get_profile_by_username(
 
 
 async def _list_profile_legacies(
-    db: AsyncSession, profile_user_id: UUID
+    db: AsyncSession, profile_user_id: UUID, viewer_user_id: UUID | None
 ) -> list[ProfileLegacyCard]:
     result = await db.execute(
         select(Legacy)
@@ -169,12 +169,19 @@ async def _list_profile_legacies(
     )
     legacies = result.scalars().all()
     story_counts = await get_story_counts(db, [legacy.id for legacy in legacies])
+    # Artwork follows the legacy: no signed URL for a legacy the viewer may
+    # not see (media-access, "Withdrawal bounds new downloads").
+    with_artwork = await viewable_legacy_ids(
+        db, [legacy.id for legacy in legacies], viewer_user_id
+    )
 
     return [
         ProfileLegacyCard(
             id=legacy.id,
             name=legacy.name,
-            subject_photo_url=get_profile_image_url(legacy),
+            subject_photo_url=(
+                get_profile_image_url(legacy) if legacy.id in with_artwork else None
+            ),
             story_count=story_counts.get(legacy.id, 0),
         )
         for legacy in legacies

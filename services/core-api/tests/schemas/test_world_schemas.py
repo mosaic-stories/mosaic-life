@@ -41,6 +41,7 @@ def _view() -> WorldView:
         nodes=[],
         claims=[],
         stories=[],
+        media=[],
         users=[],
     )
 
@@ -84,4 +85,12 @@ def test_viewer_role_must_be_a_member_role() -> None:
 
 def test_view_serializes_without_request_bookkeeping() -> None:
     dumped = _view().model_dump()
-    assert set(dumped) == {"legacy", "viewer", "nodes", "claims", "stories", "users"}
+    assert set(dumped) == {
+        "legacy",
+        "viewer",
+        "nodes",
+        "claims",
+        "stories",
+        "media",
+        "users",
+    }

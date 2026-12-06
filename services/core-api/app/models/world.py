@@ -22,7 +22,16 @@ from sqlalchemy.sql import func
 
 from ..database import Base
 
-REF_TYPES = ("node", "claim", "story", "user", "legacy", "member", "state")
+REF_TYPES = (
+    "node",
+    "claim",
+    "story",
+    "user",
+    "legacy",
+    "member",
+    "state",
+    "media",
+)
 
 # SQLite only autoincrements INTEGER primary keys, PostgreSQL wants BIGINT.
 _BigId = BigInteger().with_variant(Integer(), "sqlite")
