@@ -26,7 +26,7 @@ Depends on: 3.
 - [x] 4.1 [opus] Add `DELETE /api/stories/{story_id}/teller`: named member only, read access required (404 for drafts as in `story-access`). It clears the teller, records the decline, notifies the author and notes the change (design D3). Verify with tests for the named member, the author (refused, since the author edits through update), another member (403) and an unreadable story. Also check that `story-access` "Write access is never inferred from read access" still holds
 - [x] 4.2 [sonnet] Send `story_teller_named` once, from story writes and membership or link grant changes, when the named member can read the story after the save. Deduplicate per story, member and type. Verify with tests for publish-later, visibility-change, concurrent grant and save delivering just once, a second save that sends no second notice, and a `personal` story that sends none. Then run `just validate-backend`
 
-- [ ] 4.3 [sonnet] Extend the existing public privacy contact and teller help with byline, redaction and withdrawal choices. Document the private verification and response workflow for support. Verify in a signed-out browser that the contact is reachable and does not require a story link or login.
+- [x] 4.3 [sonnet] Extend the existing public privacy contact and teller help with byline, redaction and withdrawal choices. Document the private verification and response workflow for support. Verify in a signed-out browser that the contact is reachable and does not require a story link or login.
 
 ## 5. Snapshot and people read (PR 5)
 Depends on: 3. Parallel with: 4, 6.
@@ -51,7 +51,7 @@ Depends on: 3 (types). Parallel with: 4, 5, 6.
 Depends on: 5, 7.
 
 - [x] 8.1 [sonnet] Add a "Told by" control to `StoryEditPage` under the visibility pills. It reads "Told by you", and its menu lists the subject, members and people from `listPeople`, plus "Someone else…". "Someone else…" opens a small dialog with a name field and the two confirmation choices. The teller saves through the existing serialized autosave. A new story's first-input create includes the teller if one was chosen. Verify with component tests for each choice, the confirmation being required, and no write on opening the menu. Then run `just validate-frontend`
-- [ ] 8.2 [owner] Review the copy for "Told by", "Someone else…", the two confirmation lines, the notification text and "Remove my name" against the product's warm register
+- [x] 8.2 [owner] Review the copy for "Told by", "Someone else…", the two confirmation lines, the notification text and "Remove my name" against the product's warm register
 
 ## 9. Web: remove my name and filter (PR 9)
 Depends on: 4, 7.
@@ -68,9 +68,9 @@ Depends on: 5.
 ## 11. Verification and archive
 Depends on: 1–10.
 
-- [ ] 11.1 [main] In the compose stack, as an `advocate`, write a story and name the legacy's subject as teller, confirming if the subject has no account. Record the byline on the read page, the legacy story card and Overview's recent stories. Change the teller to "Someone else…" without confirming and record that it cannot save. Then confirm and record that it saves
-- [ ] 11.2 [main] As the author, name a second member on a `private` draft and record that no notification exists. Publish and record exactly one notification for that member. As that member, choose "Remove my name", then record the byline as author-only, the author's notification, and that naming them again is refused
-- [ ] 11.3 [main] As a third user who is not a member, call `/api/persons/match-candidates?name=` with the new teller's name and with a photo-tagged person's name, and record that neither is returned and that a private subject appears only after the manager opts in. Remove the opt-in and repeat, checking the count and a direct identifier. Record the snapshot `people` collection and a sync after a teller change, for a member who can read the story and for one who cannot (304 and no changed items)
-- [ ] 11.4 [main] Delete the story naming the new person and record that the person record is gone. Request an export and record the teller and `people` sections
+- [x] 11.1 [main] In the compose stack, as an `advocate`, write a story and name the legacy's subject as teller, confirming if the subject has no account. Record the byline on the read page, the legacy story card and Overview's recent stories. Change the teller to "Someone else…" without confirming and record that it cannot save. Then confirm and record that it saves
+- [x] 11.2 [main] As the author, name a second member on a `private` draft and record that no notification exists. Publish and record exactly one notification for that member. As that member, choose "Remove my name", then record the byline as author-only, the author's notification, and that naming them again is refused
+- [x] 11.3 [main] As a third user who is not a member, call `/api/persons/match-candidates?name=` with the new teller's name and with a photo-tagged person's name, and record that neither is returned and that a private subject appears only after the manager opts in. Remove the opt-in and repeat, checking the count and a direct identifier. Record the snapshot `people` collection and a sync after a teller change, for a member who can read the story and for one who cannot (304 and no changed items)
+- [x] 11.4 [main] Delete the story naming the new person and record that the person record is gone. Request an export and record the teller and `people` sections
 - [ ] 11.5 [main] On staging, repeat 11.1 and 11.2 and record the `core_api_story_teller_changes_total` counts
 - [ ] 11.6 [main] Archive the change with `/opsx:archive` after the last PR merges. If `story-attachments` archived first, rebase this change's `world-snapshot` deltas on its text before archiving
