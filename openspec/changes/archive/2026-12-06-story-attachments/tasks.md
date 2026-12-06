@@ -95,10 +95,10 @@ Depends on: 6, 7.
 
 Depends on: 1–12.
 
-- [ ] 13.1 [main] In the compose stack, as an `advocate`: open a new story, add a photo before typing, and record that the draft exists and the photo is attached. Type a sentence and publish as `private`. Record that the legacy's Media tab does not list the photo
-- [ ] 13.2 [main] As a second member of the same legacy: open the story and record the photo row and the dialog. Open `/api/media/{id}/content` for the photo and record the redirect. Have the author change the story to `personal`, then record that the same content request answers 404 and the story is gone from the second member's snapshot
-- [ ] 13.3 [main] As the author, attach a photo to a new draft, and as the second member record that `getWorld` with the previous tag answers 304 and the event stream sends nothing. Then, as a member of two legacies that share a gallery photo, open that photo and record success
-- [ ] 13.4 [main] Request an export as the author and record its media entries (with `content_url`) and `story_attachments`. Delete a throwaway account that owned a gallery photo and record that its object is gone from the bucket (rustfs console or `aws s3api head-object` against the local endpoint)
-- [ ] 13.5 [main] On staging: repeat 13.1 and 13.2, and record `core_api_story_attachments_total` and the duration of `GET /api/media/{id}/content` before and after
-- [ ] 13.6 [main] Verify origin mismatches are denied, the linked-legacy preview matches actual access, withdrawal immediately denies new reads and an old signed URL expires within five minutes. Record large-gallery snapshot and thumbnail read latency.
-- [ ] 13.7 [main] Archive the change with `/opsx:archive` after the last PR merges
+- [x] 13.1 [main] In the compose stack, as an `advocate`: open a new story, add a photo before typing, and record that the draft exists and the photo is attached. Type a sentence and publish as `private`. Record that the legacy's Media tab does not list the photo
+- [x] 13.2 [main] As a second member of the same legacy: open the story and record the photo row and the dialog. Open `/api/media/{id}/content` for the photo and record the redirect. Have the author change the story to `personal`, then record that the same content request answers 404 and the story is gone from the second member's snapshot
+- [x] 13.3 [main] As the author, attach a photo to a new draft, and as the second member record that `getWorld` with the previous tag answers 304 and the event stream sends nothing. Then, as a member of two legacies that share a gallery photo, open that photo and record success
+- [x] 13.4 [main] Request an export as the author and record its media entries (with `content_url`) and `story_attachments`. Delete a throwaway account that owned a gallery photo and record that its object is gone from the bucket (rustfs console or `aws s3api head-object` against the local endpoint)
+- [x] 13.5 [main] On staging: repeat 13.1 and 13.2, and record `core_api_story_attachments_total` and the duration of `GET /api/media/{id}/content` before and after
+- [x] 13.6 [main] Verify origin mismatches are denied, the linked-legacy preview matches actual access, withdrawal immediately denies new reads and an old signed URL expires within five minutes. Record large-gallery snapshot and thumbnail read latency.
+- [x] 13.7 [main] Archive the change with `/opsx:archive` after the last PR merges

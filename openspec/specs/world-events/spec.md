@@ -18,7 +18,7 @@ The World API SHALL offer members a Server-Sent Events stream for one legacy. Ca
 - **THEN** the request is refused and no event is delivered
 
 ### Requirement: Events describe only what the subscriber can see
-An event that names a story, a claim or an app-state document SHALL be delivered to a subscriber only when that subscriber may read the item named. When a subscriber's view changed in a way no visible item describes, the stream SHALL deliver a `sync` event that names nothing. When a subscriber's view did not change, the stream SHALL deliver nothing.
+An event that names a story, a claim, a media item or an app-state document SHALL be delivered to a subscriber only when that subscriber may read the item named. When a subscriber's view changed in a way no visible item describes, the stream SHALL deliver a `sync` event that names nothing. When a subscriber's view did not change, the stream SHALL deliver nothing.
 
 #### Scenario: Another member confirms a claim
 - **WHEN** a member confirms a claim that a subscribed member can see
@@ -39,6 +39,18 @@ An event that names a story, a claim or an app-state document SHALL be delivered
 #### Scenario: Suggested claims and an admirer
 - **WHEN** gathering produces new `proposed` claims while an `admirer` is subscribed
 - **THEN** the `admirer` receives no event
+
+#### Scenario: A photo is added to the gallery
+- **WHEN** a member confirms a photo uploaded to a legacy's gallery while another member is subscribed
+- **THEN** the subscriber receives a `media.created` event naming that photo
+
+#### Scenario: A photo is attached to a readable story
+- **WHEN** an author attaches a photo to a published story a subscriber can read
+- **THEN** the subscriber receives a `story.updated` event naming that story
+
+#### Scenario: A photo is attached to a draft
+- **WHEN** an author attaches a photo to their draft while another member is subscribed
+- **THEN** that subscriber receives no event
 
 ### Requirement: Streams resume
 Every event SHALL carry a position. A client that reconnects and presents the last position it received SHALL be told if its view changed while it was away.
