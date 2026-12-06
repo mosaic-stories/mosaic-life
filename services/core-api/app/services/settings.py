@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..adapters.storage import get_storage_adapter
 from ..config import get_settings
 from ..models.ai import AIConversation
 from ..models.app_state import AppState
@@ -22,6 +23,7 @@ from ..models.media import Media
 from ..models.notification import Notification
 from ..models.question_response import QuestionResponse
 from ..models.story import Story
+from ..models.story_attachment import StoryAttachment
 from ..models.support_request import SupportRequest
 from ..models.user import User
 from ..models.user_session import UserSession
@@ -38,6 +40,8 @@ from ..schemas.stats import UserStatsResponse
 from .activity import clear_user_activity
 from .email import send_data_export_email
 from .knowledge import ClaimNotFound, recalculate_claim_status, remove_story_knowledge
+from .media import world_legacies_by_media
+from .media_storage_cleanup import attempt_storage_cleanup, enqueue_storage_cleanup
 from .profile import note_user_updated
 from .world_changes import discard_noted_changes, note_change, note_story_fanout
 
@@ -541,6 +545,29 @@ async def delete_user_account(
             await note_story_fanout(db, story_id, story_legacy_ids, "story.removed")
             await remove_story_knowledge(db, story_id)
 
+        # Owned media go with the account (story-attachments D8). The users
+        # cascade removes the rows, so read them first. Every stored file gets a
+        # durable cleanup row in this transaction; confirmed items, the only
+        # ones others can see, are noted as removed in each legacy that shows
+        # them (gallery, or a story they are attached to). The cascade is a
+        # bulk path the tripwire cannot see; tests cover it directly.
+        owned_media = (
+            await db.execute(
+                select(Media.id, Media.storage_path, Media.confirmed_at).where(
+                    Media.owner_id == user_id
+                )
+            )
+        ).all()
+        storage_paths = [path for _, path, _ in owned_media if path]
+        confirmed_media_ids = [
+            media_id for media_id, _, confirmed in owned_media if confirmed is not None
+        ]
+        media_legacies = await world_legacies_by_media(db, confirmed_media_ids)
+        for media_id in sorted(media_legacies, key=str):
+            for legacy_id in sorted(media_legacies[media_id], key=str):
+                note_change(db, legacy_id, "media.removed", "media", media_id)
+        await enqueue_storage_cleanup(db, storage_paths)
+
         await db.delete(user)
         await db.flush()
 
@@ -555,6 +582,16 @@ async def delete_user_account(
     except Exception:
         await db.rollback()
         raise
+
+    # The account is gone. Removing its files is attempted now; a failure is
+    # logged and counted and leaves the cleanup rows for retry, but never
+    # fails or undoes the deletion.
+    if storage_paths:
+        outcome = await attempt_storage_cleanup(db, get_storage_adapter, storage_paths)
+        logger.info(
+            "account.media_files_deleted",
+            extra={"count": outcome.deleted, "failed": outcome.failed},
+        )
 
 
 def _create_export_token(user_id: UUID) -> tuple[str, datetime]:
@@ -827,6 +864,32 @@ async def get_user_data_export(
         for media_id, legacy_id, role in media_assoc_result.fetchall()
     ]
 
+    # Attachments of the member's own stories, in story then position order.
+    attachment_rows: list[StoryAttachment] = []
+    if stories:
+        attachment_result = await db.execute(
+            select(StoryAttachment)
+            .where(StoryAttachment.story_id.in_([story.id for story in stories]))
+            .order_by(StoryAttachment.story_id, StoryAttachment.position)
+        )
+        attachment_rows = list(attachment_result.scalars().all())
+    story_attachments = [
+        {
+            "story_id": str(row.story_id),
+            "media_id": str(row.media_id),
+            "role": row.role,
+            "position": row.position,
+            "range": row.range,
+            "added_by": str(row.added_by),
+        }
+        for row in attachment_rows
+    ]
+
+    # Stable, absolute links to the content route. They work for the signed-in
+    # owner while the account exists. Never a signed storage URL: those expire
+    # within the export link's lifetime (story-attachments D7).
+    api_base = get_settings().api_url.rstrip("/")
+
     membership_result = await db.execute(
         select(LegacyMember).where(LegacyMember.user_id == user_id)
     )
@@ -887,11 +950,23 @@ async def get_user_data_export(
                 "content_type": item.content_type,
                 "size_bytes": item.size_bytes,
                 "storage_path": item.storage_path,
+                "caption": item.caption,
+                "date_taken": item.date_taken,
+                "location": item.location,
+                "era": item.era,
+                "confirmed_at": item.confirmed_at.isoformat()
+                if item.confirmed_at
+                else None,
+                # An unconfirmed upload has no readable content yet.
+                "content_url": f"{api_base}/api/media/{item.id}/content"
+                if item.confirmed_at
+                else None,
                 "created_at": item.created_at.isoformat(),
             }
             for item in media_items
         ],
         "media_associations": media_associations,
+        "story_attachments": story_attachments,
         "memberships": [
             {
                 "legacy_id": str(member.legacy_id),

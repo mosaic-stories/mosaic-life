@@ -24,6 +24,7 @@ from ..services import legacy as legacy_service
 from ..services import member as member_service
 from ..services import member_profile as member_profile_service
 from ..services import media as media_service
+from .no_store import private_no_store
 from pydantic import BaseModel
 
 
@@ -33,7 +34,12 @@ class RoleUpdate(BaseModel):
     role: str
 
 
-router = APIRouter(prefix="/api/legacies", tags=["legacies"])
+# Legacy responses carry signed artwork URLs: private, never stored.
+router = APIRouter(
+    prefix="/api/legacies",
+    tags=["legacies"],
+    dependencies=[Depends(private_no_store)],
+)
 logger = logging.getLogger(__name__)
 
 

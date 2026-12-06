@@ -46,3 +46,11 @@ A newly captured story and source SHALL begin author-only. Sharing SHALL offer n
 #### Scenario: Public publishing requested directly
 - **WHEN** a client requests public visibility for a captured story, or attaches a capture source to an already public story
 - **THEN** the service rejects the write and preserves the prior audience
+
+#### Scenario: A capture source as legacy artwork
+- **WHEN** a legacy's creator sets a capture source as the legacy's profile or background image
+- **THEN** the service rejects the write and the legacy's artwork is unchanged
+
+#### Scenario: An ordinary story goes public
+- **WHEN** the author of a story with no capture source makes it public
+- **THEN** the story becomes public as before

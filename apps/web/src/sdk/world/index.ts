@@ -54,3 +54,29 @@ export {
   type WorldEventType,
   type WorldSubscriptionOptions,
 } from './subscription';
+export {
+  attachMedia,
+  confirmMediaUpload,
+  createMediaUpload,
+  detachMedia,
+  listStoryAttachments,
+  putUpload,
+  type AttachmentRole,
+  type AttachmentWrite,
+  type CreateMediaUploadBody,
+  type WorldAttachment,
+  type WorldAttachmentList,
+  type WorldAttachmentWithMedia,
+  type WorldMedia,
+  type WorldMediaUpload,
+  type WorldMediaUploadRequest,
+} from './attachments';
+export {
+  getStoryAudience,
+  type StoryAudienceOptions,
+  type WorldAudienceDerivedText,
+  type WorldAudienceFile,
+  type WorldAudienceGalleryLegacy,
+  type WorldAudienceLegacy,
+  type WorldStoryAudience,
+} from './audience';

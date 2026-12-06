@@ -45,6 +45,14 @@ The design's "Current state" rows for Media, Media access, World API and Export,
 
 **Owner decision, 2026-12-05.** New captures start visible only to the author. Before sharing with a named legacy, show every effective legacy audience, including active link grants, the files and derived text being shared, and any existing gallery audience. Public publishing of new captures is deferred. Enforce the capture restriction on the server across story publish, visibility updates and attachment writes. C persists capture provenance on the resulting story even after detachment. Reject attaching a capture source to a public story or assigning it as publicly visible legacy artwork. Ordinary stories retain their existing visibility choices. The author sees a preview derived from the same current grants as the read rule. If the effective audience expands before confirmation, refresh the preview and ask again.
 
+**Capture rule implementation.** `app/services/capture_rules.py` decides what counts as a capture. `is_captured_story` is true today when the story has a `source` attachment; C adds its persisted provenance there. Before anything changes, the service answers 422 for:
+
+- `public` on a captured story, through story create, story update and Evolve accept;
+- a `source` attached to a public story, or a `source` that is legacy artwork;
+- a capture source set as a legacy's profile or background image, whatever the legacy's visibility.
+
+`getStoryAudience` (D5) is the preview. Its `audience_version` digests the visibility, each audience legacy with how it is reached, and the files. A story update or Evolve accept on a captured story may send it back as `confirmed_audience`. When the audience differs, the write answers 409 `{code: "audience_changed", message, audience}` with the refreshed preview and changes nothing. Without the token, writes behave as before.
+
 Authorize each new media read and signed URL issuance against current grants, including thumbnails, direct content, exports and requests to resume playback. Cap media download URLs at 300 seconds from issuance across all signers. A new request using an existing URL is valid only until its expiry. Upload URL lifetimes are independent. Apply private, non-cacheable responses to protected content and redirects.
 
 **Implementation.** New `app/services/media_access.py`:
@@ -108,6 +116,7 @@ All are under `/api/world/v1/legacies/{legacy_id}`, use `world_access`, are tagg
 | `confirmMediaUpload` | `POST /media/{media_id}/confirm` | Owner only, and the stored upload origin must equal the route legacy. Runs D4. Returns `WorldMedia`. Notes `media.created` when the item is in this legacy's gallery |
 | `getMediaContent` | `GET /media/{media_id}/content` | `require_media_read`. The item must be in this legacy's gallery or attached to a story of this legacy (else 404). 307 to a fresh signed URL, `Cache-Control: no-store` |
 | `listStoryAttachments` | `GET /stories/{story_id}/attachments` | `require_story_read_access`. The story must be in this legacy. Returns `{attachments: [{media: WorldMedia, role, position, range}]}` filtered by `can_read_media` |
+| `getStoryAudience` | `GET /stories/{story_id}/audience` | Author only (403), 404 as for attaching. Optional `visibility` and `legacy_ids` (the caller's own legacies, else 422) preview a change. Returns `{visibility, legacy_ids, draft, captured, public, only_you, audiences: [{legacy_id, legacy_name, via: story_legacy \| link, via_legacy_id, member_count}], files: [{media_id, filename, content_type, role, in_gallery, gallery_audiences}], derived_text: [], audience_version}` from the grants `can_read_story` and `can_read_media` use. `Cache-Control: private, no-store` |
 | `attachMedia` | `PUT /stories/{story_id}/attachments/{media_id}` | Body `{role, position?, range?}`. Runs D2. Returns the attachment |
 | `detachMedia` | `DELETE /stories/{story_id}/attachments/{media_id}` | Runs D2. Answers 204, and 404 when no such attachment exists |
 
@@ -127,7 +136,7 @@ Persist the originating legacy for every World upload before issuing its upload 
 
   `WorldStory` gains `attachments: [{media_id, role, position, range}]`, `WorldView` gains `media: [WorldMedia]`, and `WorldPresent` gains `media`. Media owners join the `users` collection. `build_delta` includes changed media and the media attached to changed stories.
 - **Change log.** A migration extends the `ref_type` check constraint and `REF_TYPES` with `media`. `_COLLECTION_OF_REF` maps `media` to `media`, and `ChangedIds` gains `media`.
-  - `attach` and `detach` note `story.updated` for the story in each of its legacies, and `media.updated` for the item in the same legacies.
+  - `attach` and `detach` note `story.updated` for the story in each of its legacies, and nothing for the media item. The delta already carries the media attached to a changed story, and `present` drops media that leave the view. Noting `media.updated` too would resend an unchanged gallery photo to members who cannot see the story, which breaks "a change the caller cannot see SHALL NOT alter the caller's sync response" (found in task 7.1).
   - Gallery writes in `services/media.py` note `media.created`, `media.updated` or `media.removed` for each gallery legacy. These cover confirm with a gallery association, metadata, tag and people edits, association with a legacy, and delete.
   - Story deletion and visibility changes need no media note. `present` drops media that leave the view, and the story change already moves the digest.
 - **Events.** `on_wake` types `media.created`, `media.updated` and `media.removed` for media in the subscriber's view. Anything else falls to `sync`, as for stories and claims.
@@ -180,7 +189,7 @@ Persist the originating legacy for every World upload before issuing its upload 
 
 ### Contract
 
-Six operations, as in D5, all experimental and additive. Run `just world-openapi` and `just world-sdk`; the `world-contract` CI job enforces both. The developer guide gains a media and attachments section covering upload, the attach flow, the read rule, content addresses and the change kinds.
+Seven operations, as in D5, all experimental and additive. Run `just world-openapi` and `just world-sdk`; the `world-contract` CI job enforces both. The developer guide gains a media and attachments section covering upload, the attach flow, the read rule, content addresses and the change kinds.
 
 ### Observability
 
@@ -190,12 +199,13 @@ Six operations, as in D5, all experimental and additive. Run `just world-openapi
   - `world.media.confirm` (`legacy_id`, `outcome`)
   - `world.attachments.write` (`legacy_id`, `story_id`, `action` attach|detach, `role`)
   - `world.attachments.list` (`legacy_id`, `count`)
+  - `world.story.audience` (`legacy_id`, `story_id`, `audience_count`, `file_count`)
 - **Metrics:**
   - `core_api_story_attachments_total{action,role}` (counter)
   - `core_api_media_confirm_rejected_total{reason}` (counter; `oversize`, `size_mismatch`, `missing`)
   - `core_api_media_file_delete_failures_total` (counter)
   - The existing `AUTHZ_DECISIONS` counter, with the new reasons
-- **Logs:** `media.attached` and `media.detached` (`story_id`, `media_id`, `user_id`, `role`), `media.access_denied` (`media_id`, `user_id`, `surface`), `media.upload_size_mismatch`, `account.media_files_deleted` (`count`, `failed`). File names and captions are never logged.
+- **Logs:** `media.attached` and `media.detached` (`story_id`, `media_id`, `user_id`, `role`), `media.access_denied` (`media_id`, `user_id`, `surface`), `media.upload_size_mismatch`, `account.media_files_deleted` (`count`, `failed`), `capture.placement_refused` (`surface`, ids) and `story.audience_changed` (`story_id`, `surface`). File names and captions are never logged.
 
 ## Risks / Trade-offs
 

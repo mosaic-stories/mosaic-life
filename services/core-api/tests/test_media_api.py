@@ -13,6 +13,9 @@ from app.models.person import Person
 from app.models.tag import Tag
 from app.models.user import User
 
+# Gallery writes must note a world change (see tests/world_tripwire.py).
+pytestmark = pytest.mark.usefixtures("media_tripwire")
+
 
 class TestRequestUploadUrl:
     """Tests for POST /api/media/upload-url."""

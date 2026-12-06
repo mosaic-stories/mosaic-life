@@ -150,5 +150,6 @@ async def accept_session(
         user_id=session_data.user_id,
         background_tasks=background_tasks,
         visibility=data.visibility if data is not None else None,
+        confirmed_audience=data.confirmed_audience if data is not None else None,
     )
     return EvolutionSessionResponse.model_validate(evo_session)

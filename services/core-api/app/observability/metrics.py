@@ -96,6 +96,25 @@ CSRF_REJECTIONS = Counter(
     ["path"],
 )
 
+# --- Media upload integrity metrics ---
+
+MEDIA_CONFIRM_REJECTED = Counter(
+    "core_api_media_confirm_rejected_total",
+    "Media upload confirmations rejected after checking the stored object",
+    ["reason"],  # oversize | size_mismatch | missing
+)
+
+MEDIA_FILE_DELETE_FAILURES = Counter(
+    "core_api_media_file_delete_failures_total",
+    "Media file deletions in storage that failed and were kept for retry",
+)
+
+STORY_ATTACHMENTS = Counter(
+    "core_api_story_attachments_total",
+    "Story attachment writes",
+    ["action", "role"],  # action: attach | detach; role: source | illustration
+)
+
 # --- AI rate-limiting metrics ---
 
 AI_RATE_LIMIT_REJECTIONS = Counter(

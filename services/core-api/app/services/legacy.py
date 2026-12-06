@@ -90,8 +90,39 @@ def can_invite_role(actor_role: str, target_role: str) -> bool:
     return can_manage_role(actor_role, target_role)
 
 
+async def viewable_legacy_ids(
+    db: AsyncSession, legacy_ids: list[UUID], viewer_id: UUID | None
+) -> set[UUID]:
+    """Which of ``legacy_ids`` the viewer may see now: public, or a member.
+
+    Legacy artwork follows the legacy: a signed artwork URL is issued only to a
+    viewer who may see the legacy at the time of the request. Surfaces that
+    list legacies without authorizing each one (a profile page, the activity
+    feed, an author's top legacies) use this before calling
+    ``get_profile_image_url`` or ``get_background_image_url``.
+    """
+    if not legacy_ids:
+        return set()
+    public = select(Legacy.id).where(
+        Legacy.id.in_(legacy_ids), Legacy.visibility == "public"
+    )
+    visible = set((await db.execute(public)).scalars().all())
+    if viewer_id is not None:
+        member = select(LegacyMember.legacy_id).where(
+            LegacyMember.legacy_id.in_(legacy_ids),
+            LegacyMember.user_id == viewer_id,
+            LegacyMember.role != "pending",
+        )
+        visible.update((await db.execute(member)).scalars().all())
+    return visible
+
+
 def get_profile_image_url(legacy: Legacy) -> str | None:
-    """Get the download URL for a legacy's profile image."""
+    """Get the download URL for a legacy's profile image.
+
+    The caller must already have checked that the viewer may see the legacy
+    (see ``viewable_legacy_ids``). The URL expires within 300 seconds.
+    """
     if not legacy.profile_image or not legacy.profile_image.storage_path:
         return None
     storage = get_storage_adapter()
@@ -99,7 +130,10 @@ def get_profile_image_url(legacy: Legacy) -> str | None:
 
 
 def get_background_image_url(legacy: Legacy) -> str | None:
-    """Get the download URL for a legacy's background image."""
+    """Get the download URL for a legacy's background image.
+
+    The caller must already have checked that the viewer may see the legacy.
+    """
     if not legacy.background_image or not legacy.background_image.storage_path:
         return None
     storage = get_storage_adapter()

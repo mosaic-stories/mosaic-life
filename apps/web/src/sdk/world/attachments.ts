@@ -1,0 +1,168 @@
+// Media and story attachments: start an upload, put the file, confirm it, then
+// attach it to a story (or take it off again). Experimental, like the rest of
+// the World API.
+//
+// The write order is `createMediaUpload` -> `putUpload` -> `confirmMediaUpload`
+// -> `attachMedia`. A photo that belongs to a story only is created with
+// `gallery: false` (the default), so it never lands in a legacy's gallery.
+import { unwrap, WorldApiError, type WorldClient } from './client';
+import type { components } from './schema';
+
+/** A media item as the World API shows it; `content_path` is a stable address. */
+export type WorldMedia = components['schemas']['WorldMedia'];
+/** An upload the client may now PUT to, then confirm. */
+export type WorldMediaUpload = components['schemas']['WorldMediaUpload'];
+/** Body of `createMediaUpload`. */
+export type WorldMediaUploadRequest = components['schemas']['WorldMediaUploadRequest'];
+/** One attachment of a story, without its media. */
+export type WorldAttachment = components['schemas']['WorldAttachment'];
+/** One attachment of a story with its media item. */
+export type WorldAttachmentWithMedia = components['schemas']['WorldAttachmentWithMedia'];
+/** The media attached to one story, in position order. */
+export type WorldAttachmentList = components['schemas']['WorldAttachmentList'];
+/** Body of `attachMedia`. */
+export type AttachmentWrite = components['schemas']['AttachmentWrite'];
+export type AttachmentRole = AttachmentWrite['role'];
+
+export interface CreateMediaUploadBody {
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  /** Add the item to this legacy's gallery when confirmed. Default false. */
+  gallery?: boolean;
+}
+
+/**
+ * Start an upload for a legacy. Returns the media id and a presigned address to
+ * `putUpload` to. Throws `WorldApiError`: 400 for a type or size that is not
+ * allowed, 403 below `advocate` or for a non-member.
+ */
+export async function createMediaUpload(
+  client: WorldClient,
+  legacyId: string,
+  body: CreateMediaUploadBody,
+  signal?: AbortSignal,
+): Promise<WorldMediaUpload> {
+  const res = unwrap(
+    await client.POST('/api/world/v1/legacies/{legacy_id}/media/uploads', {
+      params: { path: { legacy_id: legacyId } },
+      body: {
+        filename: body.filename,
+        content_type: body.contentType,
+        size_bytes: body.sizeBytes,
+        gallery: body.gallery ?? false,
+      },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+  if (res.notModified || !res.data) throw new Error('World API answered without a body');
+  return res.data;
+}
+
+/**
+ * PUT the file to the presigned address from `createMediaUpload`, carrying
+ * exactly the headers it returned. This is a plain `fetch` to storage, not a
+ * World call: no credentials are sent, and the address is used as given.
+ * Throws `WorldApiError` with the storage status when the PUT is refused.
+ */
+export async function putUpload(
+  upload: Pick<WorldMediaUpload, 'upload_url' | 'upload_headers'>,
+  file: Blob,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await globalThis.fetch(upload.upload_url, {
+    method: 'PUT',
+    body: file,
+    headers: upload.upload_headers,
+    credentials: 'omit',
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok) throw new WorldApiError(res.status, undefined, res.statusText);
+}
+
+/**
+ * Confirm a stored upload. The server checks the stored size against the one
+ * declared. Throws `WorldApiError`: 400 when the file is missing, oversize or
+ * the wrong size (the item is removed), 404 for an upload that is not the
+ * caller's or was started for another legacy.
+ */
+export async function confirmMediaUpload(
+  client: WorldClient,
+  legacyId: string,
+  mediaId: string,
+  signal?: AbortSignal,
+): Promise<WorldMedia> {
+  const res = unwrap(
+    await client.POST('/api/world/v1/legacies/{legacy_id}/media/{media_id}/confirm', {
+      params: { path: { legacy_id: legacyId, media_id: mediaId } },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+  if (res.notModified || !res.data) throw new Error('World API answered without a body');
+  return res.data;
+}
+
+/**
+ * The media attached to a story, in position order, each with its role. Throws
+ * `WorldApiError`: 403 for a non-member, 404 when the story is not in this
+ * legacy or the caller may not read it.
+ */
+export async function listStoryAttachments(
+  client: WorldClient,
+  legacyId: string,
+  storyId: string,
+  signal?: AbortSignal,
+): Promise<WorldAttachmentList> {
+  const res = unwrap(
+    await client.GET('/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments', {
+      params: { path: { legacy_id: legacyId, story_id: storyId } },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+  if (res.notModified || !res.data) throw new Error('World API answered without a body');
+  return res.data;
+}
+
+/**
+ * Attach a confirmed media item to a story. Attaching again updates the
+ * attachment. Throws `WorldApiError`: 403 below `advocate`, 404 when the story
+ * is not in this legacy, 422 when the attachment or the media is not acceptable.
+ */
+export async function attachMedia(
+  client: WorldClient,
+  legacyId: string,
+  storyId: string,
+  mediaId: string,
+  body: AttachmentWrite,
+  signal?: AbortSignal,
+): Promise<WorldAttachment> {
+  const res = unwrap(
+    await client.PUT('/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments/{media_id}', {
+      params: { path: { legacy_id: legacyId, story_id: storyId, media_id: mediaId } },
+      body,
+      ...(signal ? { signal } : {}),
+    }),
+  );
+  if (res.notModified || !res.data) throw new Error('World API answered without a body');
+  return res.data;
+}
+
+/**
+ * Take a media item off a story; the media itself stays. Throws
+ * `WorldApiError`: 403 below `advocate`, 404 when the story is not in this
+ * legacy or no such attachment exists.
+ */
+export async function detachMedia(
+  client: WorldClient,
+  legacyId: string,
+  storyId: string,
+  mediaId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  unwrap(
+    await client.DELETE('/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments/{media_id}', {
+      params: { path: { legacy_id: legacyId, story_id: storyId, media_id: mediaId } },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+}

@@ -117,7 +117,9 @@ class Settings(BaseModel):
     # Upload limits
     max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
     upload_url_expiry_seconds: int = 300  # 5 minutes
-    download_url_expiry_seconds: int = 900  # 15 minutes
+    # Media download URLs: the storage adapter never issues one for longer than
+    # MEDIA_DOWNLOAD_URL_TTL_SECONDS (300), whatever this is set to.
+    download_url_expiry_seconds: int = 300  # 5 minutes
 
     # Allowed content types
     allowed_content_types: list[str] = [

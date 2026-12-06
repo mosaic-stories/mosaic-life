@@ -17,6 +17,8 @@ from ..models.legacy import Legacy, LegacyMember
 from ..models.media import Media
 from ..models.story import Story
 from ..models.user import User
+from .legacy import viewable_legacy_ids
+from .media_access import can_read_media
 
 logger = logging.getLogger(__name__)
 
@@ -586,11 +588,15 @@ async def run_retention_cleanup(db: AsyncSession, batch_size: int = 1000) -> int
 async def enrich_entities(
     db: AsyncSession,
     items: list[tuple[str, UUID]],
+    *,
+    viewer_id: UUID | None,
 ) -> dict[tuple[str, UUID], dict[str, Any]]:
-    """Batch-load entity details for activity items.
+    """Batch-load entity details for activity items shown to ``viewer_id``.
 
     Returns a dict keyed by (entity_type, entity_id) with entity summary dicts.
-    Missing entities (deleted) are omitted from the result.
+    Missing entities (deleted) are omitted from the result, and so is media the
+    viewer may no longer read (``media_access``). A legacy's profile image URL
+    is issued only while the viewer may see the legacy.
     """
     if not items:
         return {}
@@ -610,10 +616,18 @@ async def enrich_entities(
             .options(selectinload(Legacy.profile_image))
             .where(Legacy.id.in_(legacy_ids))
         )
+        legacies = list(rows.scalars().all())
+        with_artwork = await viewable_legacy_ids(
+            db, [legacy.id for legacy in legacies], viewer_id
+        )
         storage = get_storage_adapter()
-        for legacy in rows.scalars().all():
+        for legacy in legacies:
             profile_image_url = None
-            if legacy.profile_image and legacy.profile_image.storage_path:
+            if (
+                legacy.id in with_artwork
+                and legacy.profile_image
+                and legacy.profile_image.storage_path
+            ):
                 profile_image_url = storage.generate_download_url(
                     legacy.profile_image.storage_path
                 )
@@ -686,6 +700,15 @@ async def enrich_entities(
         }
 
         for media in medias:
+            # Activity rows outlive grants: a viewed item may since have
+            # become unreadable. Omit it as if it were deleted.
+            if viewer_id is None:
+                continue
+            allowed, _reason = await can_read_media(
+                db, media, viewer_id, surface="activity"
+            )
+            if not allowed:
+                continue
             result[("media", media.id)] = {
                 "filename": media.filename,
                 "content_type": media.content_type,
@@ -828,7 +851,7 @@ async def get_social_feed(
 
     # 5. Batch-load entity details
     entity_keys = [(a.entity_type, a.entity_id) for a in activities]
-    entity_map = await enrich_entities(db=db, items=entity_keys)
+    entity_map = await enrich_entities(db=db, items=entity_keys, viewer_id=user_id)
 
     # 6. Build response items
     items = []
@@ -945,7 +968,7 @@ async def get_enriched_recent_items(
 
     # Enrich entities
     entity_keys = [(a.entity_type, a.entity_id) for a in activities]
-    entity_map = await enrich_entities(db=db, items=entity_keys)
+    entity_map = await enrich_entities(db=db, items=entity_keys, viewer_id=user_id)
 
     items = [
         {
