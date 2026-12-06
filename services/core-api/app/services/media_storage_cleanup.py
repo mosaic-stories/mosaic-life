@@ -28,7 +28,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..adapters.storage import StorageAdapter
+from ..adapters.storage import StorageAdapter, get_storage_adapter
+from ..database import get_async_session_factory
 from ..models.media_storage_cleanup import MediaStorageCleanup
 from ..observability.metrics import MEDIA_FILE_DELETE_FAILURES
 
@@ -36,6 +37,9 @@ logger = logging.getLogger(__name__)
 
 # Keeps each IN (...) list well below driver parameter limits.
 _CHUNK = 500
+CLEANUP_BATCH_LIMIT = 500
+CLEANUP_INTERVAL_SECONDS = 300
+CLEANUP_RETRY_INTERVAL_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -182,3 +186,37 @@ async def attempt_storage_cleanup(
         with contextlib.suppress(Exception):
             await db.rollback()
         return CleanupResult(failed=len(wanted))
+
+
+async def run_storage_cleanup_worker(stop_event: asyncio.Event) -> None:
+    """Periodically drain durable storage cleanup work until shutdown.
+
+    Failed deletes use a shorter retry interval. All rows remain pending and
+    are retried independently of request-time cleanup attempts.
+    """
+    while not stop_event.is_set():
+        delay = CLEANUP_INTERVAL_SECONDS
+        try:
+            storage = get_storage_adapter()
+            session_factory = get_async_session_factory()
+            async with session_factory() as db:
+                result = await drain_storage_cleanup(
+                    db,
+                    storage,
+                    limit=CLEANUP_BATCH_LIMIT,
+                )
+            if result.failed:
+                delay = CLEANUP_RETRY_INTERVAL_SECONDS
+        except (Exception, asyncio.CancelledError) as exc:
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            logger.error(
+                "media.storage_cleanup_worker_error",
+                extra={"error": type(exc).__name__},
+            )
+            delay = CLEANUP_RETRY_INTERVAL_SECONDS
+
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=delay)
+        except TimeoutError:
+            continue

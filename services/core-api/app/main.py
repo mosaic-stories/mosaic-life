@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from prometheus_client import (
 from .config import get_settings
 from .logging import configure_logging
 from .observability.tracing import configure_tracing
+from .services.media_storage_cleanup import run_storage_cleanup_worker
 from .health import router as health_router
 from .auth.router import router as auth_router
 from .auth.middleware import SessionMiddleware, require_auth
@@ -76,8 +78,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         debug=settings.otel_debug,
     )
     logging.getLogger(__name__).info("core-api.start", extra={"env": settings.env})
-    yield
-    logging.getLogger(__name__).info("core-api.stop")
+    cleanup_stop = asyncio.Event()
+    cleanup_task = asyncio.create_task(run_storage_cleanup_worker(cleanup_stop))
+    try:
+        yield
+    finally:
+        cleanup_stop.set()
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
+        logging.getLogger(__name__).info("core-api.stop")
 
 
 settings = get_settings()

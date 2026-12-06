@@ -11,6 +11,7 @@ tested directly here.
 
 from __future__ import annotations
 
+import asyncio
 from typing import cast
 from uuid import UUID
 
@@ -33,6 +34,7 @@ from app.services.media_storage_cleanup import (
     drain_storage_cleanup,
     enqueue_storage_cleanup,
 )
+from app.services import media_storage_cleanup as cleanup_service
 from app.services.world_snapshot import changes_since
 from tests.test_knowledge_ownership import _delete_account, enforce_foreign_keys  # noqa: F401
 from tests.test_media_access import _attach, _legacy, _media, _member, _story, _user
@@ -301,6 +303,50 @@ class TestAccountDeletion:
 
 
 class TestDrain:
+    async def test_startup_worker_drains_pending_rows_and_stops(
+        self,
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        storage = _Storage(set())
+
+        class _SessionContext:
+            async def __aenter__(self) -> AsyncSession:
+                return db_session
+
+            async def __aexit__(self, *_args: object) -> bool:
+                return False
+
+        stop_event = asyncio.Event()
+        limits: list[int | None] = []
+
+        async def drain(
+            db: AsyncSession,
+            adapter: StorageAdapter,
+            paths: object = None,
+            *,
+            limit: int | None = None,
+        ) -> CleanupResult:
+            assert db is db_session
+            assert adapter is _adapter(storage)
+            limits.append(limit)
+            stop_event.set()
+            return CleanupResult(deleted=0, failed=1)
+
+        monkeypatch.setattr(
+            cleanup_service, "get_storage_adapter", lambda: _adapter(storage)
+        )
+        monkeypatch.setattr(
+            cleanup_service,
+            "get_async_session_factory",
+            lambda: lambda: _SessionContext(),
+        )
+        monkeypatch.setattr(cleanup_service, "drain_storage_cleanup", drain)
+
+        await cleanup_service.run_storage_cleanup_worker(stop_event)
+
+        assert limits == [cleanup_service.CLEANUP_BATCH_LIMIT]
+
     async def test_repeated_attempts_against_the_same_key_are_idempotent(
         self, db_session: AsyncSession
     ) -> None:
