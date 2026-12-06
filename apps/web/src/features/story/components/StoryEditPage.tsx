@@ -262,7 +262,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
       await updateStory.mutateAsync({ storyId: id, data });
       if (sendsVisibility) savedVisibilityRef.current = fieldsRef.current.visibility;
       setSaveState('saved');
-      void invalidateAudience(queryClient, id);
+      void invalidateAudience(queryClient, legacyId, id);
     } catch (err) {
       const refreshed = audienceFromConflict(err);
       if (refreshed) {
@@ -270,7 +270,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         // the refreshed list and ask again.
         conflictRef.current = refreshed;
         setConflict(refreshed);
-        queryClient.setQueryData(audienceKeys.preview(id, { visibility: refreshed.visibility }), refreshed);
+        queryClient.setQueryData(audienceKeys.preview(legacyId, id, { visibility: refreshed.visibility }), refreshed);
         setSaveState('idle');
       } else {
         console.error('Failed to autosave story:', err);
@@ -283,7 +283,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         void runAutosave();
       }
     }
-  }, [updateStory, queryClient]);
+  }, [updateStory, queryClient, legacyId]);
   runAutosaveRef.current = runAutosave;
 
   const scheduleAutosave = useCallback(() => {

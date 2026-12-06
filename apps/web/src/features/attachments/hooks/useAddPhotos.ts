@@ -107,7 +107,7 @@ export function useAddPhotos(legacyId: string, story: string | EnsureStory) {
         }
         await attachMedia(worldClient, legacy, storyId, mediaId, { role: 'illustration' });
         patch(key, { status: 'done' });
-        await invalidateAttachments(queryClient, storyId);
+        await invalidateAttachments(queryClient, legacy, storyId);
       } catch (error) {
         patch(key, { status: 'failed', error: describeFailure(error) });
       }

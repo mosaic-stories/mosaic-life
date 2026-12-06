@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 from unittest.mock import AsyncMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
@@ -27,6 +27,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.associations import MediaLegacy
 from app.models.legacy import Legacy
 from app.models.legacy_link import LegacyLink, LegacyLinkShare
 from app.models.media import Media
@@ -34,9 +35,15 @@ from app.models.story import Story
 from app.models.story_attachment import StoryAttachment
 from app.models.user import User
 from app.models.world import WorldChange
+from app.schemas.world import (
+    WorldAudienceFile,
+    WorldAudienceGalleryLegacy,
+    WorldAudienceLegacy,
+)
 from app.services import capture_rules, story_evolution
 from app.services.media_access import can_read_media
 from app.services.story_access import can_read_story
+from app.services.story_audience import audience_digest
 from tests.conftest import create_auth_headers_for_user
 from tests.test_media_access import _legacy, _media, _member, _story, _user
 from tests.test_story_boundary_world_changes import _story_with_session
@@ -668,6 +675,34 @@ class TestConfirmedAudience:
         assert set(_named(refreshed)) == {str(scene.karen.id)}
         assert await _visibility(db_session, story) == "personal"
 
+    async def test_a_photo_added_to_a_gallery_before_confirmation(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        scene = await _scene(db_session)
+        story, media = await _captured(db_session, scene, visibility="personal")
+        first = await self._token(client, scene, story)
+        assert first["files"][0]["gallery_audiences"] == []
+
+        with _seed():
+            db_session.add(
+                MediaLegacy(
+                    media_id=media.id,
+                    legacy_id=scene.karen.id,
+                    role="primary",
+                    position=0,
+                )
+            )
+            await db_session.commit()
+        stale = await self._share(client, scene, story, first["audience_version"])
+
+        assert stale.status_code == 409
+        refreshed = stale.json()["detail"]["audience"]
+        assert [g["legacy_id"] for g in refreshed["files"][0]["gallery_audiences"]] == [
+            str(scene.karen.id)
+        ]
+        assert refreshed["audience_version"] != first["audience_version"]
+        assert await _visibility(db_session, story) == "personal"
+
     async def test_an_unchanged_audience_or_no_token_proceeds(
         self, client: AsyncClient, db_session: AsyncSession
     ) -> None:
@@ -722,3 +757,49 @@ class TestConfirmedAudience:
         await db_session.rollback()
         await db_session.refresh(story)
         assert story.status == "draft"
+
+
+class TestAudienceDigest:
+    """The token covers every field the preview shows about who can read."""
+
+    @staticmethod
+    def _link_to(via: UUID, target: UUID) -> WorldAudienceLegacy:
+        return WorldAudienceLegacy(
+            legacy_id=target,
+            legacy_name="Pat",
+            via="link",
+            via_legacy_id=via,
+            member_count=2,
+        )
+
+    async def test_a_link_rerouted_through_another_legacy_changes_the_token(
+        self,
+    ) -> None:
+        pat, first, second = uuid4(), uuid4(), uuid4()
+        before = audience_digest("private", [self._link_to(first, pat)], [])
+        after = audience_digest("private", [self._link_to(second, pat)], [])
+        assert before != after
+
+    async def test_gallery_audiences_change_the_token_but_not_their_order(
+        self,
+    ) -> None:
+        def file(galleries: list[UUID]) -> WorldAudienceFile:
+            return WorldAudienceFile(
+                media_id=media_id,
+                filename="photo.jpg",
+                content_type="image/jpeg",
+                role="source",
+                in_gallery=bool(galleries),
+                gallery_audiences=[
+                    WorldAudienceGalleryLegacy(legacy_id=g, legacy_name="x")
+                    for g in galleries
+                ],
+            )
+
+        media_id, a, b = uuid4(), uuid4(), uuid4()
+        assert audience_digest("private", [], [file([])]) != audience_digest(
+            "private", [], [file([a])]
+        )
+        assert audience_digest("private", [], [file([a, b])]) == audience_digest(
+            "private", [], [file([b, a])]
+        )

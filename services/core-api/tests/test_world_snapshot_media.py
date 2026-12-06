@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.legacy import Legacy
 from app.models.media import Media
 from app.models.story import Story
+from app.models.story_attachment import StoryAttachment
 from app.models.user import User
 from app.schemas.media import MediaUpdate
 from app.schemas.world import PageRange
@@ -311,6 +312,31 @@ class TestSnapshotMedia:
             str(hidden.id)
         ]
         _assert_media_resolves(own)
+
+    async def test_attachment_not_made_by_the_media_owner_is_absent(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        """The snapshot agrees with ``can_read_media``: only the owner's own
+        attachment counts, even for media the caller owns."""
+        scene = await _scene(db_session)
+        story = await _seed_story(db_session, scene, scene.author)
+        planted = await _seed_media(db_session, scene.reader)
+        with _seed():
+            db_session.add(
+                StoryAttachment(
+                    story_id=story.id,
+                    media_id=planted.id,
+                    role="illustration",
+                    position=0,
+                    added_by=scene.author.id,  # not the media's owner
+                )
+            )
+            await db_session.commit()
+
+        body = await _full(client, scene.reader, scene.legacy)
+        assert _story_of(body, story)["attachments"] == []
+        assert str(planted.id) not in _ids(body, "media")
+        _assert_media_resolves(body)
 
     async def test_gallery_photo_is_listed_as_in_the_gallery(
         self, client: AsyncClient, db_session: AsyncSession

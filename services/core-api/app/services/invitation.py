@@ -234,7 +234,8 @@ async def get_invitation_by_token(
     legacy = invitation.legacy
     inviter = invitation.inviter
 
-    # Get profile image URL if exists
+    # An invitation token is an explicit grant, so the preview may return the
+    # legacy's artwork URL before the invitee joins (decided in the #204 review).
     profile_image_url = get_profile_image_url(legacy) if legacy else None
 
     return InvitationPreview(

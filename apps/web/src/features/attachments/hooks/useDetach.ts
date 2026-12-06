@@ -14,7 +14,7 @@ export function useDetach(legacyId: string, storyId: string) {
   return useMutation<void, Error, string, Rollback>({
     mutationFn: (mediaId) => detachMedia(worldClient, legacyId, storyId, mediaId),
     onMutate: async (mediaId) => {
-      const key = attachmentKeys.story(storyId);
+      const key = attachmentKeys.story(legacyId, storyId);
       // A read that lands after the removal would put the photo back.
       await queryClient.cancelQueries({ queryKey: key });
       const held = queryClient.getQueryData<WorldAttachmentList>(key);
@@ -26,8 +26,8 @@ export function useDetach(legacyId: string, storyId: string) {
       return { held };
     },
     onError: (_error, _mediaId, context) => {
-      if (context?.held) queryClient.setQueryData(attachmentKeys.story(storyId), context.held);
+      if (context?.held) queryClient.setQueryData(attachmentKeys.story(legacyId, storyId), context.held);
     },
-    onSettled: () => invalidateAttachments(queryClient, storyId),
+    onSettled: () => invalidateAttachments(queryClient, legacyId, storyId),
   });
 }

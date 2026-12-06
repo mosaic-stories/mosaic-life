@@ -8,7 +8,8 @@ import { invalidateAudience } from './useStoryAudience';
 
 export const attachmentKeys = {
   all: ['world-attachments'] as const,
-  story: (storyId: string) => [...attachmentKeys.all, storyId] as const,
+  story: (legacyId: string, storyId: string) =>
+    [...attachmentKeys.all, legacyId, storyId] as const,
 };
 
 /**
@@ -17,11 +18,12 @@ export const attachmentKeys = {
  */
 export async function invalidateAttachments(
   queryClient: QueryClient,
+  legacyId: string,
   storyId: string,
 ): Promise<void> {
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: attachmentKeys.story(storyId) }),
-    invalidateAudience(queryClient, storyId),
+    queryClient.invalidateQueries({ queryKey: attachmentKeys.story(legacyId, storyId) }),
+    invalidateAudience(queryClient, legacyId, storyId),
   ]);
 }
 
@@ -31,7 +33,7 @@ export async function invalidateAttachments(
  */
 export function useStoryAttachments(legacyId: string, storyId: string | undefined) {
   return useQuery<WorldAttachmentList>({
-    queryKey: attachmentKeys.story(storyId ?? ''),
+    queryKey: attachmentKeys.story(legacyId, storyId ?? ''),
     queryFn: ({ signal }) => listStoryAttachments(worldClient, legacyId, storyId ?? '', signal),
     enabled: Boolean(storyId),
   });

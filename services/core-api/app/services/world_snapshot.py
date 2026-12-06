@@ -494,13 +494,15 @@ async def compute_world_view(
 
     # 7. Readable media in this legacy's gallery or attached to a returned
     # story. ``readable_media_filters`` alone also admits the caller's own media
-    # from anywhere, hence the restriction.
+    # from anywhere, hence the restriction. Like ``can_read_media``, only an
+    # attachment made by the media's owner counts (design D6).
     returned_story_ids = readable_stories_of_legacy(Story.id)
     in_gallery = in_legacy_gallery(legacy_id)
     on_returned_story = (
         select(StoryAttachment.media_id)
         .where(
             StoryAttachment.media_id == Media.id,
+            StoryAttachment.added_by == Media.owner_id,
             StoryAttachment.story_id.in_(returned_story_ids),
         )
         .correlate(Media)
@@ -540,7 +542,11 @@ async def compute_world_view(
                 StoryAttachment.position,
                 StoryAttachment.range,
             )
-            .where(StoryAttachment.story_id.in_(returned_story_ids))
+            .join(Media, Media.id == StoryAttachment.media_id)
+            .where(
+                StoryAttachment.story_id.in_(returned_story_ids),
+                StoryAttachment.added_by == Media.owner_id,
+            )
             .order_by(
                 StoryAttachment.story_id,
                 StoryAttachment.position,
