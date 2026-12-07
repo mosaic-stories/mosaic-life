@@ -41,6 +41,7 @@ from app.models.job import (
 )
 from app.models.legacy import Legacy, LegacyMember
 from app.models.media import Media
+from app.models.person import Person
 from app.models.story import Story
 from app.models.story_attachment import StoryAttachment
 from app.models.user import User
@@ -610,6 +611,220 @@ class TestQuestionAndTeller:
 
         capture = await db_session.get(Capture, UUID(response.json()["id"]))
         assert capture is not None and capture.teller_choice is None
+
+
+class TestTellerChoice:
+    """The teller choice is checked at create and applied when the draft is made."""
+
+    async def _stored(
+        self, client: AsyncClient, db: AsyncSession, kg_world: World, teller: Any
+    ) -> tuple[Response, Capture | None]:
+        page = await _upload(db, kg_world.member, kg_world.legacy)
+        response = await _create(
+            client, kg_world.member, kg_world.legacy, [page.id], teller=teller
+        )
+        capture = None
+        if response.status_code == 202:
+            capture = await db.get(Capture, UUID(response.json()["id"]))
+        return response, capture
+
+    async def test_every_valid_shape_is_stored(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        legacy_id = str(kg_world.legacy.id)
+        person = Person(
+            canonical_name="Uncle Bob", created_by_user_id=kg_world.member.id
+        )
+        db_session.add(person)
+        await db_session.commit()
+        valid: list[tuple[Any, Any]] = [
+            (None, None),
+            (
+                {"kind": "subject", "legacy_id": legacy_id, "confirmation": "knows"},
+                {"kind": "subject", "legacy_id": legacy_id, "confirmation": "knows"},
+            ),
+            (
+                {"kind": "subject", "legacy_id": legacy_id},
+                {"kind": "subject", "legacy_id": legacy_id, "confirmation": None},
+            ),
+            (
+                {"kind": "member", "user_id": str(kg_world.owner.id)},
+                {"kind": "member", "user_id": str(kg_world.owner.id)},
+            ),
+            (
+                {"kind": "person", "person_id": str(person.id)},
+                {"kind": "person", "person_id": str(person.id), "confirmation": None},
+            ),
+            (
+                {"kind": "new", "name": " Aunt Vera ", "confirmation": "deceased"},
+                {"kind": "new", "name": "Aunt Vera", "confirmation": "deceased"},
+            ),
+        ]
+        for sent, expected in valid:
+            response, capture = await self._stored(client, db_session, kg_world, sent)
+            assert response.status_code == 202, (sent, response.text)
+            assert capture is not None and capture.teller_choice == expected
+
+    @pytest.mark.parametrize(
+        "teller",
+        [
+            {"kind": "nobody"},
+            {"kind": "new", "name": "Aunt Vera"},  # a new person needs a confirmation
+            {"kind": "new", "name": "   ", "confirmation": "knows"},
+            {"kind": "new", "name": "Vera", "confirmation": "maybe"},
+            {"kind": "subject"},  # no legacy
+            {"kind": "member", "user_id": "not-a-uuid"},
+            {"kind": "person", "person_id": str(uuid4()), "extra": 1},
+            "me",
+        ],
+    )
+    async def test_an_invalid_shape_is_422_and_writes_nothing(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        kg_world: World,
+        teller: Any,
+    ) -> None:
+        people_before = await _count(db_session, Person)
+        page = await _upload(db_session, kg_world.member, kg_world.legacy)
+
+        response = await _create(
+            client, kg_world.member, kg_world.legacy, [page.id], teller=teller
+        )
+
+        assert response.status_code == 422, response.text
+        assert set((await _counts(db_session)).values()) == {0}
+        assert await _count(db_session, Person) == people_before
+
+    async def test_the_choice_is_not_in_any_capture_response(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        teller = {
+            "kind": "subject",
+            "legacy_id": str(legacy.id),
+            "confirmation": "knows",
+        }
+        response, capture = await self._stored(client, db_session, kg_world, teller)
+        assert capture is not None
+
+        polled = await client.get(f"{_base(legacy)}/{capture.id}", headers=_h(member))
+        listed = await client.get(_base(legacy), headers=_h(member))
+
+        for body in (response.json(), polled.json(), listed.json()["captures"][0]):
+            assert "teller" not in body and "teller_choice" not in body
+            assert "knows" not in str(body)
+
+    async def _draft_with(
+        self,
+        client: AsyncClient,
+        db: AsyncSession,
+        kg_world: World,
+        teller: Any,
+    ) -> Story:
+        """Create with ``teller``, then write it by hand (the same ``make_draft``)."""
+        response, capture = await self._stored(client, db, kg_world, teller)
+        assert response.status_code == 202, response.text
+        assert capture is not None
+        capture.status = STATUS_WAITING
+        await db.commit()
+        drafted = await client.post(
+            f"{_base(kg_world.legacy)}/{capture.id}/draft", headers=_h(kg_world.member)
+        )
+        assert drafted.status_code == 200, drafted.text
+        story = await db.get(
+            Story, UUID(drafted.json()["story_id"]), populate_existing=True
+        )
+        assert story is not None
+        return story
+
+    async def test_a_subject_without_an_account_with_confirmation_tells_the_draft(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        legacy = kg_world.legacy
+        teller = {
+            "kind": "subject",
+            "legacy_id": str(legacy.id),
+            "confirmation": "knows",
+        }
+
+        story = await self._draft_with(client, db_session, kg_world, teller)
+
+        assert story.teller_person_id == legacy.person_id
+        assert story.teller_confirmation == "knows"
+        assert story.author_id == kg_world.member.id
+
+    async def test_a_subject_without_confirmation_leaves_the_author_as_teller(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        kg_world: World,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        teller = {"kind": "subject", "legacy_id": str(kg_world.legacy.id)}
+
+        with caplog.at_level("INFO", logger=draft_module.logger.name):
+            story = await self._draft_with(client, db_session, kg_world, teller)
+
+        assert story.teller_person_id is None and story.teller_confirmation is None
+        assert [r for r in caplog.records if r.getMessage() == "capture.teller_refused"]
+
+    async def test_me_records_no_teller(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        story = await self._draft_with(client, db_session, kg_world, None)
+
+        assert story.teller_person_id is None
+
+    async def test_an_existing_person_tells_the_draft(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        person = Person(
+            canonical_name="Uncle Bob", created_by_user_id=kg_world.member.id
+        )
+        db_session.add(person)
+        await db_session.commit()
+        teller = {
+            "kind": "person",
+            "person_id": str(person.id),
+            "confirmation": "knows",
+        }
+
+        story = await self._draft_with(client, db_session, kg_world, teller)
+
+        assert story.teller_person_id == person.id
+
+    async def test_a_new_person_with_confirmation_tells_the_draft(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        people_before = await _count(db_session, Person)
+        teller = {"kind": "new", "name": "Aunt Vera", "confirmation": "deceased"}
+
+        story = await self._draft_with(client, db_session, kg_world, teller)
+
+        assert await _count(db_session, Person) == people_before + 1
+        person = await db_session.get(Person, story.teller_person_id)
+        assert person is not None and person.canonical_name == "Aunt Vera"
+        assert story.teller_confirmation == "deceased"
+
+    async def test_a_refused_choice_still_makes_the_draft_without_a_teller(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        stranger = Person(
+            canonical_name="Stranger", created_by_user_id=kg_world.owner.id
+        )
+        db_session.add(stranger)
+        await db_session.commit()
+        # Made by another member, in no way visible to this one.
+        teller = {
+            "kind": "person",
+            "person_id": str(stranger.id),
+            "confirmation": "knows",
+        }
+
+        story = await self._draft_with(client, db_session, kg_world, teller)
+
+        assert story.status == "draft" and story.teller_person_id is None
 
 
 class TestRateLimit:

@@ -7,6 +7,7 @@ story creation and its source attachments must note their World changes.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+import logging
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -35,6 +36,7 @@ from app.models.job import (
 )
 from app.models.legacy import Legacy, LegacyMember
 from app.models.media import Media
+from app.models.person import Person
 from app.models.question_response import QuestionResponse
 from app.models.story import Story
 from app.models.story_attachment import StoryAttachment
@@ -53,7 +55,7 @@ from app.services.capture.tidy import TidyResult, page_tidy
 from app.services.knowledge_read import require_knowledge_access
 from app.services.questions.read import read_questions
 from app.services.questions.responses import upsert_response
-from tests.test_media_access import _legacy, _user
+from tests.test_media_access import _legacy, _member, _user
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -443,6 +445,211 @@ class TestMakeDraft:
         assert len(await _sources(db_session, story)) == len(pages)
         await db_session.refresh(capture)
         assert capture.status == STATUS_READY
+
+
+async def _make(db: AsyncSession, capture: Capture, by_hand: bool) -> Story:
+    """The draft by either path; both pass the capture's teller choice on."""
+    if by_hand:
+        return await draft_by_hand(db, capture)
+    return await make_draft(db, capture, tidy=page_tidy)
+
+
+def _refusals(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.getMessage() == "capture.teller_refused"]
+
+
+@pytest.mark.parametrize("by_hand", [False, True], ids=["automated", "by_hand"])
+class TestTellerPreset:
+    """``resolve_teller`` decides; a refusal leaves a teller-less draft (D9)."""
+
+    async def _scene_capture(
+        self,
+        db: AsyncSession,
+        by_hand: bool,
+        choice: Any,
+    ) -> tuple[User, Legacy, Capture]:
+        author, legacy = await _scene(db)
+        fields: dict[str, Any] = {}
+        if by_hand:
+            fields = {"status": STATUS_WAITING, "job_status": JOB_WAITING}
+        capture, _, _ = await _capture(
+            db, author, legacy, PAGES, teller_choice=choice, **fields
+        )
+        return author, legacy, capture
+
+    async def test_subject_without_an_account_with_confirmation(
+        self, db_session: AsyncSession, by_hand: bool
+    ) -> None:
+        author, legacy = await _scene(db_session)
+        capture, _, _ = await _capture(
+            db_session,
+            author,
+            legacy,
+            PAGES,
+            teller_choice={
+                "kind": "subject",
+                "legacy_id": str(legacy.id),
+                "confirmation": "knows",
+            },
+            **(
+                {"status": STATUS_WAITING, "job_status": JOB_WAITING} if by_hand else {}
+            ),
+        )
+
+        story = await _make(db_session, capture, by_hand)
+
+        assert story.teller_person_id == legacy.person_id
+        assert story.teller_confirmation == "knows"
+        assert story.teller_confirmed_by == author.id
+        assert story.teller_confirmed_at is not None
+        assert story.author_id == author.id
+
+    async def test_subject_without_an_account_and_no_confirmation_is_refused(
+        self,
+        db_session: AsyncSession,
+        by_hand: bool,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        author, legacy, capture = await self._scene_capture(
+            db_session,
+            by_hand,
+            {"kind": "subject", "legacy_id": str(uuid4())},
+        )
+        capture.teller_choice = {"kind": "subject", "legacy_id": str(legacy.id)}
+        await db_session.commit()
+        people_before = await _count(db_session, Person)
+
+        with caplog.at_level(logging.INFO, logger=draft_module.logger.name):
+            story = await _make(db_session, capture, by_hand)
+
+        assert story.teller_person_id is None
+        assert story.teller_confirmation is None
+        assert story.author_id == author.id
+        await db_session.refresh(capture)
+        assert capture.status == STATUS_READY and capture.story_id == story.id
+        refusals = _refusals(caplog)
+        assert len(refusals) == 1
+        assert refusals[0].__dict__["teller_kind"] == "subject"
+        assert refusals[0].__dict__["status"] == 422
+        assert await _count(db_session, Person) == people_before
+
+    async def test_me_records_no_teller(
+        self, db_session: AsyncSession, by_hand: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        _, _, capture = await self._scene_capture(db_session, by_hand, None)
+        people_before = await _count(db_session, Person)
+
+        with caplog.at_level(logging.INFO, logger=draft_module.logger.name):
+            story = await _make(db_session, capture, by_hand)
+
+        assert story.teller_person_id is None
+        assert story.teller_confirmation is None
+        assert _refusals(caplog) == []
+        assert await _count(db_session, Person) == people_before
+
+    async def test_an_existing_person_with_confirmation(
+        self, db_session: AsyncSession, by_hand: bool
+    ) -> None:
+        author, legacy, capture = await self._scene_capture(db_session, by_hand, None)
+        # A person the author created is one they can see in the legacy.
+        uncle = Person(canonical_name="Uncle Bob", created_by_user_id=author.id)
+        db_session.add(uncle)
+        await db_session.flush()
+        capture.teller_choice = {
+            "kind": "person",
+            "person_id": str(uncle.id),
+            "confirmation": "deceased",
+        }
+        await db_session.commit()
+
+        story = await _make(db_session, capture, by_hand)
+
+        assert story.teller_person_id == uncle.id
+        assert story.teller_confirmation == "deceased"
+
+    async def test_a_new_person_with_confirmation(
+        self, db_session: AsyncSession, by_hand: bool
+    ) -> None:
+        author, _, capture = await self._scene_capture(
+            db_session,
+            by_hand,
+            {"kind": "new", "name": "  Aunt Vera ", "confirmation": "knows"},
+        )
+        people_before = await _count(db_session, Person)
+
+        story = await _make(db_session, capture, by_hand)
+
+        assert await _count(db_session, Person) == people_before + 1
+        assert story.teller_person_id is not None
+        person = await db_session.get(Person, story.teller_person_id)
+        assert person is not None
+        assert person.canonical_name == "Aunt Vera"
+        assert person.user_id is None
+        assert person.created_by_user_id == author.id
+        assert story.teller_confirmation == "knows"
+
+    async def test_a_member_is_named_through_their_person_record(
+        self, db_session: AsyncSession, by_hand: bool
+    ) -> None:
+        author, legacy, capture = await self._scene_capture(db_session, by_hand, None)
+        cousin = await _user(db_session, "cousin")
+        await _member(db_session, legacy, cousin, "admirer")
+        capture.teller_choice = {"kind": "member", "user_id": str(cousin.id)}
+        await db_session.commit()
+
+        story = await _make(db_session, capture, by_hand)
+
+        assert story.teller_person_id is not None
+        person = await db_session.get(Person, story.teller_person_id)
+        assert person is not None and person.user_id == cousin.id
+        # A member needs no confirmation.
+        assert story.teller_confirmation is None
+        assert story.author_id == author.id
+
+    @pytest.mark.parametrize("case", ["other_legacy_person", "non_member", "subject"])
+    async def test_choices_the_rules_refuse_leave_the_draft_without_a_teller(
+        self,
+        db_session: AsyncSession,
+        by_hand: bool,
+        caplog: pytest.LogCaptureFixture,
+        case: str,
+    ) -> None:
+        author, _, capture = await self._scene_capture(db_session, by_hand, None)
+        stranger = await _user(db_session, "stranger")
+        elsewhere = await _legacy(db_session, "Elsewhere", stranger)
+        hidden = Person(canonical_name="Hidden", created_by_user_id=stranger.id)
+        db_session.add(hidden)
+        await db_session.flush()
+        choices: dict[str, Any] = {
+            # A person from another legacy, made by someone else.
+            "other_legacy_person": {
+                "kind": "person",
+                "person_id": str(hidden.id),
+                "confirmation": "knows",
+            },
+            # A user who is not a member of the story's legacy.
+            "non_member": {"kind": "member", "user_id": str(stranger.id)},
+            # The subject of a legacy that is not the story's.
+            "subject": {
+                "kind": "subject",
+                "legacy_id": str(elsewhere.id),
+                "confirmation": "knows",
+            },
+        }
+        capture.teller_choice = choices[case]
+        await db_session.commit()
+        people_before = await _count(db_session, Person)
+
+        with caplog.at_level(logging.INFO, logger=draft_module.logger.name):
+            story = await _make(db_session, capture, by_hand)
+
+        assert story.teller_person_id is None
+        assert story.teller_confirmation is None
+        assert story.author_id == author.id
+        assert len(_refusals(caplog)) == 1
+        await db_session.refresh(capture)
+        assert capture.status == STATUS_READY and capture.story_id == story.id
+        assert await _count(db_session, Person) == people_before
 
 
 def _usage_tidy(author: User, legacy: Legacy, job: Job) -> Any:

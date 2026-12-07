@@ -210,7 +210,7 @@ Depends on: 9; `story-attachments`' story detail attachments. Parallel with: 10,
 ## 12. Teller preset (PR 12)
 Depends on: 10; `story-told-by` merged. If this change reaches group 10 before `story-told-by` merges, move this group into `story-told-by`'s tasks instead.
 
-- [ ] 12.1 [sonnet] Store `createCapture`'s `teller` choice (the `story-told-by` D7 shape) in `teller_choice` after shape validation. In `make_draft`, pass it to `resolve_teller(db, story, author_id, choice)`; a refusal leaves the draft without a teller and is logged. Regenerate the contract and SDK. Verify with tests for a subject without an account with confirmation, `null` ("Me"), a person, a new person with confirmation, and a choice `resolve_teller` refuses (draft made, no teller). Run `just validate-backend`
+- [x] 12.1 [sonnet] Store `createCapture`'s `teller` choice (the `story-told-by` D7 shape) in `teller_choice` after shape validation. In `make_draft`, pass it to `resolve_teller(db, story, author_id, choice)`; a refusal leaves the draft without a teller and is logged. Regenerate the contract and SDK. Verify with tests for a subject without an account with confirmation, `null` ("Me"), a person, a new person with confirmation, and a choice `resolve_teller` refuses (draft made, no teller). Run `just validate-backend`
 - [x] 12.2 [sonnet] Add "Who wrote this?" to the capture page, defaulting to the legacy's subject, with "Me" and "Someone else" (B's person picker). Verify with component tests, then run `just validate-frontend`
 
 ## 13. Usage for existing model calls (PR 13 and PR 14)

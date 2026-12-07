@@ -65,7 +65,7 @@ from ...models.story import Story
 from ...models.story_attachment import ROLE_SOURCE
 from ...schemas.associations import LegacyAssociationCreate
 from ...schemas.story import StoryCreate
-from ...schemas.teller import TellerChoice
+from ...schemas.teller import MemberTellerChoice, TellerChoice
 from ..ai_usage import record_usage
 from ..attachments import attach
 from ..capture_rules import mark_capture_sources
@@ -74,7 +74,7 @@ from ..knowledge_read import KnowledgeAccess, require_knowledge_access
 from ..questions.read import find_open_question
 from ..questions.responses import upsert_response
 from ..story import add_story
-from ..teller import resolve_teller
+from ..teller import member_person, resolve_teller, visible_people
 from .metrics import OUTCOME_DRAFTED_BY_HAND, OUTCOME_READY, CAPTURES_TOTAL
 from .tidy import TidyStrategy, empty_tidy
 
@@ -185,6 +185,36 @@ async def _contributor_access(db: AsyncSession, capture: Capture) -> KnowledgeAc
     if not access.can_review:
         raise CaptureNotAllowedError("role below advocate")
     return access
+
+
+def _teller_choice(capture: Capture) -> TellerChoice | None:
+    """The capture's stored choice, or ``None`` when absent or not valid."""
+    if capture.teller_choice is None:
+        return None
+    try:
+        return _TELLER_CHOICE.validate_python(capture.teller_choice)
+    except ValidationError:
+        return None
+
+
+async def _link_named_member(db: AsyncSession, capture: Capture) -> None:
+    """Create a named member's person record before the story is added.
+
+    ``member_person`` creates the record inside a savepoint, and releasing a
+    savepoint appends the transaction's noted World changes early. Linking the
+    member first, while nothing is noted yet, keeps ``story.created`` noted
+    until the draft commits. Only a member the author could name is linked
+    (``resolve_teller`` repeats the check), so a refused choice writes nothing.
+    """
+    choice = _teller_choice(capture)
+    if not isinstance(choice, MemberTellerChoice):
+        return
+    people = await visible_people(db, capture.user_id, capture.legacy_id)
+    if any(
+        person.user_id == choice.user_id and person.kind in ("member", "subject")
+        for person in people
+    ):
+        await member_person(db, choice.user_id, capture.user_id)
 
 
 async def _apply_teller(db: AsyncSession, story: Story, capture: Capture) -> None:
@@ -343,6 +373,8 @@ async def _draft(
             body = result.text
             if question_id is not None and current.question_text:
                 body = question_quote(current.question_text) + body
+
+            await _link_named_member(db, current)
 
             try:
                 added = await add_story(
