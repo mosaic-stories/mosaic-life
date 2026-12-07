@@ -143,7 +143,7 @@ Depends on: 5, 6, 7.
   - strategy usage rows written with the draft and absent if the draft rolls back
 
   Run `just validate-backend`
-- [ ] 8.3 [opus] Add the `page.read` kind in `app/services/capture/page_read.py` (design D4) with `priority=10`, `max_concurrent=2`, `needs_provider="llm_images"` and the capture hooks. Register the `llm_images` provider check (`PAGE_READING_ENABLED` and `supports_images`). The handler:
+- [x] 8.3 [opus] Add the `page.read` kind in `app/services/capture/page_read.py` (design D4) with `priority=10`, `max_concurrent=2`, `needs_provider="llm_images"` and the capture hooks. Register the `llm_images` provider check (`PAGE_READING_ENABLED` and `supports_images`). The handler:
   - sets `working`
   - for each page in order, skips it if a `transcription` exists, and otherwise reads, prepares and calls `generate`, then writes the derived text (`requested_by_user_id` = the capture's member) and `record_usage` in one transaction, and heartbeats
   - calls `make_draft(…, tidy=page_tidy, question_id=capture.question_id)`

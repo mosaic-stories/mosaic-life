@@ -18,6 +18,10 @@ from .config import get_settings
 from .logging import configure_logging
 from .jobs.sweeper import sweep_once
 from .jobs.worker import JobWorker
+
+# Job kinds register when their module is imported; ``python -m app.jobs``
+# imports this module, so both processes claim the same kinds.
+from .services.capture import page_read as _page_read  # noqa: F401  (page.read)
 from .observability.tracing import configure_tracing
 from .services.media_storage_cleanup import run_storage_cleanup_worker
 from .health import router as health_router

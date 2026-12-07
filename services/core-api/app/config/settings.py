@@ -165,7 +165,12 @@ class Settings(BaseModel):
         os.getenv("CHANGE_SUMMARY_TIMEOUT_SECONDS", "10")
     )
 
-    # Page reading (page-to-story): longest image edge sent to the model.
+    # Page reading (page-to-story). Off parks ``page.read`` jobs as waiting
+    # (the ``llm_images`` provider check) until it is turned on again.
+    page_reading_enabled: bool = _as_bool(os.getenv("PAGE_READING_ENABLED"), True)
+    # A model alias from bedrock_models.yaml (or the provider's model id).
+    page_reading_model_id: str = os.getenv("PAGE_READING_MODEL_ID", "claude-sonnet-5-5")
+    # Longest image edge sent to the model.
     page_reading_max_edge_px: int = int(os.getenv("PAGE_READING_MAX_EDGE_PX", "1568"))
 
     # Internal API token for CronJob endpoints (cleanup, etc.)
