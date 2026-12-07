@@ -181,7 +181,7 @@ Depends on: 8.
 - [ ] 9.3 [haiku] Run `just world-openapi` and `just world-sdk`, commit the contract and types, and export the six calls from `apps/web/src/sdk/world/`. Verify that the `world-contract` check passes locally, then run `just validate-backend` and `just validate-frontend`
 - [ ] 9.4 [haiku] Add `PAGE_READING_ENABLED`, `PAGE_READING_MODEL_ID` and `PAGE_READING_MAX_EDGE_PX` to `config/settings.py` defaults, compose and both runtime-env files, and set `JOBS_WORKER_ENABLED: "true"` for staging only. Verify that `npx cdk synth --quiet` succeeds
 
-- [ ] 9.5 [opus] Retain capture provenance for stories and sources and enforce A’s sharing policy for automated and manual drafts. Verify direct public writes fail after detachment, privacy survives version restore, and a job finishing after withdrawal cannot recreate the source, text or story.
+- [x] 9.5 [opus] Retain capture provenance for stories and sources and enforce A’s sharing policy for automated and manual drafts. Verify direct public writes fail after detachment, privacy survives version restore, and a job finishing after withdrawal cannot recreate the source, text or story.
 
 ## 10. Web: capture flow (PR 10)
 Depends on: 9. Parallel with: 11, 13.

@@ -9,7 +9,7 @@ knows which page it was given after preparation.
 from __future__ import annotations
 
 import io
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -59,6 +59,7 @@ from app.models.story import Story
 from app.models.story_attachment import StoryAttachment
 from app.models.user import User
 from app.services.capture import draft as draft_module, page_read
+from app.services.capture.removal import delete_captures
 from app.services.capture.page_read import (
     PAGE_READING_SYSTEM_PROMPT,
     PageReadPayload,
@@ -66,7 +67,9 @@ from app.services.capture.page_read import (
     split_language,
 )
 from app.services.capture.tidy import TidyResult, page_tidy
+from app.services.media import delete_media
 from tests.test_media_access import _legacy, _user
+from tests.world_tripwire import WorldTripwire
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -590,6 +593,149 @@ class TestFailures:
         assert reader.calls == []
         assert (await _get(sessions, Job, job.id)).status == STATUS_SUCCEEDED
         assert (await _get(sessions, Capture, capture.id)).status == STATUS_PENDING
+
+
+class TestWithdrawal:
+    """A job finishing after withdrawal recreates no source, text or story (D9)."""
+
+    @staticmethod
+    def _during_page(
+        reader: FakeReader, page: int, withdraw: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Run *withdraw* while *page* is being read (after the call starts)."""
+        read = reader.generate
+
+        async def generate(*args: Any, **kwargs: Any) -> GenerateResult:
+            if len(reader.calls) == page:
+                await withdraw()
+            return await read(*args, **kwargs)
+
+        reader.generate = generate  # type: ignore[method-assign]
+
+    async def test_capture_deleted_while_reading_writes_nothing_more(
+        self, sessions: Sessions, reader: FakeReader
+    ) -> None:
+        _, _, capture, media, job = await _scene(sessions)
+
+        async def withdraw() -> None:
+            async with sessions() as db:
+                await delete_captures(db, Capture.id == capture.id)
+                await db.commit()
+
+        self._during_page(reader, 1, withdraw)
+
+        await _claim_and_run(sessions, job.id)
+
+        assert (await _get(sessions, Job, job.id)).status == STATUS_SUCCEEDED
+        assert await _count(sessions, Capture) == 0
+        assert await _count(sessions, Story) == 0
+        assert await _count(sessions, StoryAttachment) == 0
+        # Only the page read before the withdrawal keeps its text, with its
+        # owner; the pages themselves stay and nothing new is made.
+        texts = await _all(sessions, DerivedText)
+        assert [t.media_id for t in texts] == [media[0].id]
+        assert await _count(sessions, Media) == len(media)
+
+    async def test_page_deleted_while_reading_is_not_recreated(
+        self, sessions: Sessions, reader: FakeReader
+    ) -> None:
+        author, _, capture, media, job = await _scene(sessions)
+        withdrawn = media[1]
+
+        async def withdraw() -> None:
+            async with sessions() as db:
+                await delete_media(db, author.id, withdrawn.id)
+
+        self._during_page(reader, 1, withdraw)
+
+        await _claim_and_run(sessions, job.id)
+
+        assert (await _get(sessions, Job, job.id)).status == STATUS_SUCCEEDED
+        async with sessions() as db:
+            assert await db.get(Media, withdrawn.id) is None
+            assert (
+                await db.execute(
+                    select(DerivedText).where(DerivedText.media_id == withdrawn.id)
+                )
+            ).first() is None
+            assert (
+                await db.execute(
+                    select(StoryAttachment).where(
+                        StoryAttachment.media_id == withdrawn.id
+                    )
+                )
+            ).first() is None
+        # The draft holds only the pages still there, and none of the
+        # withdrawn page's text.
+        (story,) = await _all(sessions, Story)
+        assert PAGES[1].split("\n")[0] not in story.content
+        assert story.from_capture is True
+        sources = sorted(
+            await _all(sessions, StoryAttachment), key=lambda a: a.position
+        )
+        assert [a.media_id for a in sources] == [media[0].id, media[2].id]
+        assert (await _get(sessions, Capture, capture.id)).story_id == story.id
+
+    async def test_capture_deleted_before_the_draft_commits_makes_no_story(
+        self,
+        sessions: Sessions,
+        reader: FakeReader,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _, _, capture, media, job = await _scene(sessions)
+
+        async def withdraw_then_tidy(texts: list[str]) -> TidyResult:
+            async with sessions() as db:
+                await delete_captures(db, Capture.id == capture.id)
+                await db.commit()
+            return await page_tidy(texts)
+
+        monkeypatch.setattr(page_read, "page_tidy", withdraw_then_tidy)
+
+        await _claim_and_run(sessions, job.id)
+
+        assert (await _get(sessions, Job, job.id)).status == STATUS_SUCCEEDED
+        assert await _count(sessions, Story) == 0
+        assert await _count(sessions, StoryAttachment) == 0
+        assert await _count(sessions, Media) == len(media)
+        async with sessions() as db:
+            marked = (
+                await db.execute(select(Media).where(Media.from_capture.is_(True)))
+            ).all()
+        assert marked == []
+
+    async def test_a_deleted_draft_is_not_made_again_by_a_late_job(
+        self, sessions: Sessions, reader: FakeReader, story_tripwire: WorldTripwire
+    ) -> None:
+        _, _, capture, _, job = await _scene(sessions)
+        await _claim_and_run(sessions, job.id)
+        story = (await _all(sessions, Story))[0]
+        # The member deletes the draft (seeded: the story's own delete path is
+        # tested elsewhere). The capture keeps no draft.
+        with story_tripwire.paused():
+            async with sessions() as db:
+                row = await db.get(Story, story.id)
+                assert row is not None
+                await db.execute(
+                    update(Capture)
+                    .where(Capture.id == capture.id)
+                    .values(story_id=None)
+                )
+                await db.delete(row)
+                await db.commit()
+
+        # A late or repeated run of the same job finds the capture ready.
+        claimed_job = await _get(sessions, Job, job.id)
+        ctx = JobContext(
+            job=claimed_job,
+            kind=get_kind("page.read"),
+            worker_id=WORKER,
+            session_factory=sessions,
+        )
+        await read_pages(ctx, PageReadPayload(capture_id=capture.id))
+
+        assert await _count(sessions, Story) == 0
+        assert reader.calls == [0, 1, 2]
 
 
 class TestSplitLanguage:

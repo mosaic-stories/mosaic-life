@@ -9,9 +9,10 @@
 3. **Write, in one transaction.** The capture row is locked and re-read. The
    member's contributor access is checked again. The story is created as a
    ``private`` draft in the capture's legacy (with the question quote when
-   one is given), the pages are attached as ``source`` in order, the teller
-   choice is applied (a refusal leaves no teller), the strategy's usage is
-   written, the question is recorded ``answered`` when still open, and the
+   one is given) and marked ``from_capture`` with its pages (capture
+   provenance, design D9), the pages are attached as ``source`` in order,
+   the teller choice is applied (a refusal leaves no teller), the strategy's
+   usage is written, the question is recorded ``answered`` when still open, and the
    capture becomes ``ready`` with its ``story_id``. ``before_commit`` runs
    last, so a job handler can assert its lease inside the transaction.
 4. **Index.** After commit, the story is indexed as the create route does.
@@ -67,6 +68,7 @@ from ...schemas.story import StoryCreate
 from ...schemas.teller import TellerChoice
 from ..ai_usage import record_usage
 from ..attachments import attach
+from ..capture_rules import mark_capture_sources
 from ..ingestion import index_story_chunks
 from ..knowledge_read import KnowledgeAccess, require_knowledge_access
 from ..questions.read import find_open_question
@@ -358,6 +360,11 @@ async def _draft(
                     ),
                 )
                 story = added.story
+                # Capture provenance (D9), in the draft's transaction and for
+                # hand drafts too: never cleared, so the sharing policy holds
+                # after the sources are detached or the capture is deleted.
+                story.from_capture = True
+                await mark_capture_sources(db, page_ids)
                 await db.flush()
                 for position, media in enumerate(pages):
                     await attach(db, story, media, ROLE_SOURCE, position, None, user_id)
@@ -365,12 +372,6 @@ async def _draft(
                 if exc.status_code in (403, 404):
                     raise CaptureNotAllowedError(str(exc.detail)) from exc
                 raise CaptureDraftError(str(exc.detail)) from exc
-
-            # TODO(page-to-story 9.5): persist capture provenance on the story
-            # (and the source files) here, so ``capture_rules.is_captured_story``
-            # keeps refusing public placement after the sources are detached.
-            # No provenance column exists yet; until then the rule rests on the
-            # ``source`` attachments written above.
 
             await _apply_teller(db, story, current)
 
