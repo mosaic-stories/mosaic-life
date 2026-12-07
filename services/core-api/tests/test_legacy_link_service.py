@@ -27,8 +27,16 @@ async def _make_legacy_with_member(
     person: Person,
     name: str = "Test Legacy",
 ) -> Legacy:
-    """Helper to create a legacy with the user as creator member."""
-    legacy = Legacy(name=name, created_by=user.id, person_id=person.id)
+    """Helper to create a legacy with the user as creator member.
+
+    Its subject is discoverable, as a link target must be (story-told-by D5).
+    """
+    legacy = Legacy(
+        name=name,
+        created_by=user.id,
+        person_id=person.id,
+        subject_discovery_enabled=True,
+    )
     db.add(legacy)
     await db.flush()
     member = LegacyMember(legacy_id=legacy.id, user_id=user.id, role="creator")

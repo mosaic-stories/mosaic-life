@@ -77,13 +77,14 @@ def _present(body: dict[str, Any]) -> dict[str, set[str]]:
 def _full_ids(body: dict[str, Any]) -> dict[str, set[str]]:
     return {
         name: _ids(body, name)
-        for name in ("nodes", "claims", "stories", "media", "users")
+        for name in ("nodes", "claims", "stories", "media", "people", "users")
     }
 
 
 def _empty_delta(body: dict[str, Any]) -> bool:
     return body["mode"] == "delta" and not any(
-        body[name] for name in ("nodes", "claims", "stories", "media", "users")
+        body[name]
+        for name in ("nodes", "claims", "stories", "media", "people", "users")
     )
 
 

@@ -17,7 +17,8 @@ class LegacyAccessRequestResponse(BaseModel):
     user_name: str
     user_avatar_url: str | None = None
     legacy_id: UUID
-    legacy_name: str
+    # None when the requester may not know the legacy (private, not a member).
+    legacy_name: str | None = None
     requested_role: str
     assigned_role: str | None = None
     message: str | None = None
@@ -37,7 +38,8 @@ class ConnectedMemberInfo(BaseModel):
 class OutgoingAccessRequestResponse(BaseModel):
     id: UUID
     legacy_id: UUID
-    legacy_name: str
+    # None when the requester may not know the legacy (private, not a member).
+    legacy_name: str | None = None
     requested_role: str
     status: str
     created_at: datetime

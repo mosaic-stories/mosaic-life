@@ -2,16 +2,20 @@ import { useNavigate } from 'react-router-dom';
 import { Loader2, FileEdit } from 'lucide-react';
 import StoryCard from '@/features/legacy/components/StoryCard';
 import { useScopedStories } from '@/features/story/hooks/useStories';
-import type { StoryScope } from '@/features/story/api/stories';
+import type { StoryScope, StorySummary } from '@/features/story/api/stories';
+import { OPEN_FROM_LEGACY_NOTE } from '@/features/story/utils/storyAccess';
 
 export default function DraftsTabContent() {
   const navigate = useNavigate();
   const { data, isLoading } = useScopedStories('drafts' as StoryScope);
 
-  const handleStoryClick = (storyId: string, legacyId?: string) => {
-    if (legacyId) {
-      navigate(`/legacy/${legacyId}/story/${storyId}`);
-    }
+  // A story lists only the legacies the viewer may know, so it can list none;
+  // then the card is non-interactive rather than a silent no-op.
+  const cardProps = (story: StorySummary) => {
+    const legacyId = story.legacies[0]?.legacy_id;
+    return legacyId
+      ? { onClick: () => navigate(`/legacy/${legacyId}/story/${story.id}`) }
+      : { unavailableNote: OPEN_FROM_LEGACY_NOTE };
   };
 
   return (
@@ -28,7 +32,7 @@ export default function DraftsTabContent() {
             <StoryCard
               key={story.id}
               story={story}
-              onClick={() => handleStoryClick(story.id, story.legacies[0]?.legacy_id)}
+              {...cardProps(story)}
             />
           ))}
         </div>

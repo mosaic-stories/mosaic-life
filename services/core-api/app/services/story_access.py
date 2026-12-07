@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
 from opentelemetry import trace
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.models.associations import StoryLegacy
 from app.models.legacy import LegacyMember
@@ -277,6 +278,111 @@ async def _can_read_story(
                     return True, "link_share"
 
     return False, "denied"
+
+
+def link_shares_story(
+    member: Any,
+    link: Any,
+    story_legacy: Any,
+    story_id: Any,
+    *correlate_also: Any,
+) -> ColumnElement[bool]:
+    """Condition: an active ``link`` shares the story with ``member``'s legacy.
+
+    ``member`` (a ``LegacyMember`` alias), ``link`` (a ``LegacyLink`` alias) and
+    ``story_legacy`` (a ``StoryLegacy`` alias) are FROM entries of the
+    enclosing query; ``story_id`` is the story's id column there. True when
+    the link is active, joins the member's legacy to ``story_legacy``'s legacy
+    on either side, and that story side shares ``all`` or shares this story.
+    The member's role is left to the caller. The link rule of
+    ``story_readable_by``; ``correlate_also`` names any further enclosing
+    entity ``story_id`` comes from (``Story`` there).
+    """
+    share = aliased(LegacyLinkShare)
+    shared_by_story_side = (
+        exists()
+        .where(
+            share.legacy_link_id == link.id,
+            share.source_legacy_id == story_legacy.legacy_id,
+            share.resource_type == "story",
+            share.resource_id == story_id,
+        )
+        .correlate(link, story_legacy, *correlate_also)
+    )
+    return and_(
+        link.status == "active",
+        or_(
+            and_(
+                link.requester_legacy_id == member.legacy_id,
+                link.target_legacy_id == story_legacy.legacy_id,
+                or_(link.target_share_mode == "all", shared_by_story_side),
+            ),
+            and_(
+                link.target_legacy_id == member.legacy_id,
+                link.requester_legacy_id == story_legacy.legacy_id,
+                or_(link.requester_share_mode == "all", shared_by_story_side),
+            ),
+        ),
+    )
+
+
+def story_readable_by(user_id: UUID | None) -> ColumnElement[bool]:
+    """Condition on ``Story``: the user may read the story now.
+
+    The SQL form of ``require_story_read_access`` (``_can_read_story`` plus its
+    draft rule), for surfaces that hold story references across legacies, such
+    as favorites and activity, and must re-check them in one query rather than
+    one per story. Keep the two in step: ``tests/test_story_readable_by.py``
+    compares them case by case.
+
+    - public: anyone; personal: the author only;
+    - private: the author, an active member of any of the story's legacies, or
+      an active member of a legacy an active link joins to one of the story's
+      legacies when that side shares ``all`` or shares this story;
+    - a draft: the author only.
+
+    Anonymous viewers read published public stories only.
+    """
+    if user_id is None:
+        return and_(Story.visibility == "public", Story.status == "published")
+
+    story_legacy = aliased(StoryLegacy)
+    member = aliased(LegacyMember)
+    link = aliased(LegacyLink)
+
+    via_membership = (
+        exists()
+        .where(
+            story_legacy.story_id == Story.id,
+            member.legacy_id == story_legacy.legacy_id,
+            member.user_id == user_id,
+            member.role.in_(ACTIVE_ROLES),
+        )
+        .correlate(Story)
+    )
+
+    via_link = (
+        exists()
+        .where(
+            story_legacy.story_id == Story.id,
+            member.user_id == user_id,
+            member.role.in_(ACTIVE_ROLES),
+            link_shares_story(member, link, story_legacy, Story.id, Story),
+        )
+        .correlate(Story)
+    )
+
+    return and_(
+        or_(Story.status == "published", Story.author_id == user_id),
+        or_(
+            Story.visibility == "public",
+            and_(Story.visibility == "personal", Story.author_id == user_id),
+            and_(
+                Story.visibility == "private",
+                or_(Story.author_id == user_id, via_membership, via_link),
+            ),
+        ),
+    )
 
 
 def visible_stories_criteria(

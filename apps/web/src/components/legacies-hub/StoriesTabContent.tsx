@@ -7,7 +7,8 @@ import StoryCardList from '@/features/legacy/components/StoryCardList';
 import { useScopedStories } from '@/features/story/hooks/useStories';
 import { useFavoriteCheck } from '@/features/favorites/hooks/useFavorites';
 import { useRecentlyViewed } from '@/features/activity/hooks/useActivity';
-import type { StoryScope } from '@/features/story/api/stories';
+import type { StoryScope, StorySummary } from '@/features/story/api/stories';
+import { OPEN_FROM_LEGACY_NOTE } from '@/features/story/utils/storyAccess';
 import Toolbar from './Toolbar';
 import type { SortOption } from './Toolbar';
 import type { ViewMode } from './Toolbar';
@@ -72,6 +73,18 @@ export default function StoriesTabContent({
       .filter((item) => item.entity?.legacy_id)
       .map((item) => [item.entity_id, item.entity!.legacy_id!]),
   );
+
+  // A story lists only the legacies the viewer may know, so it can list none
+  // (an author who left its only legacy). Fall back to the legacy of a recent
+  // view of the story (already authorized); with neither, the card is inert.
+  const legacyIdFor = (story: StorySummary): string | undefined =>
+    story.legacies[0]?.legacy_id ?? recentStoryLegacyMap.get(story.id);
+  const cardProps = (story: StorySummary) => {
+    const legacyId = legacyIdFor(story);
+    return legacyId
+      ? { onClick: () => navigate(`/legacy/${legacyId}/story/${story.id}`) }
+      : { unavailableNote: OPEN_FROM_LEGACY_NOTE };
+  };
 
   const recentChips: ChipItem[] = (recentlyViewedData?.items ?? [])
     .filter((item) => item.entity?.legacy_id)
@@ -163,9 +176,7 @@ export default function StoriesTabContent({
               <StoryCard
                 key={story.id}
                 story={story}
-                onClick={() =>
-                  navigate(`/legacy/${story.legacies[0]?.legacy_id}/story/${story.id}`)
-                }
+                {...cardProps(story)}
                 isFavorited={favoriteData?.favorites[story.id] ?? false}
               />
             ))}
@@ -176,9 +187,7 @@ export default function StoriesTabContent({
               <StoryCardList
                 key={story.id}
                 story={story}
-                onClick={() =>
-                  navigate(`/legacy/${story.legacies[0]?.legacy_id}/story/${story.id}`)
-                }
+                {...cardProps(story)}
                 isFavorited={favoriteData?.favorites[story.id] ?? false}
               />
             ))}

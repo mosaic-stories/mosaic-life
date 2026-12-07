@@ -59,6 +59,8 @@ async def target_legacy(
         biography="Target biography",
         created_by=test_user_2.id,
         visibility="private",
+        # A link target must be discoverable by the requester (story-told-by D5).
+        subject_discovery_enabled=True,
         person_id=shared_person.id,
     )
     db_session.add(legacy)
@@ -166,6 +168,40 @@ class TestCreateLinkRequest:
         assert data["requester_legacy_name"] == "Requester Legacy"
         assert data["target_legacy_name"] == "Target Legacy"
         assert data["person_name"] == "Jane Doe"
+
+    async def test_hidden_target_answers_as_unknown(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session: AsyncSession,
+        requester_legacy: Legacy,
+        target_legacy: Legacy,
+        shared_person: Person,
+    ):
+        """A private target without subject discovery is a 404, like no legacy."""
+        target_legacy.subject_discovery_enabled = False
+        await db_session.commit()
+
+        hidden = await client.post(
+            "/api/legacy-links/",
+            params={"requester_legacy_id": str(requester_legacy.id)},
+            json={
+                "target_legacy_id": str(target_legacy.id),
+                "person_id": str(shared_person.id),
+            },
+            headers=auth_headers,
+        )
+        unknown = await client.post(
+            "/api/legacy-links/",
+            params={"requester_legacy_id": str(requester_legacy.id)},
+            json={
+                "target_legacy_id": "00000000-0000-0000-0000-000000000001",
+                "person_id": str(shared_person.id),
+            },
+            headers=auth_headers,
+        )
+        assert hidden.status_code == 404
+        assert hidden.json() == unknown.json()
 
     async def test_create_link_missing_requester_id(
         self,

@@ -81,4 +81,78 @@ describe('StoryCard', () => {
     expect(screen.getByLabelText('2 smile reactions')).toBeInTheDocument();
     expect(screen.queryByLabelText(/candle reactions/)).not.toBeInTheDocument();
   });
+
+  it('puts the author once inside the byline when there is no teller', () => {
+    render(<MemoryRouter><StoryCard story={{ ...story, teller: null }} /></MemoryRouter>);
+
+    expect(screen.getAllByText('Jordan Example')).toHaveLength(1);
+    expect(screen.getByTestId('story-byline')).toHaveTextContent('Jordan Example');
+    expect(screen.queryByText(/told by/i)).not.toBeInTheDocument();
+  });
+
+  it('reads "Told by {teller} · added by {author}" and names the author once', () => {
+    render(
+      <MemoryRouter>
+        <StoryCard
+          story={{
+            ...story,
+            teller: { person_id: 'p1', kind: 'subject', name: 'Margaret Chen' },
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    // The avatar fallback adds the author's initials ("JE") before the name.
+    expect(screen.getByTestId('story-byline')).toHaveTextContent(
+      /^Told by Margaret Chen · added by (JE)?Jordan Example$/,
+    );
+    expect(screen.getAllByText('Jordan Example')).toHaveLength(1);
+  });
+
+  it('drops the teller when it is the author', () => {
+    render(
+      <MemoryRouter>
+        <StoryCard
+          story={{
+            ...story,
+            teller: { person_id: 'p9', kind: 'member', name: 'Jordan', user_id: 'user-1' },
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('story-byline')).toHaveTextContent('Jordan Example');
+    expect(screen.queryByText(/told by/i)).not.toBeInTheDocument();
+  });
+
+  it('is interactive by default', async () => {
+    const onClick = vi.fn();
+    const { container } = render(<MemoryRouter><StoryCard story={story} onClick={onClick} /></MemoryRouter>);
+
+    const card = container.firstElementChild as HTMLElement;
+    expect(card.className).toMatch(/cursor-pointer/);
+    expect(card).not.toHaveAttribute('aria-disabled');
+    card.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('is non-interactive with a note when it cannot be opened', () => {
+    const onClick = vi.fn();
+    const { container } = render(
+      <MemoryRouter>
+        <StoryCard
+          story={{ ...story, legacies: [] }}
+          onClick={onClick}
+          unavailableNote="Open from a legacy you belong to"
+        />
+      </MemoryRouter>,
+    );
+
+    const card = container.firstElementChild as HTMLElement;
+    expect(card).toHaveAttribute('aria-disabled', 'true');
+    expect(card.className).not.toMatch(/cursor-pointer|hover:/);
+    expect(screen.getByText('Open from a legacy you belong to')).toBeInTheDocument();
+    card.click();
+    expect(onClick).not.toHaveBeenCalled();
+  });
 });

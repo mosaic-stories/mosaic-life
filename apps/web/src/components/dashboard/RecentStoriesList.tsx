@@ -1,7 +1,7 @@
 import { Clock } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useRecentlyViewed } from '@/features/activity/hooks/useActivity';
-import UserLink from '@/components/UserLink';
+import StoryByline from '@/components/StoryByline';
 
 export default function RecentStoriesList() {
   const navigate = useNavigate();
@@ -69,17 +69,15 @@ export default function RecentStoriesList() {
                   </p>
                 )}
                 <div className="flex items-center gap-2 mt-2 text-[11px] text-neutral-400">
-                  {story.author_name && story.author_username ? (
-                    <span>
-                      by{' '}
-                      <UserLink
-                        username={story.author_username}
-                        displayName={story.author_name}
-                        className="text-neutral-400"
-                      />
-                    </span>
-                  ) : story.author_name ? (
-                    <span>by {story.author_name}</span>
+                  {story.author_name ? (
+                    <StoryByline
+                      teller={story.teller}
+                      authorName={story.author_name}
+                      authorUsername={story.author_username}
+                      authorId={story.author_id}
+                      authorOnlyPrefix="by"
+                      linkClassName="text-neutral-400"
+                    />
                   ) : null}
                   {item.last_activity_at && (
                     <>

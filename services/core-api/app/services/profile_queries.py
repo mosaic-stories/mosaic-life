@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from ..models.associations import StoryLegacy
 from ..models.connection import Connection
@@ -24,8 +24,10 @@ from ..schemas.profile import (
     VisibilityContext,
 )
 from .connection import is_connected as check_connected
-from .legacy import get_profile_image_url, get_story_counts, viewable_legacy_ids
+from .legacy import get_profile_image_url, get_story_counts
 from .story import create_content_preview
+from .story_access import ACTIVE_ROLES
+from .subject_discovery import legacy_known_to
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +136,9 @@ async def get_profile_by_username(
         else None
     )
     stories = (
-        await _list_profile_stories(db, user.id, include_non_public=is_self)
+        await _list_profile_stories(
+            db, user.id, viewer_user_id, include_non_public=is_self
+        )
         if visibility_context.show_stories
         else None
     )
@@ -160,28 +164,39 @@ async def get_profile_by_username(
 async def _list_profile_legacies(
     db: AsyncSession, profile_user_id: UUID, viewer_user_id: UUID | None
 ) -> list[ProfileLegacyCard]:
+    """Legacies the profile's owner is an active member of, as the viewer knows them.
+
+    The ``visibility_legacies`` setting decides whether the section is shown at
+    all; it never widens which legacies a viewer may learn about. A card is
+    listed only when the viewer may know the legacy (``legacy_known_to``:
+    public, or one they are an active member of; public only when anonymous),
+    so a profile never names a private legacy the viewer is not in. A pending
+    join request or invitation is not membership and is never listed, the
+    owner's own view included (as on their legacies list).
+    """
+    # Aliased: ``legacy_known_to`` correlates its own ``LegacyMember`` check.
+    owner_membership = aliased(LegacyMember)
     result = await db.execute(
         select(Legacy)
-        .join(LegacyMember, LegacyMember.legacy_id == Legacy.id)
+        .join(owner_membership, owner_membership.legacy_id == Legacy.id)
         .options(selectinload(Legacy.profile_image))
-        .where(LegacyMember.user_id == profile_user_id)
+        .where(
+            owner_membership.user_id == profile_user_id,
+            owner_membership.role.in_(ACTIVE_ROLES),
+            legacy_known_to(viewer_user_id),
+        )
         .order_by(Legacy.created_at.desc())
     )
     legacies = result.scalars().all()
     story_counts = await get_story_counts(db, [legacy.id for legacy in legacies])
-    # Artwork follows the legacy: no signed URL for a legacy the viewer may
-    # not see (media-access, "Withdrawal bounds new downloads").
-    with_artwork = await viewable_legacy_ids(
-        db, [legacy.id for legacy in legacies], viewer_user_id
-    )
 
+    # Every listed legacy is one the viewer may see, so its artwork may be
+    # signed (media-access, "Withdrawal bounds new downloads").
     return [
         ProfileLegacyCard(
             id=legacy.id,
             name=legacy.name,
-            subject_photo_url=(
-                get_profile_image_url(legacy) if legacy.id in with_artwork else None
-            ),
+            subject_photo_url=get_profile_image_url(legacy),
             story_count=story_counts.get(legacy.id, 0),
         )
         for legacy in legacies
@@ -191,11 +206,17 @@ async def _list_profile_legacies(
 async def _list_profile_stories(
     db: AsyncSession,
     profile_user_id: UUID,
+    viewer_user_id: UUID | None,
     *,
     include_non_public: bool,
 ) -> list[ProfileStoryCard]:
+    # The first legacy's name only when the viewer may know that legacy
+    # (``legacy_known_to``), so a public story never names a private legacy.
     stmt = (
-        select(Story, Legacy.name)
+        select(
+            Story,
+            case((legacy_known_to(viewer_user_id), Legacy.name), else_=None),
+        )
         .join(
             StoryLegacy,
             (StoryLegacy.story_id == Story.id) & (StoryLegacy.position == 0),

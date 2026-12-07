@@ -3,6 +3,7 @@
 import logging
 import re
 import time
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import TypedDict, cast
 from urllib.parse import urlparse
@@ -44,9 +45,16 @@ from .story_access import (
 from . import capture_rules
 from . import story_audience
 from .knowledge import remove_story_knowledge
+from .subject_discovery import legacy_known_to
 from .world_changes import note_change, note_story_fanout
 from .story_version import create_version as create_story_version
 from .story_version import get_draft_version, mint_version_at_boundary
+from .teller import (
+    notify_named_tellers,
+    remove_unused_person,
+    resolve_teller,
+    teller_views,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -208,25 +216,49 @@ def derive_title_from_content(content: str, max_length: int = TITLE_MAX_LENGTH) 
     return ""
 
 
-async def _get_legacy_names(
-    db: AsyncSession, legacy_ids: list[UUID]
+async def _known_legacy_names(
+    db: AsyncSession, legacy_ids: Iterable[UUID], viewer_id: UUID | None
 ) -> dict[UUID, str]:
-    """Fetch legacy names by IDs.
+    """Names of the legacies among ``legacy_ids`` that the viewer may know.
 
-    Args:
-        db: Database session
-        legacy_ids: List of legacy IDs
-
-    Returns:
-        Mapping of legacy ID to legacy name
+    One query. ``legacy_known_to``: a public legacy, or one the viewer is an
+    active member of; public only when anonymous. A legacy missing from the
+    result is left out of the story's ``legacies`` (id and name), so reading a
+    story never tells a viewer which private legacies it also belongs to. The
+    legacy a story is listed or read through is always one the viewer may
+    read, and so always known.
     """
-    if not legacy_ids:
+    ids = list(dict.fromkeys(legacy_ids))
+    if not ids:
         return {}
 
     result = await db.execute(
-        select(Legacy.id, Legacy.name).where(Legacy.id.in_(legacy_ids))
+        select(Legacy.id, Legacy.name).where(
+            Legacy.id.in_(ids), legacy_known_to(viewer_id)
+        )
     )
     return {row[0]: row[1] for row in result.all()}
+
+
+def _legacy_entries(
+    story: Story, names: dict[UUID, str]
+) -> list[LegacyAssociationResponse]:
+    """The story's associations with legacies in ``names``, by position."""
+    return [
+        LegacyAssociationResponse(
+            legacy_id=assoc.legacy_id,
+            legacy_name=names[assoc.legacy_id],
+            role=assoc.role,
+            position=assoc.position,
+        )
+        for assoc in sorted(story.legacy_associations, key=lambda a: a.position)
+        if assoc.legacy_id in names
+    ]
+
+
+def _association_legacy_ids(stories: Iterable[Story]) -> set[UUID]:
+    """Every legacy any of ``stories`` is associated with."""
+    return {assoc.legacy_id for story in stories for assoc in story.legacy_associations}
 
 
 def _primary_legacy_id(story: Story) -> UUID | None:
@@ -436,6 +468,12 @@ async def create_story(
         )
         db.add(story_legacy)
 
+    if data.teller is not None:
+        # resolve_teller reads the story's legacies, so they must be flushed.
+        # The story.created notes below cover the teller (design D9).
+        await db.flush()
+        await resolve_teller(db, story, user_id, data.teller)
+
     # Create v1
     await create_story_version(
         db=db,
@@ -453,18 +491,25 @@ async def create_story(
     await db.commit()
     await db.refresh(story)
 
-    # Get legacy names for response
-    legacy_names = await _get_legacy_names(db, legacy_ids)
+    # A published story that names a member who can read it tells them.
+    if story.teller_person_id is not None:
+        await notify_named_tellers(db, story_ids=[story.id])
+
+    # Get legacy names for response. The author contributes to every target
+    # legacy, so all are known; the same rule as every story read applies.
+    legacy_names = await _known_legacy_names(db, legacy_ids, user_id)
+    teller = (await teller_views(db, [story], user_id))[story.id]
 
     # Build legacies response
     legacies = [
         LegacyAssociationResponse(
             legacy_id=leg.legacy_id,
-            legacy_name=legacy_names.get(leg.legacy_id, "Unknown"),
+            legacy_name=legacy_names[leg.legacy_id],
             role=leg.role,
             position=leg.position,
         )
         for leg in sorted(data.legacies, key=lambda x: x.position)
+        if leg.legacy_id in legacy_names
     ]
 
     trace.get_current_span().set_attribute("title_derived", title_derived)
@@ -498,6 +543,7 @@ async def create_story(
         visibility=story.visibility,
         status=story.status,
         legacies=legacies,
+        teller=teller,
         created_at=story.created_at,
         updated_at=story.updated_at,
     )
@@ -641,12 +687,10 @@ async def list_legacy_stories(
     # Collect IDs of stories already in the main result set
     own_story_ids: set[UUID] = {s.id for s in stories}
 
-    # Get all unique legacy IDs from all stories
-    all_legacy_ids: set[UUID] = set()
-    for story in stories:
-        all_legacy_ids.update(assoc.legacy_id for assoc in story.legacy_associations)
-
-    legacy_names = await _get_legacy_names(db, list(all_legacy_ids))
+    legacy_names = await _known_legacy_names(
+        db, _association_legacy_ids(stories), user_id
+    )
+    tellers = await teller_views(db, stories, user_id)
 
     # Build the base list of summaries from the legacy's own stories
     summaries: list[StorySummary] = [
@@ -660,15 +704,8 @@ async def list_legacy_stories(
             author_avatar_url=story.author.avatar_url,
             visibility=story.visibility,
             status=story.status,
-            legacies=[
-                LegacyAssociationResponse(
-                    legacy_id=assoc.legacy_id,
-                    legacy_name=legacy_names.get(assoc.legacy_id, "Unknown"),
-                    role=assoc.role,
-                    position=assoc.position,
-                )
-                for assoc in sorted(story.legacy_associations, key=lambda a: a.position)
-            ],
+            legacies=_legacy_entries(story, legacy_names),
+            teller=tellers.get(story.id),
             favorite_count=story.favorite_count or 0,
             response_count=story.response_count or 0,
             reaction_heart_count=story.reaction_heart_count or 0,
@@ -702,16 +739,18 @@ async def list_legacy_stories(
             )
             shared_stories = shared_result.scalars().unique().all()
 
-            # Resolve legacy names for the shared stories
-            shared_legacy_ids: set[UUID] = set()
-            for story in shared_stories:
-                shared_legacy_ids.update(
-                    assoc.legacy_id for assoc in story.legacy_associations
-                )
-            shared_legacy_names = await _get_legacy_names(
-                db, list(shared_legacy_ids - set(legacy_names.keys()))
+            # Resolve legacy names for the shared stories. A shared story's
+            # legacies are the linked ones, not this legacy, so a private
+            # linked legacy the viewer is not a member of stays unnamed (as
+            # ``shared_from`` already does).
+            shared_legacy_names = await _known_legacy_names(
+                db,
+                _association_legacy_ids(shared_stories)
+                - _association_legacy_ids(stories),
+                user_id,
             )
             all_legacy_names = {**legacy_names, **shared_legacy_names}
+            shared_tellers = await teller_views(db, shared_stories, user_id)
 
             for story in shared_stories:
                 summaries.append(
@@ -725,19 +764,8 @@ async def list_legacy_stories(
                         author_avatar_url=story.author.avatar_url,
                         visibility=story.visibility,
                         status=story.status,
-                        legacies=[
-                            LegacyAssociationResponse(
-                                legacy_id=assoc.legacy_id,
-                                legacy_name=all_legacy_names.get(
-                                    assoc.legacy_id, "Unknown"
-                                ),
-                                role=assoc.role,
-                                position=assoc.position,
-                            )
-                            for assoc in sorted(
-                                story.legacy_associations, key=lambda a: a.position
-                            )
-                        ],
+                        legacies=_legacy_entries(story, all_legacy_names),
+                        teller=shared_tellers.get(story.id),
                         favorite_count=story.favorite_count or 0,
                         response_count=story.response_count or 0,
                         reaction_heart_count=story.reaction_heart_count or 0,
@@ -972,12 +1000,13 @@ async def list_stories_scoped(
         "shared": len(shared_stories),
     }
 
-    # Resolve legacy names for all stories
+    # Resolve the names of the legacies the viewer knows, for all stories (the
+    # author's own included: a private legacy they have left is not named).
     all_stories_combined = mine_stories + shared_stories
-    all_legacy_ids: set[UUID] = set()
-    for story in all_stories_combined:
-        all_legacy_ids.update(assoc.legacy_id for assoc in story.legacy_associations)
-    legacy_names = await _get_legacy_names(db, list(all_legacy_ids))
+    legacy_names = await _known_legacy_names(
+        db, _association_legacy_ids(all_stories_combined), user_id
+    )
+    tellers = await teller_views(db, all_stories_combined, user_id)
 
     def to_summary(story: Story) -> StorySummary:
         return StorySummary(
@@ -990,15 +1019,8 @@ async def list_stories_scoped(
             author_avatar_url=story.author.avatar_url,
             visibility=story.visibility,
             status=story.status,
-            legacies=[
-                LegacyAssociationResponse(
-                    legacy_id=assoc.legacy_id,
-                    legacy_name=legacy_names.get(assoc.legacy_id, "Unknown"),
-                    role=assoc.role,
-                    position=assoc.position,
-                )
-                for assoc in sorted(story.legacy_associations, key=lambda a: a.position)
-            ],
+            legacies=_legacy_entries(story, legacy_names),
+            teller=tellers.get(story.id),
             favorite_count=story.favorite_count or 0,
             response_count=story.response_count or 0,
             reaction_heart_count=story.reaction_heart_count or 0,
@@ -1067,12 +1089,10 @@ async def list_public_stories(
     story_result = await db.execute(query)
     stories = story_result.scalars().unique().all()
 
-    # Get all unique legacy IDs from all stories
-    all_legacy_ids: set[UUID] = set()
-    for story in stories:
-        all_legacy_ids.update(assoc.legacy_id for assoc in story.legacy_associations)
-
-    legacy_names = await _get_legacy_names(db, list(all_legacy_ids))
+    # Anonymous viewer: public legacies only are named; the teller's name and
+    # kind, never the confirmation.
+    legacy_names = await _known_legacy_names(db, _association_legacy_ids(stories), None)
+    tellers = await teller_views(db, stories, None)
 
     logger.info(
         "story.list.public",
@@ -1093,15 +1113,8 @@ async def list_public_stories(
             author_avatar_url=story.author.avatar_url,
             visibility=story.visibility,
             status=story.status,
-            legacies=[
-                LegacyAssociationResponse(
-                    legacy_id=assoc.legacy_id,
-                    legacy_name=legacy_names.get(assoc.legacy_id, "Unknown"),
-                    role=assoc.role,
-                    position=assoc.position,
-                )
-                for assoc in sorted(story.legacy_associations, key=lambda a: a.position)
-            ],
+            legacies=_legacy_entries(story, legacy_names),
+            teller=tellers.get(story.id),
             favorite_count=story.favorite_count or 0,
             response_count=story.response_count or 0,
             reaction_heart_count=story.reaction_heart_count or 0,
@@ -1184,9 +1197,10 @@ async def get_story_detail(
             detail="Story not found",
         )
 
-    # Get legacy names for response
-    legacy_ids = [assoc.legacy_id for assoc in story.legacy_associations]
-    legacy_names = await _get_legacy_names(db, legacy_ids)
+    # Names of the story's legacies the reader may know
+    legacy_names = await _known_legacy_names(
+        db, _association_legacy_ids([story]), user_id
+    )
 
     # Story-to-story backlinks (response-to-story conversion): this story's
     # link back to the story it grew out of, and the reciprocal set of
@@ -1224,6 +1238,8 @@ async def get_story_detail(
         draft = await get_draft_version(db, story_id)
         has_draft = draft is not None
 
+    teller = (await teller_views(db, [story], user_id))[story.id]
+
     logger.info(
         "story.detail",
         extra={
@@ -1243,15 +1259,8 @@ async def get_story_detail(
         content=normalize_media_urls_for_story_content(story.content),
         visibility=story.visibility,
         status=story.status,
-        legacies=[
-            LegacyAssociationResponse(
-                legacy_id=assoc.legacy_id,
-                legacy_name=legacy_names.get(assoc.legacy_id, "Unknown"),
-                role=assoc.role,
-                position=assoc.position,
-            )
-            for assoc in sorted(story.legacy_associations, key=lambda a: a.position)
-        ],
+        legacies=_legacy_entries(story, legacy_names),
+        teller=teller,
         favorite_count=story.favorite_count or 0,
         response_count=story.response_count or 0,
         reaction_heart_count=story.reaction_heart_count or 0,
@@ -1450,8 +1459,20 @@ async def update_story(
     else:
         new_legacy_ids = old_legacy_ids
 
-    if visibility_changed or new_legacy_ids != old_legacy_ids:
-        # Claims the story evidences can enter or leave members' views.
+    teller_changed = False
+    if "teller" in data.model_fields_set:
+        # Omitted leaves the teller as it is; an explicit null clears it. The
+        # story's new legacy associations must be flushed for resolve_teller.
+        previous_teller_id = story.teller_person_id
+        await db.flush()
+        await resolve_teller(db, story, user_id, data.teller)
+        # Setting, changing or clearing the teller changes the snapshot (D9);
+        # a confirmation-only change does not.
+        teller_changed = story.teller_person_id != previous_teller_id
+
+    if visibility_changed or new_legacy_ids != old_legacy_ids or teller_changed:
+        # Claims the story evidences can enter or leave members' views; a
+        # teller change goes through the same fanout (design D9).
         await note_story_fanout(
             db, story.id, old_legacy_ids | new_legacy_ids, "story.updated"
         )
@@ -1471,9 +1492,17 @@ async def update_story(
     await db.commit()
     await db.refresh(story, ["legacy_associations"])
 
-    # Get legacy names for response
-    legacy_ids = [assoc.legacy_id for assoc in story.legacy_associations]
-    legacy_names = await _get_legacy_names(db, legacy_ids)
+    # A new teller, a wider audience or new legacies may have made the story
+    # readable to the member it names. Tells them once; a save that changes
+    # nothing of the sort finds nobody new to tell.
+    if story.teller_person_id is not None:
+        await notify_named_tellers(db, story_ids=[story.id])
+
+    # Names of the story's legacies the author may know (not one they left)
+    legacy_names = await _known_legacy_names(
+        db, _association_legacy_ids([story]), user_id
+    )
+    teller = (await teller_views(db, [story], user_id))[story.id]
 
     version_minted = minted_version_number is not None
     STORY_SAVE_DURATION.labels(minted=str(version_minted).lower()).observe(
@@ -1497,15 +1526,8 @@ async def update_story(
         version_number=minted_version_number,
         visibility=story.visibility,
         status=story.status,
-        legacies=[
-            LegacyAssociationResponse(
-                legacy_id=assoc.legacy_id,
-                legacy_name=legacy_names.get(assoc.legacy_id, "Unknown"),
-                role=assoc.role,
-                position=assoc.position,
-            )
-            for assoc in sorted(story.legacy_associations, key=lambda a: a.position)
-        ],
+        legacies=_legacy_entries(story, legacy_names),
+        teller=teller,
         created_at=story.created_at,
         updated_at=story.updated_at,
     )
@@ -1654,8 +1676,11 @@ async def delete_story(
         .values(story_id=None)
     )
 
-    # Delete story (associations will cascade)
+    # Delete story (associations will cascade), then its teller's record when
+    # this story was its last use (design D6), in the same transaction.
+    teller_person_id = story.teller_person_id
     await db.delete(story)
+    await remove_unused_person(db, teller_person_id)
     await db.commit()
 
     logger.info(

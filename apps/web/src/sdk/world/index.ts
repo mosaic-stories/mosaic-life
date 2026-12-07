@@ -35,6 +35,11 @@ export {
 } from './review';
 export { getWaiting, type WaitingDetail, type WorldWaiting } from './waiting';
 export {
+  listPeople,
+  type WorldPeople,
+  type WorldVisiblePerson,
+} from './people';
+export {
   listQuestions,
   respondToQuestion,
   startQuestionConversation,

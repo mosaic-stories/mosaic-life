@@ -12,17 +12,20 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ai import AIConversation
-from app.models.associations import ConversationLegacy
+from app.models.associations import ConversationLegacy, StoryLegacy
 from app.models.knowledge_graph import KgClaim, KgClaimEvidence, KgNode
 from app.models.legacy import Legacy
+from app.models.person import Person
 from app.models.story import Story
 from app.models.user import User
 from app.models.world import WorldChange
 from app.schemas.associations import LegacyAssociationCreate
 from app.schemas.story import StoryCreate, StoryUpdate
+from app.schemas.teller import NewTellerChoice, SubjectTellerChoice, TellerChoice
 from app.services import ai as ai_service
 from app.services import story as story_service
 from app.services.world_changes import NotedChange, note_story_fanout, noted_changes
+from tests.world_tripwire import WorldChangeNotNoted, WorldTripwire
 
 pytestmark = pytest.mark.usefixtures("story_tripwire")
 
@@ -264,3 +267,224 @@ class TestFanoutHelper:
         }
         assert kinds == {"story.updated", "claim.updated", "node.updated"}
         assert claim.id in {c.ref_id for c in noted_changes(db_session)}
+
+
+class TestTeller:
+    """Setting, changing or clearing a teller is a snapshot change (story-told-by
+    D9): ``teller_person_id`` is a tracked Story column."""
+
+    @staticmethod
+    async def _hold_story_legacies(db: AsyncSession) -> list[StoryLegacy]:
+        """Load StoryLegacy rows, as story writes do, so the wire can see them.
+
+        The identity map is weak: the caller must keep the returned rows.
+        """
+        held = list((await db.execute(select(StoryLegacy))).scalars().all())
+        assert held
+        return held
+
+    @pytest.mark.asyncio
+    async def test_unnoted_teller_change_fails(
+        self,
+        db_session: AsyncSession,
+        story_tripwire: WorldTripwire,
+        test_story: Story,
+        test_person: Person,
+    ) -> None:
+        held = await self._hold_story_legacies(db_session)
+        test_story.teller_person_id = test_person.id
+        with pytest.raises(WorldChangeNotNoted):
+            await db_session.commit()
+        assert held  # the rows stayed in the session through the commit
+
+        story_tripwire.violations.clear()
+        await db_session.rollback()
+
+    @pytest.mark.asyncio
+    async def test_unnoted_teller_clear_fails(
+        self,
+        db_session: AsyncSession,
+        story_tripwire: WorldTripwire,
+        test_story: Story,
+        test_person: Person,
+    ) -> None:
+        with story_tripwire.paused():
+            test_story.teller_person_id = test_person.id
+            await db_session.commit()
+        held = await self._hold_story_legacies(db_session)
+
+        test_story.teller_person_id = None
+        with pytest.raises(WorldChangeNotNoted):
+            await db_session.commit()
+        assert held
+
+        story_tripwire.violations.clear()
+        await db_session.rollback()
+
+    @pytest.mark.asyncio
+    async def test_confirmation_is_not_tracked(
+        self,
+        db_session: AsyncSession,
+        story_tripwire: WorldTripwire,
+        test_user: User,
+        test_story: Story,
+        test_person: Person,
+    ) -> None:
+        """The snapshot carries the teller's id, not the author's confirmation."""
+        with story_tripwire.paused():
+            test_story.teller_person_id = test_person.id
+            test_story.teller_confirmation = "knows"
+            await db_session.commit()
+        held = await self._hold_story_legacies(db_session)
+
+        test_story.teller_confirmation = "deceased"
+        test_story.teller_confirmed_by = test_user.id
+        await db_session.commit()
+        assert held
+
+    @pytest.mark.asyncio
+    async def test_noted_teller_change_passes(
+        self,
+        db_session: AsyncSession,
+        test_story: Story,
+        test_person: Person,
+    ) -> None:
+        held = await self._hold_story_legacies(db_session)
+        test_story.teller_person_id = test_person.id
+        await note_story_fanout(
+            db_session,
+            test_story.id,
+            {row.legacy_id for row in held},
+            "story.updated",
+        )
+        await db_session.commit()
+
+    @pytest.mark.asyncio
+    async def test_create_with_teller_notes_story_created_only(
+        self, db_session: AsyncSession, test_user: User, test_legacy: Legacy
+    ) -> None:
+        story = await story_service.create_story(
+            db=db_session,
+            user_id=test_user.id,
+            data=StoryCreate(
+                title="Told by Rose",
+                content="Body",
+                visibility="private",
+                legacies=_legacies(test_legacy),
+                teller=NewTellerChoice(
+                    kind="new", name="Rose Walsh", confirmation="knows"
+                ),
+            ),
+        )
+        assert story.teller is not None
+        assert await _log(db_session, test_legacy) == [
+            ("story.created", "story", story.id)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_set_change_and_clear_each_note_story_updated(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        choices: list[TellerChoice | None] = [
+            SubjectTellerChoice(
+                kind="subject", legacy_id=test_legacy.id, confirmation="deceased"
+            ),
+            NewTellerChoice(kind="new", name="Rose Walsh", confirmation="knows"),
+            None,
+        ]
+        for count, choice in enumerate(choices, start=1):
+            await story_service.update_story(
+                db=db_session,
+                user_id=test_user.id,
+                story_id=test_story.id,
+                data=StoryUpdate(teller=choice),
+                background_tasks=BackgroundTasks(),
+            )
+            assert (
+                await _log(db_session, test_legacy)
+                == [("story.updated", "story", test_story.id)] * count
+            )
+
+    @pytest.mark.asyncio
+    async def test_teller_change_notes_the_claims_the_story_evidences(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        claim, subject, obj = await _seed_claim(db_session, test_legacy, test_story)
+        await story_service.update_story(
+            db=db_session,
+            user_id=test_user.id,
+            story_id=test_story.id,
+            data=StoryUpdate(
+                teller=NewTellerChoice(
+                    kind="new", name="Rose Walsh", confirmation="knows"
+                )
+            ),
+            background_tasks=BackgroundTasks(),
+        )
+        assert sorted(await _log(db_session, test_legacy), key=str) == sorted(
+            [
+                ("story.updated", "story", test_story.id),
+                ("claim.updated", "claim", claim.id),
+                ("node.updated", "node", subject.id),
+                ("node.updated", "node", obj.id),
+            ],
+            key=str,
+        )
+
+    @pytest.mark.asyncio
+    async def test_unchanged_teller_or_confirmation_only_notes_nothing(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_legacy: Legacy,
+        test_story: Story,
+    ) -> None:
+        subject = SubjectTellerChoice(
+            kind="subject", legacy_id=test_legacy.id, confirmation="deceased"
+        )
+        await story_service.update_story(
+            db=db_session,
+            user_id=test_user.id,
+            story_id=test_story.id,
+            data=StoryUpdate(teller=subject),
+            background_tasks=BackgroundTasks(),
+        )
+        logged = await _log(db_session, test_legacy)
+
+        for choice in (
+            subject.model_copy(update={"confirmation": None}),  # keep
+            subject.model_copy(update={"confirmation": "knows"}),  # replace
+        ):
+            await story_service.update_story(
+                db=db_session,
+                user_id=test_user.id,
+                story_id=test_story.id,
+                data=StoryUpdate(teller=choice),
+                background_tasks=BackgroundTasks(),
+            )
+        assert await _log(db_session, test_legacy) == logged
+
+        # Clearing an already empty teller is no change either.
+        await story_service.update_story(
+            db=db_session,
+            user_id=test_user.id,
+            story_id=test_story.id,
+            data=StoryUpdate(teller=None),
+            background_tasks=BackgroundTasks(),
+        )
+        await story_service.update_story(
+            db=db_session,
+            user_id=test_user.id,
+            story_id=test_story.id,
+            data=StoryUpdate(teller=None),
+            background_tasks=BackgroundTasks(),
+        )
+        assert len(await _log(db_session, test_legacy)) == len(logged) + 1

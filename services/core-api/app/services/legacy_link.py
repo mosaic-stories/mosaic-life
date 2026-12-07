@@ -13,8 +13,21 @@ from ..models.legacy import Legacy
 from ..models.legacy_link import LegacyLink, LegacyLinkShare
 from ..services.legacy import check_legacy_access
 from ..services.notification import create_notification
+from ..services.subject_discovery import is_discoverable_legacy
+from ..services.teller import notify_named_tellers
 
 logger = logging.getLogger(__name__)
+
+
+async def _notify_link_grants(db: AsyncSession, link: LegacyLink) -> None:
+    """Tell members named as tellers of stories a link has just opened to them.
+
+    Accepting a link or widening a share mode changes what members of each
+    legacy can read in the other, so look at stories of both.
+    """
+    await notify_named_tellers(
+        db, legacy_ids=[link.requester_legacy_id, link.target_legacy_id]
+    )
 
 
 async def create_link_request(
@@ -28,6 +41,7 @@ async def create_link_request(
 
     Validates:
     - Requester is creator/admin of requester legacy
+    - The target is a legacy whose subject the requester may discover
     - Both legacies reference the same person_id
     - Cannot link a legacy to itself
     - No existing active/pending link between the pair
@@ -48,7 +62,12 @@ async def create_link_request(
 
     tgt_result = await db.execute(select(Legacy).where(Legacy.id == target_legacy_id))
     target_legacy = tgt_result.scalar_one_or_none()
-    if not target_legacy:
+    # A target whose subject the caller may not discover answers as an unknown
+    # one, so a request cannot reveal that a hidden legacy shares the person
+    # (story-told-by D5).
+    if not target_legacy or not await is_discoverable_legacy(
+        db, user_id, target_legacy_id
+    ):
         raise HTTPException(status_code=404, detail="Target legacy not found")
 
     # Both must reference the same person
@@ -145,6 +164,9 @@ async def respond_to_link(
     await db.commit()
     await db.refresh(link)
 
+    if link.status == "active":
+        await _notify_link_grants(db, link)
+
     logger.info(
         "legacy_link.responded",
         extra={
@@ -225,6 +247,7 @@ async def update_share_mode(
 
     await db.commit()
     await db.refresh(link)
+    await _notify_link_grants(db, link)
     return link
 
 
@@ -268,6 +291,10 @@ async def share_resource(
     db.add(share)
     await db.commit()
     await db.refresh(share)
+
+    if resource_type == "story":
+        # Sharing a story across the link may make it readable to its teller.
+        await notify_named_tellers(db, story_ids=[resource_id])
 
     logger.info(
         "legacy_link.resource_shared",

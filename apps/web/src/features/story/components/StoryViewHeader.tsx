@@ -1,9 +1,14 @@
 import type { ComponentType } from 'react';
+import StoryByline from '@/components/StoryByline';
+import type { StoryTeller } from '@/features/story/api/stories';
 
 interface StoryViewHeaderProps {
   visibilityIcon: ComponentType<{ className?: string }>;
   visibilityLabel: string;
   authorName?: string;
+  authorUsername?: string | null;
+  authorId?: string | null;
+  teller?: StoryTeller | null;
   createdAt?: string;
   associatedLegaciesLabel: string | null;
   title: string;
@@ -15,6 +20,9 @@ export default function StoryViewHeader({
   visibilityIcon: VisibilityIcon,
   visibilityLabel,
   authorName,
+  authorUsername,
+  authorId,
+  teller,
   createdAt,
   associatedLegaciesLabel,
   title,
@@ -27,7 +35,15 @@ export default function StoryViewHeader({
         <VisibilityIcon className="size-4" />
         <span>{visibilityLabel}</span>
         <span className="mx-2">|</span>
-        <span>{authorName}</span>
+        {authorName && (
+          <StoryByline
+            teller={teller}
+            authorName={authorName}
+            authorUsername={authorUsername}
+            authorId={authorId}
+            linkClassName="text-neutral-500"
+          />
+        )}
         {createdAt && (
           <>
             <span className="mx-2">|</span>

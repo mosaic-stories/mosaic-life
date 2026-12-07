@@ -68,6 +68,7 @@ def make_view(
         claims=claims,
         stories=stories,
         media=[],
+        people=[],
         users=[],
     )
 

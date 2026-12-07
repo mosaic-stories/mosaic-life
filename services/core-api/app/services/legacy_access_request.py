@@ -22,10 +22,30 @@ from ..schemas.legacy_access_request import (
     OutgoingAccessRequestResponse,
 )
 from .legacy import note_member_changed
+from .subject_discovery import legacy_known_to
+from .teller import notify_named_tellers
 
 logger = logging.getLogger(__name__)
 
 MAX_PENDING_REQUESTS = 10
+
+
+async def _legacy_ids_known_to(
+    db: AsyncSession, viewer_id: UUID, legacy_ids: set[UUID]
+) -> set[UUID]:
+    """Return the legacy ids whose name the viewer may know.
+
+    A requester may hold the id of a private legacy they cannot see (a shared
+    link, an old URL). Requesting access must not turn that id into its name,
+    so responses and notifications to the requester name a legacy only when
+    ``legacy_known_to`` allows it: public, or the requester is an active member.
+    """
+    if not legacy_ids:
+        return set()
+    result = await db.execute(
+        select(Legacy.id).where(Legacy.id.in_(legacy_ids), legacy_known_to(viewer_id))
+    )
+    return set(result.scalars().all())
 
 
 def _is_pending_pair_integrity_error(exc: IntegrityError) -> bool:
@@ -89,6 +109,13 @@ async def submit_request(
     user_result = await db.execute(select(User).where(User.id == user_id))
     user = user_result.scalar_one()
 
+    # Admins are told the legacy name below; the requester only when they may
+    # already know it.
+    legacy_name = legacy.name
+    requester_knows_legacy = legacy_id in await _legacy_ids_known_to(
+        db, user_id, {legacy_id}
+    )
+
     req = LegacyAccessRequest(
         user_id=user_id,
         legacy_id=legacy_id,
@@ -129,7 +156,7 @@ async def submit_request(
                 user_id=admin.user_id,
                 notification_type="legacy_access_request_received",
                 title="New access request",
-                message=f"{user.name} has requested to join {legacy.name}",
+                message=f"{user.name} has requested to join {legacy_name}",
                 actor_id=user_id,
                 resource_type="legacy_access_request",
                 resource_id=req.id,
@@ -143,7 +170,7 @@ async def submit_request(
         user_name=user.name,
         user_avatar_url=user.avatar_url,
         legacy_id=req.legacy_id,
-        legacy_name=legacy.name,
+        legacy_name=legacy_name if requester_knows_legacy else None,
         requested_role=req.requested_role,
         message=req.message,
         status=req.status,
@@ -270,6 +297,9 @@ async def approve_request(
         ) from None
     await db.refresh(req)
 
+    # Joining may make published stories that name this member readable to them.
+    await notify_named_tellers(db, legacy_ids=[req.legacy_id], user_id=req.user_id)
+
     # Load related objects for response
     user_result = await db.execute(select(User).where(User.id == req.user_id))
     user = user_result.scalar_one()
@@ -351,9 +381,14 @@ async def decline_request(
         extra={"request_id": str(request_id)},
     )
 
-    # Load legacy for notification
+    # Load legacy for notification. A declined requester of a private legacy
+    # never learns its name from the decline.
     legacy_result = await db.execute(select(Legacy).where(Legacy.id == req.legacy_id))
     legacy = legacy_result.scalar_one()
+    known = req.legacy_id in await _legacy_ids_known_to(
+        db, req.user_id, {req.legacy_id}
+    )
+    target = legacy.name if known else "a legacy"
 
     # Notify requester
     try:
@@ -364,7 +399,7 @@ async def decline_request(
             user_id=req.user_id,
             notification_type="legacy_access_request_declined",
             title="Access request update",
-            message=f"Your request to join {legacy.name} was not approved at this time",
+            message=f"Your request to join {target} was not approved at this time",
             actor_id=admin_user_id,
             resource_type="legacy_access_request",
             resource_id=request_id,
@@ -389,12 +424,15 @@ async def list_outgoing(
         .order_by(LegacyAccessRequest.created_at.desc())
     )
     requests = result.scalars().all()
+    known_ids = await _legacy_ids_known_to(
+        db, user_id, {req.legacy_id for req in requests}
+    )
 
     return [
         OutgoingAccessRequestResponse(
             id=req.id,
             legacy_id=req.legacy_id,
-            legacy_name=req.legacy.name,
+            legacy_name=req.legacy.name if req.legacy_id in known_ids else None,
             requested_role=req.requested_role,
             status=req.status,
             created_at=req.created_at,

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -15,7 +15,11 @@ import {
   worldMediaUploadFixture,
   worldPaths,
 } from '@/sdk/world/testing';
-import type { WorldAttachmentWithMedia, WorldStoryAudience } from '@/sdk/world';
+import type {
+  WorldAttachmentWithMedia,
+  WorldStoryAudience,
+  WorldVisiblePerson,
+} from '@/sdk/world';
 import { ApiError } from '@/lib/api/client';
 
 const mocks = vi.hoisted(() => ({
@@ -40,6 +44,7 @@ interface MockStory {
   content: string;
   visibility: 'public' | 'private' | 'personal';
   status: 'draft' | 'published';
+  teller?: { person_id: string; kind: 'subject' | 'member' | 'person'; name: string } | null;
 }
 
 const mockExistingStory: MockStory = {
@@ -863,6 +868,262 @@ describe('StoryEditPage', () => {
         expect(screen.getByRole('button', { name }).className).toMatch(/\bmin-h-11\b/);
       }
       expect((await screen.findByTestId('audience-panel')).className).toMatch(/\bmin-w-0\b/);
+    });
+  });
+  describe('told by', () => {
+    const SUBJECT_ONLY: WorldVisiblePerson = { kind: 'subject', name: 'Karen Hewitt', person_id: 'p-karen' };
+    const SUBJECT_WITH_ACCOUNT: WorldVisiblePerson = {
+      kind: 'subject',
+      name: 'Karen Hewitt',
+      person_id: 'p-karen',
+      user_id: 'u-karen',
+    };
+    const MEMBER: WorldVisiblePerson = { kind: 'member', name: 'Joe Hewitt', user_id: 'u-joe' };
+    const ROSE: WorldVisiblePerson = { kind: 'person', name: 'Rose Walsh', person_id: 'p-rose' };
+
+    function servePeople(people: WorldVisiblePerson[]) {
+      server.use(
+        http.get(mswPath(worldPaths.people), () => HttpResponse.json({ people })),
+      );
+    }
+
+    /** The teller (or its absence) in the n-th update the page sent. */
+    function sentData(n = 0): Record<string, unknown> {
+      return (mocks.updateStory.mock.calls[n]?.[0] as { data: Record<string, unknown> }).data;
+    }
+
+    async function openMenu(user: ReturnType<typeof userEvent.setup>, name: string | RegExp = /told by/i) {
+      const trigger = await screen.findByRole('button', { name });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      await user.click(trigger);
+    }
+
+    async function pick(user: ReturnType<typeof userEvent.setup>, name: string) {
+      await user.click(await screen.findByRole('menuitem', { name }));
+    }
+
+    const SAVE_WAIT = { timeout: 4000 };
+
+    beforeEach(() => {
+      storyQueryResult = { data: mockExistingStory, isLoading: false };
+      servePeople([SUBJECT_ONLY, MEMBER, ROSE]);
+    });
+
+    it('reads "Told by you" with no teller and shows the name when one is set', async () => {
+      renderEditPage({ storyId: 'story-1' });
+      expect(await screen.findByRole('button', { name: /told by you/i })).toBeInTheDocument();
+    });
+
+    it('shows the current teller from the story', async () => {
+      storyQueryResult = {
+        data: { ...mockExistingStory, teller: { person_id: 'p-rose', kind: 'person', name: 'Rose Walsh' } },
+        isLoading: false,
+      };
+      renderEditPage({ storyId: 'story-1' });
+      expect(await screen.findByRole('button', { name: 'Told by Rose Walsh' })).toBeInTheDocument();
+    });
+
+    it('lists the people, "Told by you" and "Someone else…", and writes nothing on opening the menu', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+
+      for (const name of ['Told by you', 'Karen Hewitt', 'Joe Hewitt', 'Rose Walsh', 'Someone else…']) {
+        expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument();
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(mocks.updateStory).not.toHaveBeenCalled();
+      expect(mocks.createStory).not.toHaveBeenCalled();
+    });
+
+    it('offers only "Told by you" and "Someone else…" when the list is empty', async () => {
+      servePeople([]);
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      expect(await screen.findAllByRole('menuitem')).toHaveLength(2);
+    });
+
+    it('sends a member as {kind: member, user_id} and nothing else changes', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      await pick(user, 'Joe Hewitt');
+
+      expect(await screen.findByRole('button', { name: 'Told by Joe Hewitt' })).toBeInTheDocument();
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1), SAVE_WAIT);
+      expect(sentData().teller).toEqual({ kind: 'member', user_id: 'u-joe' });
+    });
+
+    it('sends a subject with an account without asking for a confirmation', async () => {
+      servePeople([SUBJECT_WITH_ACCOUNT]);
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      await pick(user, 'Karen Hewitt');
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1), SAVE_WAIT);
+      expect(sentData().teller).toEqual({ kind: 'subject', legacy_id: 'legacy-1' });
+    });
+
+    it('asks a subject without an account for the confirmation, which is required', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      await pick(user, 'Karen Hewitt');
+
+      const dialog = await screen.findByRole('dialog');
+      const save = within(dialog).getByRole('button', { name: 'Name them' });
+      expect(save).toBeDisabled();
+      expect(within(dialog).getByLabelText('Karen Hewitt knows their words are being kept here')).toBeInTheDocument();
+
+      await user.click(within(dialog).getByLabelText('Karen Hewitt has died'));
+      expect(save).toBeEnabled();
+      await user.click(save);
+
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1), SAVE_WAIT);
+      expect(sentData().teller).toEqual({ kind: 'subject', legacy_id: 'legacy-1', confirmation: 'deceased' });
+    });
+
+    it('sends a person without an account with the confirmation chosen', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      await pick(user, 'Rose Walsh');
+
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByRole('button', { name: 'Name them' })).toBeDisabled();
+      await user.click(within(dialog).getByLabelText('Rose Walsh knows their words are being kept here'));
+      await user.click(within(dialog).getByRole('button', { name: 'Name them' }));
+
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1), SAVE_WAIT);
+      expect(sentData().teller).toEqual({ kind: 'person', person_id: 'p-rose', confirmation: 'knows' });
+    });
+
+    it('writes nothing when the confirmation dialog is cancelled', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      await pick(user, 'Rose Walsh');
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+
+      expect(screen.getByRole('button', { name: /told by you/i })).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(mocks.updateStory).not.toHaveBeenCalled();
+    });
+
+    it('"Someone else…" needs a name and a confirmation before it can save', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      await pick(user, 'Someone else…');
+
+      const dialog = await screen.findByRole('dialog');
+      const save = within(dialog).getByRole('button', { name: 'Name them' });
+      expect(save).toBeDisabled();
+
+      await user.type(within(dialog).getByLabelText('Name'), 'Uncle Ray');
+      expect(save).toBeDisabled();
+
+      await user.click(within(dialog).getByLabelText('Uncle Ray has died'));
+      expect(save).toBeEnabled();
+      await user.click(save);
+
+      expect(await screen.findByRole('button', { name: 'Told by Uncle Ray' })).toBeInTheDocument();
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1), SAVE_WAIT);
+      expect(sentData().teller).toEqual({ kind: 'new', name: 'Uncle Ray', confirmation: 'deceased' });
+    });
+
+    it('"Told by you" clears the teller with null', async () => {
+      storyQueryResult = {
+        data: { ...mockExistingStory, teller: { person_id: 'p-rose', kind: 'person', name: 'Rose Walsh' } },
+        isLoading: false,
+      };
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user, 'Told by Rose Walsh');
+      await pick(user, 'Told by you');
+
+      expect(await screen.findByRole('button', { name: 'Told by you' })).toBeInTheDocument();
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1), SAVE_WAIT);
+      expect(sentData()).toHaveProperty('teller', null);
+    });
+
+    it('leaves the teller out of an update when it was not changed', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await screen.findByRole('button', { name: /told by you/i });
+      await user.type(screen.getByLabelText(/story title/i), '!');
+
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1), SAVE_WAIT);
+      expect(sentData()).not.toHaveProperty('teller');
+    });
+
+    it('does not send a teller again after it was saved', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      await pick(user, 'Joe Hewitt');
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(1), SAVE_WAIT);
+
+      await user.type(screen.getByLabelText(/story title/i), '!');
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(2), SAVE_WAIT);
+      expect(sentData(1)).not.toHaveProperty('teller');
+    });
+
+    it('on a new story, choosing a teller creates nothing; the first input creates with it', async () => {
+      const user = userEvent.setup();
+      renderEditPage();
+      await openMenu(user);
+      await pick(user, 'Joe Hewitt');
+      expect(await screen.findByRole('button', { name: 'Told by Joe Hewitt' })).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(mocks.createStory).not.toHaveBeenCalled();
+
+      await user.type(screen.getByLabelText(/story title/i), 'A');
+      await waitFor(() => expect(mocks.createStory).toHaveBeenCalledTimes(1));
+      expect(mocks.createStory).toHaveBeenCalledWith(
+        expect.objectContaining({ teller: { kind: 'member', user_id: 'u-joe' } }),
+      );
+    });
+
+    it('a new story created with no teller sends none', async () => {
+      const user = userEvent.setup();
+      renderEditPage();
+      await user.type(screen.getByLabelText(/story title/i), 'A');
+      await waitFor(() => expect(mocks.createStory).toHaveBeenCalledTimes(1));
+      expect(mocks.createStory.mock.calls[0]?.[0]).not.toHaveProperty('teller');
+    });
+
+    it('shows the server reason when the teller is refused, goes back, and still saves the words', async () => {
+      mocks.updateStory.mockRejectedValueOnce(
+        new ApiError(422, 'API Error: 422', {
+          detail: 'Joe Hewitt removed their name from this story.',
+        }),
+      );
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await openMenu(user);
+      await pick(user, 'Joe Hewitt');
+
+      expect(await screen.findByRole('alert', {}, SAVE_WAIT)).toHaveTextContent(
+        'Joe Hewitt removed their name from this story.',
+      );
+      expect(screen.getByRole('button', { name: /told by you/i })).toBeInTheDocument();
+
+      // The words are saved again without the refused teller.
+      await waitFor(() => expect(mocks.updateStory).toHaveBeenCalledTimes(2), SAVE_WAIT);
+      expect(sentData(1)).not.toHaveProperty('teller');
+    });
+
+    it('renders the privacy help next to the control on request', async () => {
+      const user = userEvent.setup();
+      renderEditPage({ storyId: 'story-1' });
+      await screen.findByRole('button', { name: /told by you/i });
+      expect(screen.queryByTestId('teller-privacy-help')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'About naming someone' }));
+      expect(screen.getByTestId('teller-privacy-help')).toBeInTheDocument();
     });
   });
 });

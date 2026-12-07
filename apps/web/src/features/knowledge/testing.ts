@@ -89,6 +89,7 @@ export function makeWorld(entities: Entity[], options: WorldOptions = {}): World
     claims: entities.flatMap((e) => e.claims),
     stories,
     users,
+    people: [],
     cursor: 'cursor-1',
     present: null,
     media: [],

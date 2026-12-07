@@ -1,7 +1,8 @@
 """Sync equals a full read (world-api-foundation, task 9.3).
 
 A seeded random sequence of real writes (story create with stubbed knowledge
-extraction, visibility change, rename, delete, review marks, role change) runs
+extraction, visibility change, rename, teller change (story-told-by D9), delete,
+review marks, role change) runs
 against one legacy. After every step two members with different roles sync
 from their cursor and apply the answer the way the SDK does; the state they
 hold must equal a fresh full snapshot, and every reference must resolve with
@@ -27,6 +28,12 @@ from app.models.legacy import Legacy, LegacyMember
 from app.models.user import User
 from app.schemas.associations import LegacyAssociationCreate
 from app.schemas.story import StoryCreate, StoryUpdate
+from app.schemas.teller import (
+    MemberTellerChoice,
+    NewTellerChoice,
+    SubjectTellerChoice,
+    TellerChoice,
+)
 from app.services import knowledge as k
 from app.services import member as member_service
 from app.services import story as story_service
@@ -135,7 +142,7 @@ class _Run:
         rng = self.rng
         ops = ["create"] * 4 + ["role"] * 2 + ["vote"] * 4
         if self.stories:
-            ops += ["visibility"] * 3 + ["delete"] * 2 + ["rename"]
+            ops += ["visibility"] * 3 + ["delete"] * 2 + ["rename"] + ["teller"] * 4
         op = rng.choice(ops)
         if op == "create":
             return await self._create()
@@ -143,6 +150,8 @@ class _Run:
             return await self._visibility()
         if op == "rename":
             return await self._rename()
+        if op == "teller":
+            return await self._teller()
         if op == "delete":
             return await self._delete()
         if op == "vote":
@@ -193,6 +202,32 @@ class _Run:
             BackgroundTasks(),
         )
         return "rename"
+
+    async def _teller(self) -> str:
+        """Name a new person, a member or the subject as teller, or clear it."""
+        story_id, author = await self._pick_story()
+        pick = self.rng.choice(["new", "member", "subject", "clear"])
+        choice: TellerChoice | None
+        if pick == "new":
+            name = self.rng.choice(["Rose Walsh", "Iris Lane", "Tom Ward"])
+            choice = NewTellerChoice(kind="new", name=name, confirmation="knows")
+        elif pick == "member":
+            member = self.rng.choice([self.owner, self.advocate, self.admirer])
+            choice = MemberTellerChoice(kind="member", user_id=member.id)
+        elif pick == "subject":
+            choice = SubjectTellerChoice(
+                kind="subject", legacy_id=self.legacy.id, confirmation="deceased"
+            )
+        else:
+            choice = None
+        await story_service.update_story(
+            self.db,
+            author.id,
+            story_id,
+            StoryUpdate(teller=choice),
+            BackgroundTasks(),
+        )
+        return f"teller -> {pick}"
 
     async def _delete(self) -> str:
         story_id, author = await self._pick_story()

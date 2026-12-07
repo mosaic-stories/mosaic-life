@@ -5,8 +5,35 @@ import StoryCard from './StoryCard';
 import type { StorySummary } from '@/features/story/api/stories';
 import { useFavoriteCheck } from '@/features/favorites/hooks/useFavorites';
 import { useAuth } from '@/contexts/AuthContext';
+import { TELLER_FILTER_COPY } from '@/features/story/components/tellerNameCopy';
 
 type SortOption = 'recent' | 'oldest';
+
+interface TellerOption {
+  /** `user:<id>` for a member, `person:<id>` for someone without an account. */
+  key: string;
+  label: string;
+}
+
+/** Who told the story, as a filter key: the named teller, else the author. */
+function tellerKeyOf(story: StorySummary): string {
+  const { teller } = story;
+  if (!teller) return `user:${story.author_id}`;
+  return teller.user_id ? `user:${teller.user_id}` : `person:${teller.person_id}`;
+}
+
+function tellerLabelOf(story: StorySummary): string {
+  return story.teller ? story.teller.name : story.author_name;
+}
+
+/**
+ * Filtering by member M matches `teller.user_id == M`, or no teller and
+ * `author_id == M`; a person without an account matches `teller.person_id`
+ * (story-told-by design D10). No server parameter is involved.
+ */
+function matchesTeller(story: StorySummary, key: string): boolean {
+  return tellerKeyOf(story) === key;
+}
 
 export interface StoriesSectionProps {
   stories: StorySummary[] | undefined;
@@ -30,16 +57,32 @@ export default function StoriesSection({
   const storyIds = stories?.map(s => s.id) ?? [];
   const { data: favoriteData } = useFavoriteCheck('story', user ? storyIds : []);
 
+  const [tellerFilter, setTellerFilter] = useState('');
+
+  const tellerOptions = useMemo<TellerOption[]>(() => {
+    const byKey = new Map<string, string>();
+    for (const story of stories ?? []) {
+      const key = tellerKeyOf(story);
+      if (!byKey.has(key)) byKey.set(key, tellerLabelOf(story));
+    }
+    return [...byKey.entries()]
+      .map(([key, label]) => ({ key, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [stories]);
+
+  // A selection whose teller is no longer in the loaded stories filters nothing.
+  const activeTeller = tellerOptions.some((o) => o.key === tellerFilter) ? tellerFilter : '';
+
   const sortedStories = useMemo(() => {
     if (!stories) return [];
-    const sorted = [...stories];
+    const sorted = stories.filter((s) => !activeTeller || matchesTeller(s, activeTeller));
     if (sortBy === 'oldest') {
       sorted.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
     } else {
       sorted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     }
     return sorted;
-  }, [stories, sortBy]);
+  }, [stories, sortBy, activeTeller]);
 
   return (
     <div className="space-y-5">
@@ -48,16 +91,38 @@ export default function StoriesSection({
         <h2 className="font-serif text-xl sm:text-[22px] font-semibold text-neutral-900">
           Stories
         </h2>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-neutral-400">Sort by:</span>
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
-            className="border border-stone-200 rounded-lg px-3 py-1.5 text-[13px] text-neutral-700 bg-white cursor-pointer focus:outline-none focus:ring-1 focus:ring-theme-primary"
-          >
-            <option value="recent">Most Recent</option>
-            <option value="oldest">Oldest First</option>
-          </select>
+        <div className="flex items-center gap-4">
+          {tellerOptions.length > 1 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="teller-filter" className="text-xs text-neutral-400">
+                {TELLER_FILTER_COPY.label}
+              </label>
+              <select
+                id="teller-filter"
+                value={activeTeller}
+                onChange={(e) => setTellerFilter(e.target.value)}
+                className="border border-stone-200 rounded-lg px-3 py-1.5 text-[13px] text-neutral-700 bg-white cursor-pointer focus:outline-none focus:ring-1 focus:ring-theme-primary"
+              >
+                <option value="">{TELLER_FILTER_COPY.everyone}</option>
+                {tellerOptions.map((option) => (
+                  <option key={option.key} value={option.key}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-neutral-400">Sort by:</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              className="border border-stone-200 rounded-lg px-3 py-1.5 text-[13px] text-neutral-700 bg-white cursor-pointer focus:outline-none focus:ring-1 focus:ring-theme-primary"
+            >
+              <option value="recent">Most Recent</option>
+              <option value="oldest">Oldest First</option>
+            </select>
+          </div>
         </div>
       </div>
 

@@ -103,6 +103,8 @@ class TestPersonSearch:
         await db_session.flush()
 
         test_legacy.person_id = primary_person.id
+        # A subject is found by the legacy's name (story-told-by D8).
+        test_legacy.name = "Shared Query Person"
         db_session.add(
             MediaPerson(
                 media_id=test_media.id,

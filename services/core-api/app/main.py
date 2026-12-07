@@ -45,6 +45,7 @@ from .routes.world_snapshot import router as world_snapshot_router
 from .routes.world_questions import router as world_questions_router
 from .routes.world_waiting import router as world_waiting_router
 from .routes.world_media import router as world_media_router
+from .routes.world_people import router as world_people_router
 from .routes.story_context import router as story_context_router
 from .routes.story_response import router as story_response_router
 from .routes.story_reaction import router as story_reaction_router
@@ -211,6 +212,7 @@ app.include_router(world_events_router)
 app.include_router(world_waiting_router)
 app.include_router(world_questions_router)
 app.include_router(world_media_router)
+app.include_router(world_people_router)
 app.include_router(story_context_router)
 app.include_router(story_response_router)
 app.include_router(story_reaction_router)
