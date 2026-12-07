@@ -26,6 +26,7 @@ from app.models.person import Person
 from app.models.story import Story
 from app.models.story_attachment import StoryAttachment
 from app.models.user import User
+from app.services.activity import enrich_entities
 from app.services.media import _known_legacy_names
 from tests.conftest import create_auth_headers_for_user
 
@@ -250,6 +251,117 @@ class TestMediaLists:
             PRIVATE_NAME,
             PUBLIC_NAME,
         ]
+
+
+async def _favorite(client: AsyncClient, user: User, media: Media) -> None:
+    response = await client.post(
+        "/api/favorites",
+        json={"entity_type": "media", "entity_id": str(media.id)},
+        headers=create_auth_headers_for_user(user),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["favorited"] is True
+
+
+async def _favorite_media_entity(
+    client: AsyncClient, user: User, media: Media
+) -> tuple[dict[str, Any], str]:
+    """``media``'s entry in ``user``'s favorites, and the raw list."""
+    headers = create_auth_headers_for_user(user)
+    response = await client.get(
+        "/api/favorites", params={"entity_type": "media"}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    item = next(
+        item for item in response.json()["items"] if item["entity_id"] == str(media.id)
+    )
+    return item["entity"], response.text
+
+
+async def _drop_public_gallery(db: AsyncSession, world: World) -> None:
+    """Leave ``photo`` in the private gallery only (still readable via the story)."""
+    await db.execute(
+        MediaLegacy.__table__.delete().where(
+            MediaLegacy.media_id == world.photo.id,
+            MediaLegacy.legacy_id == world.public.id,
+        )
+    )
+    await db.commit()
+
+
+class TestFavorites:
+    @pytest.mark.asyncio
+    async def test_non_member_routes_through_the_public_gallery(
+        self, client: AsyncClient, world: World, test_user_3: User
+    ):
+        await _favorite(client, test_user_3, world.photo)
+        entity, text = await _favorite_media_entity(client, test_user_3, world.photo)
+        assert entity["legacy_id"] == str(world.public.id)
+        assert str(world.private.id) not in text
+
+    @pytest.mark.asyncio
+    async def test_non_member_gets_no_gallery_when_none_is_known(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        world: World,
+        test_user_3: User,
+    ):
+        await _favorite(client, test_user_3, world.photo)
+        await _drop_public_gallery(db_session, world)
+        entity, text = await _favorite_media_entity(client, test_user_3, world.photo)
+        # Still listed (readable through the public story), but unrouted.
+        assert entity["filename"] == "photo.jpg"
+        assert entity["legacy_id"] is None
+        assert str(world.private.id) not in text
+
+    @pytest.mark.asyncio
+    async def test_member_of_the_private_gallery_still_routes_through_it(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        world: World,
+        test_user_2: User,
+    ):
+        await _favorite(client, test_user_2, world.photo)
+        entity, _ = await _favorite_media_entity(client, test_user_2, world.photo)
+        assert entity["legacy_id"] == str(world.private.id)
+
+        await _drop_public_gallery(db_session, world)
+        entity, _ = await _favorite_media_entity(client, test_user_2, world.photo)
+        assert entity["legacy_id"] == str(world.private.id)
+
+
+class TestActivityEnrichment:
+    @pytest.mark.asyncio
+    async def test_non_member_gets_a_known_gallery_or_none(
+        self,
+        db_session: AsyncSession,
+        world: World,
+        test_user_3: User,
+    ):
+        key = ("media", world.photo.id)
+        entity = (await enrich_entities(db_session, [key], viewer_id=test_user_3.id))[
+            key
+        ]
+        # The primary gallery is private: the public secondary one stands in.
+        assert entity["legacy_id"] == str(world.public.id)
+
+        await _drop_public_gallery(db_session, world)
+        entity = (await enrich_entities(db_session, [key], viewer_id=test_user_3.id))[
+            key
+        ]
+        assert entity["legacy_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_member_gets_the_primary_gallery(
+        self, db_session: AsyncSession, world: World, test_user_2: User
+    ):
+        key = ("media", world.photo.id)
+        entity = (await enrich_entities(db_session, [key], viewer_id=test_user_2.id))[
+            key
+        ]
+        assert entity["legacy_id"] == str(world.private.id)
 
 
 class TestKnownNames:

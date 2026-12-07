@@ -78,4 +78,29 @@ describe('SidebarFavorites', () => {
     await userEvent.click(screen.getByRole('button', { name: /lake day/i }));
     expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-5?tab=media');
   });
+
+  it('renders a story favorite with no legacy as non-interactive with a note', async () => {
+    mocks.favoritesData = {
+      items: [
+        {
+          id: 'favorite-3',
+          entity_type: 'story',
+          entity_id: 'story-3',
+          created_at: '2026-03-09T10:00:00Z',
+          entity: { title: 'Orphaned Tale', legacy_id: null },
+        },
+      ],
+      total: 1,
+    };
+
+    renderFavorites();
+    expect(screen.queryByRole('button', { name: /orphaned tale/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Open from a legacy you belong to')).toBeInTheDocument();
+    expect(screen.getByText('Orphaned Tale').closest('[aria-disabled]')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await userEvent.click(screen.getByText('Orphaned Tale'));
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
 });

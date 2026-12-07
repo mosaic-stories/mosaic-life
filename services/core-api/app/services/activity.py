@@ -746,15 +746,23 @@ async def enrich_entities(
         media_rows = await db.execute(select(Media).where(Media.id.in_(media_ids)))
         medias = list(media_rows.scalars().all())
 
+        # Each item's gallery as the viewer may know it (``legacy_known_to``):
+        # the primary when known, else the first known by position. An item
+        # readable through a public story may sit in a private gallery the
+        # viewer is not a member of; it then carries none.
         ml_rows = await db.execute(
-            select(MediaLegacy).where(
-                MediaLegacy.media_id.in_(media_ids),
-                MediaLegacy.role == "primary",
+            select(MediaLegacy.media_id, MediaLegacy.legacy_id)
+            .join(Legacy, Legacy.id == MediaLegacy.legacy_id)
+            .where(MediaLegacy.media_id.in_(media_ids), legacy_known_to(viewer_id))
+            .order_by(
+                MediaLegacy.media_id,
+                (MediaLegacy.role == "primary").desc(),
+                MediaLegacy.position,
             )
         )
-        media_legacy_map: dict[UUID, str] = {
-            ml.media_id: str(ml.legacy_id) for ml in ml_rows.scalars().all()
-        }
+        media_legacy_map: dict[UUID, str] = {}
+        for ml_media_id, ml_legacy_id in ml_rows.all():
+            media_legacy_map.setdefault(ml_media_id, str(ml_legacy_id))
 
         for media in medias:
             # Activity rows outlive grants: a viewed item may since have

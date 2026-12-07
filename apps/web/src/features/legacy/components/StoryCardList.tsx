@@ -9,9 +9,19 @@ export interface StoryCardListProps {
   story: StorySummary;
   onClick?: () => void;
   isFavorited?: boolean;
+  /**
+   * When set the row cannot be opened from here: it renders non-interactive
+   * (no pointer or hover, `aria-disabled`, `onClick` ignored) with this note.
+   */
+  unavailableNote?: string;
 }
 
-export default function StoryCardList({ story, onClick, isFavorited = false }: StoryCardListProps) {
+export default function StoryCardList({
+  story,
+  onClick,
+  isFavorited = false,
+  unavailableNote,
+}: StoryCardListProps) {
   const formattedDate = new Date(story.created_at).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -19,8 +29,13 @@ export default function StoryCardList({ story, onClick, isFavorited = false }: S
 
   return (
     <div
-      className="flex items-start gap-4 px-5 py-4 border-b border-stone-100 hover:bg-stone-50 transition-colors cursor-pointer"
-      onClick={onClick}
+      className={
+        unavailableNote
+          ? 'flex items-start gap-4 px-5 py-4 border-b border-stone-100'
+          : 'flex items-start gap-4 px-5 py-4 border-b border-stone-100 hover:bg-stone-50 transition-colors cursor-pointer'
+      }
+      onClick={unavailableNote ? undefined : onClick}
+      aria-disabled={unavailableNote ? true : undefined}
     >
       <div
         className={`w-[3px] min-h-[48px] rounded-full self-stretch ${isFavorited ? 'bg-red-400' : 'bg-stone-300'}`}
@@ -47,6 +62,11 @@ export default function StoryCardList({ story, onClick, isFavorited = false }: S
         {story.content_preview && (
           <p className="text-sm text-neutral-500 truncate mt-1">{story.content_preview}</p>
         )}
+        {unavailableNote && (
+          <p className="mt-1 text-xs italic text-neutral-400" data-testid="story-card-unavailable-note">
+            {unavailableNote}
+          </p>
+        )}
         <StoryEngagementStats
           className="mt-1.5"
           responseCount={story.response_count}
@@ -68,7 +88,7 @@ export default function StoryCardList({ story, onClick, isFavorited = false }: S
             favoriteCount={story.favorite_count}
           />
         )}
-        <ChevronRight className="size-4 text-neutral-300" />
+        {!unavailableNote && <ChevronRight className="size-4 text-neutral-300" />}
       </div>
     </div>
   );

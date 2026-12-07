@@ -9,9 +9,19 @@ export interface StoryCardProps {
   story: StorySummary;
   onClick?: () => void;
   isFavorited?: boolean;
+  /**
+   * When set the card cannot be opened from here: it renders non-interactive
+   * (no pointer, `aria-disabled`, `onClick` ignored) with this quiet note.
+   */
+  unavailableNote?: string;
 }
 
-export default function StoryCard({ story, onClick, isFavorited = false }: StoryCardProps) {
+export default function StoryCard({
+  story,
+  onClick,
+  isFavorited = false,
+  unavailableNote,
+}: StoryCardProps) {
   const formattedDate = new Date(story.created_at).toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -24,8 +34,13 @@ export default function StoryCard({ story, onClick, isFavorited = false }: Story
 
   return (
     <div
-      className="rounded-xl border border-stone-200 bg-white hover:-translate-y-0.5 hover:shadow-lg transition-all duration-300 cursor-pointer overflow-hidden"
-      onClick={onClick}
+      className={
+        unavailableNote
+          ? 'rounded-xl border border-stone-200 bg-white overflow-hidden'
+          : 'rounded-xl border border-stone-200 bg-white hover:-translate-y-0.5 hover:shadow-lg transition-all duration-300 cursor-pointer overflow-hidden'
+      }
+      onClick={unavailableNote ? undefined : onClick}
+      aria-disabled={unavailableNote ? true : undefined}
     >
       <div className="p-5">
         {/* Title + favorite */}
@@ -66,6 +81,11 @@ export default function StoryCard({ story, onClick, isFavorited = false }: Story
             reactionSmileCount={story.reaction_smile_count}
           />
         </div>
+        {unavailableNote && (
+          <p className="mt-2 text-xs italic text-neutral-400" data-testid="story-card-unavailable-note">
+            {unavailableNote}
+          </p>
+        )}
       </div>
 
       {/* Footer */}

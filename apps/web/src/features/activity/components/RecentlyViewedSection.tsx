@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { rewriteBackendUrlForDev } from '@/lib/url';
 import StoryByline from '@/components/StoryByline';
 import { useRecentlyViewed } from '../hooks/useActivity';
+import { OPEN_FROM_LEGACY_NOTE } from '@/features/story/utils/storyAccess';
 import type { EnrichedRecentItem } from '../api/activity';
 
 interface RecentlyViewedSectionProps {
@@ -81,23 +82,30 @@ function StoryCard({
   onClick,
 }: {
   item: EnrichedRecentItem;
-  onClick: () => void;
+  /** Absent when no authorized legacy is known to open the story through. */
+  onClick?: () => void;
 }) {
   const entity = item.entity;
   if (!entity) return null;
 
+  const interactiveProps = onClick
+    ? {
+        role: 'button',
+        tabIndex: 0,
+        onClick,
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onClick();
+          }
+        },
+      }
+    : { 'aria-disabled': true as const };
+
   return (
     <Card
-      role="button"
-      tabIndex={0}
-      className="p-5 space-y-3 hover:shadow-md transition-shadow cursor-pointer"
-      onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onClick();
-        }
-      }}
+      className={`p-5 space-y-3 ${onClick ? 'hover:shadow-md transition-shadow cursor-pointer' : ''}`}
+      {...interactiveProps}
     >
       <div className="space-y-1">
         <h3 className="text-neutral-900 text-sm font-medium line-clamp-1">
@@ -124,6 +132,11 @@ function StoryCard({
             authorOnlyPrefix="by"
             linkClassName="text-neutral-500"
           />
+        </p>
+      )}
+      {!onClick && (
+        <p className="text-xs italic text-neutral-400" data-testid="story-card-unavailable-note">
+          {OPEN_FROM_LEGACY_NOTE}
         </p>
       )}
     </Card>
@@ -192,7 +205,7 @@ export default function RecentlyViewedSection({
                 <StoryCard
                   key={item.entity_id}
                   item={item}
-                  onClick={() => handleClick(item)}
+                  onClick={item.entity?.legacy_id ? () => handleClick(item) : undefined}
                 />
               ),
             )}

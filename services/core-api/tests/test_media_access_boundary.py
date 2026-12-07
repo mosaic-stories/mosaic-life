@@ -37,8 +37,14 @@ ALLOWED_GALLERY_MODULES: dict[str, str] = {
         "is media_access.require_media_read, which runs first"
     ),
     "services/activity.py": (
-        "feed enrichment: the primary legacy id of media in the caller's own "
-        "activity rows"
+        "feed enrichment: the gallery legacy id the caller may know "
+        "(legacy_known_to) of media in their own activity rows; the read "
+        "decision is media_access.can_read_media"
+    ),
+    "services/favorite.py": (
+        "favorites list: the first gallery legacy id the caller may know "
+        "(legacy_known_to), for routing; the read decision is "
+        "media_access.can_read_media"
     ),
     "services/settings.py": (
         "account stats over the user's own legacies and the user's data export"

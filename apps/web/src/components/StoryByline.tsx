@@ -30,7 +30,8 @@ function isAuthorsOwnPerson(
 /**
  * The one place a story's byline is written: "Told by {teller} · added by
  * {author}", or the author alone when nobody else told it. Members link to
- * their profile; every other teller is plain text.
+ * their profile; so does any other teller linked to an account (a subject, say).
+ * A teller without a username is plain text.
  */
 export default function StoryByline({
   teller,
@@ -67,7 +68,7 @@ export default function StoryByline({
   }
 
   const tellerNode =
-    teller.kind === 'member' && teller.username ? (
+    teller.username ? (
       <UserLink username={teller.username} displayName={teller.name} className={linkClassName} />
     ) : (
       <span>{teller.name}</span>

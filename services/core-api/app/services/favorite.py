@@ -9,9 +9,8 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from ..models.associations import StoryLegacy
+from ..models.associations import MediaLegacy, StoryLegacy
 from ..models.favorite import UserFavorite
 from ..models.legacy import Legacy
 from ..models.media import Media
@@ -304,16 +303,22 @@ async def _load_summaries(
     media_ids = ids_by_type.get("media")
     if media_ids:
         medias = (
-            (
-                await db.execute(
-                    select(Media)
-                    .options(selectinload(Media.legacy_associations))
-                    .where(Media.id.in_(media_ids))
-                )
-            )
+            (await db.execute(select(Media).where(Media.id.in_(media_ids))))
             .scalars()
             .all()
         )
+        # Route through the first gallery the user may know (``legacy_known_to``),
+        # as stories do above: an item readable through a public story may sit
+        # in a private gallery the user is not a member of.
+        gallery_routes = await db.execute(
+            select(MediaLegacy.media_id, MediaLegacy.legacy_id)
+            .join(Legacy, Legacy.id == MediaLegacy.legacy_id)
+            .where(MediaLegacy.media_id.in_(media_ids), legacy_known_to(user_id))
+            .order_by(MediaLegacy.media_id, MediaLegacy.position)
+        )
+        gallery_for: dict[UUID, str] = {}
+        for media_id, legacy_id in gallery_routes.all():
+            gallery_for.setdefault(media_id, str(legacy_id))
         for media in medias:
             allowed, _reason = await can_read_media(
                 db, media, user_id, surface="favorites"
@@ -321,17 +326,11 @@ async def _load_summaries(
             if not allowed:
                 summaries[("media", media.id)] = _UNREADABLE
                 continue
-            # Include first legacy_id for frontend routing
-            media_legacy_id = (
-                str(media.legacy_associations[0].legacy_id)
-                if media.legacy_associations
-                else None
-            )
             summaries[("media", media.id)] = {
                 "filename": media.filename,
                 "content_type": media.content_type,
                 "favorite_count": media.favorite_count or 0,
-                "legacy_id": media_legacy_id,
+                "legacy_id": gallery_for.get(media.id),
             }
 
     return summaries

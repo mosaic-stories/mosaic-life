@@ -35,13 +35,33 @@ vi.mock('@/features/favorites/hooks/useFavorites', () => ({
 
 // Mock StoryCard to avoid FavoriteButton hook cascade in tests
 vi.mock('@/features/legacy/components/StoryCard', () => ({
-  default: ({ story }: { story: { title: string } }) => (
-    <div data-testid="story-card">{story.title}</div>
+  default: ({
+    story,
+    onClick,
+    unavailableNote,
+  }: {
+    story: { title: string };
+    onClick?: () => void;
+    unavailableNote?: string;
+  }) => (
+    <div
+      data-testid="story-card"
+      data-interactive={String(Boolean(onClick))}
+      onClick={onClick}
+    >
+      {story.title}
+      {unavailableNote && <span>{unavailableNote}</span>}
+    </div>
   ),
 }));
 
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  recent: { tracking_enabled: false, items: [] } as { tracking_enabled: boolean; items: unknown[] },
+}));
+
 vi.mock('@/features/activity/hooks/useActivity', () => ({
-  useRecentlyViewed: () => ({ data: { tracking_enabled: false, items: [] }, isLoading: false }),
+  useRecentlyViewed: () => ({ data: mocks.recent, isLoading: false }),
 }));
 
 vi.mock('@/features/legacy/components/StoryCardList', () => ({
@@ -52,7 +72,7 @@ vi.mock('@/features/legacy/components/StoryCardList', () => ({
 
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual('react-router-dom');
-  return { ...actual, useNavigate: () => vi.fn() };
+  return { ...actual, useNavigate: () => mocks.navigate };
 });
 
 function renderContent(activeFilter = 'all', onFilterChange = vi.fn()) {
@@ -133,5 +153,63 @@ describe('StoriesTabContent', () => {
     renderContent();
     // Spinner is rendered but story content is absent
     expect(screen.queryByText('A Life Well Lived')).not.toBeInTheDocument();
+  });
+
+  describe('a story that lists no legacy the viewer may know', () => {
+    it('renders the card non-interactive with a note instead of a no-op click', async () => {
+      mocks.navigate.mockReset();
+      mocks.recent = { tracking_enabled: false, items: [] };
+      renderContent();
+
+      const card = screen.getByTestId('story-card');
+      expect(card).toHaveAttribute('data-interactive', 'false');
+      expect(screen.getByText('Open from a legacy you belong to')).toBeInTheDocument();
+      await userEvent.click(card);
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+
+    it('opens through the legacy of a recent view of the same story', async () => {
+      mocks.navigate.mockReset();
+      mocks.recent = {
+        tracking_enabled: true,
+        items: [
+          {
+            entity_type: 'story',
+            entity_id: 'story-1',
+            last_activity_at: '2026-03-09T10:00:00Z',
+            entity: { title: 'A Life Well Lived', legacy_id: 'legacy-9' },
+          },
+        ],
+      };
+      renderContent();
+
+      const card = screen.getByTestId('story-card');
+      expect(card).toHaveAttribute('data-interactive', 'true');
+      expect(screen.queryByText('Open from a legacy you belong to')).not.toBeInTheDocument();
+      await userEvent.click(card);
+      expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-9/story/story-1');
+      mocks.recent = { tracking_enabled: false, items: [] };
+    });
+
+    it('opens through the first listed legacy when there is one', async () => {
+      mocks.navigate.mockReset();
+      mocks.recent = { tracking_enabled: false, items: [] };
+      mockUseScopedStories.mockReturnValueOnce({
+        data: {
+          items: [
+            {
+              ...mockStory,
+              legacies: [{ legacy_id: 'legacy-1', legacy_name: 'L', role: 'primary', position: 0 }],
+            },
+          ],
+          counts: { all: 1, mine: 1, shared: 0 },
+        },
+        isLoading: false,
+      } as never);
+      renderContent();
+
+      await userEvent.click(screen.getByTestId('story-card'));
+      expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-1/story/story-1');
+    });
   });
 });

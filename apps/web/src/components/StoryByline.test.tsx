@@ -58,7 +58,37 @@ describe('StoryByline', () => {
     expect(screen.queryByRole('link', { name: 'Rose Walsh' })).not.toBeInTheDocument();
   });
 
-  it('shows a subject teller as plain text', () => {
+  it('links a subject teller who has a linked account', () => {
+    renderByline({
+      person_id: 'p2',
+      kind: 'subject',
+      name: 'Margaret Chen',
+      user_id: 'user-3',
+      username: 'margaret-c3d4',
+    });
+
+    expect(screen.getByTestId('story-byline')).toHaveTextContent(
+      'Told by Margaret Chen · added by Joe Hewitt',
+    );
+    expect(screen.getByRole('link', { name: 'Margaret Chen' })).toHaveAttribute(
+      'href',
+      '/u/margaret-c3d4',
+    );
+  });
+
+  it('links a person teller who has a linked account', () => {
+    renderByline({
+      person_id: 'p5',
+      kind: 'person',
+      name: 'Uncle Ray',
+      user_id: 'user-5',
+      username: 'ray-e5f6',
+    });
+
+    expect(screen.getByRole('link', { name: 'Uncle Ray' })).toHaveAttribute('href', '/u/ray-e5f6');
+  });
+
+  it('shows a subject teller without an account as plain text', () => {
     renderByline({ person_id: 'p2', kind: 'subject', name: 'Margaret Chen' });
 
     expect(screen.getByTestId('story-byline')).toHaveTextContent(
