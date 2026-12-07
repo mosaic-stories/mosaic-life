@@ -227,7 +227,7 @@ Depends on: 7. Parallel with: 10, 11.
   - a nested scope that does not double-count
 
   Run `just validate-backend`
-- [ ] 13.2 [sonnet] PR 14: Wrap each call site in a scope with its operation name (design D8):
+- [x] 13.2 [sonnet] PR 14: Wrap each call site in a scope with its operation name (design D8):
   - chat message and seed (`routes/ai.py`), which also fill `token_count` on the assistant message
   - rewrite
   - evolution

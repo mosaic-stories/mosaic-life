@@ -29,6 +29,7 @@ from app.schemas.rewrite import RewriteRequest
 from app.schemas.story_evolution import EvolutionSSEChunkEvent, EvolutionSSEDoneEvent
 from app.services.ai_concurrency import AIConcurrencyLimitError, AIConcurrencySlot
 from app.services.ai_rate_limit import AIRateLimitError, enforce_ai_rate_limit
+from app.services.ai_usage import usage_scope
 from app.services.story_access import require_story_write_access
 from app.services.story_writer import StoryWriterAgent
 
@@ -198,15 +199,23 @@ async def rewrite_story(
             )
 
             full_text = ""
-            async for chunk in writer.stream_draft(
-                llm_provider=llm,
-                system_prompt=system_prompt,
-                user_message=user_message,
-                model_id=model_id,
+            # The scope opens here, where the stream is consumed: the route
+            # handler returns before Starlette iterates this generator.
+            async with usage_scope(
+                user_id,
+                primary.legacy_id if primary else None,
+                "story.rewrite",
+                model=model_id,
             ):
-                full_text += chunk
-                event = EvolutionSSEChunkEvent(text=chunk)
-                yield f"data: {event.model_dump_json()}\n\n"
+                async for chunk in writer.stream_draft(
+                    llm_provider=llm,
+                    system_prompt=system_prompt,
+                    user_message=user_message,
+                    model_id=model_id,
+                ):
+                    full_text += chunk
+                    event = EvolutionSSEChunkEvent(text=chunk)
+                    yield f"data: {event.model_dump_json()}\n\n"
 
             # Save as draft version
             version = await _save_rewrite_version(

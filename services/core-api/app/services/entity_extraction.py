@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from opentelemetry import trace
 
 from ..adapters.ai import AIProviderError
 from ..observability.metrics import ENTITY_EXTRACTION_ENTITIES
+from .ai_usage import usage_scope
 
 if TYPE_CHECKING:
     from ..adapters.ai import LLMProvider
@@ -105,7 +108,12 @@ class EntityExtractionService:
         self._model_id = model_id
 
     async def extract_entities(
-        self, story_content: str, *, raise_on_error: bool = False
+        self,
+        story_content: str,
+        *,
+        raise_on_error: bool = False,
+        user_id: UUID | None = None,
+        legacy_id: UUID | None = None,
     ) -> ExtractedEntities:
         """Extract entities from story content.
 
@@ -113,6 +121,9 @@ class EntityExtractionService:
         ``raise_on_error`` is set, in which case provider and parse errors
         propagate. Writers that replace stored knowledge need that to tell
         "found nothing" from "could not run".
+
+        When ``user_id`` is given the model call is recorded in the AI usage
+        ledger as ``knowledge.extract``; without a member nothing is recorded.
         """
         with tracer.start_as_current_span("entity_extraction.extract") as span:
             normalized_content = story_content.strip()
@@ -125,13 +136,20 @@ class EntityExtractionService:
 
             try:
                 chunks: list[str] = []
-                async for chunk in self._llm_provider.stream_generate(
-                    messages=[{"role": "user", "content": normalized_content}],
-                    system_prompt=_EXTRACTION_PROMPT,
-                    model_id=self._model_id,
-                    max_tokens=4096,
+                async with (
+                    usage_scope(
+                        user_id, legacy_id, "knowledge.extract", model=self._model_id
+                    )
+                    if user_id is not None
+                    else nullcontext()
                 ):
-                    chunks.append(chunk)
+                    async for chunk in self._llm_provider.stream_generate(
+                        messages=[{"role": "user", "content": normalized_content}],
+                        system_prompt=_EXTRACTION_PROMPT,
+                        model_id=self._model_id,
+                        max_tokens=4096,
+                    ):
+                        chunks.append(chunk)
 
                 raw_text = "".join(chunks).strip()
                 # Strip markdown code fences if present

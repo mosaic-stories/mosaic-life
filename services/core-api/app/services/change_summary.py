@@ -19,6 +19,7 @@ from ..observability.metrics import (
 )
 from ..providers.registry import get_provider_registry
 from .ai_concurrency import AIConcurrencyLimitError, ai_concurrency_guard
+from .ai_usage import usage_scope
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.change_summary")
@@ -53,6 +54,7 @@ async def generate_change_summary(
     version_id: UUID,
     source: str = "manual_edit",
     source_version: int | None = None,
+    legacy_id: UUID | None = None,
 ) -> str:
     """Generate a change summary using an LLM.
 
@@ -75,6 +77,9 @@ async def generate_change_summary(
     guard (``ai_concurrency_guard``, bucket ``change_summary``); both of
     these, like any other failure, fall back to a deterministic summary
     rather than propagating -- there is no client here to reject with a 429.
+
+    ``legacy_id`` is the story's primary legacy, recorded with the model call
+    in the AI usage ledger as ``story.change_summary`` for ``user_id``.
 
     This function **never raises** -- it always returns a string.
     """
@@ -105,13 +110,16 @@ async def generate_change_summary(
 
                     # Collect stream output
                     chunks: list[str] = []
-                    async for chunk in provider.stream_generate(
-                        messages=messages,
-                        system_prompt=SUMMARY_SYSTEM_PROMPT,
-                        model_id=model_id,
-                        max_tokens=96,
+                    async with usage_scope(
+                        user_id, legacy_id, "story.change_summary", model=model_id
                     ):
-                        chunks.append(chunk)
+                        async for chunk in provider.stream_generate(
+                            messages=messages,
+                            system_prompt=SUMMARY_SYSTEM_PROMPT,
+                            model_id=model_id,
+                            max_tokens=96,
+                        ):
+                            chunks.append(chunk)
 
                     result = "".join(chunks).strip()
                     if not result:

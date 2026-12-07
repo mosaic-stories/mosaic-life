@@ -80,6 +80,24 @@ def event_loop():
     loop.close()
 
 
+@pytest.fixture(autouse=True)
+def _no_usage_ledger_writes(request: pytest.FixtureRequest):
+    """Keep usage scopes from opening a real database session.
+
+    Code under test may open ``usage_scope``; its exit writes the ledger through
+    ``get_db_for_background``. By default that writes nowhere. The ``client``
+    fixture and the ``ledger`` fixtures patch it to the test database.
+    """
+    from unittest.mock import patch
+
+    async def nowhere():
+        return
+        yield  # pragma: no cover - makes this an async generator
+
+    with patch("app.services.ai_usage.get_db_for_background", nowhere):
+        yield
+
+
 @pytest_asyncio.fixture
 async def db_engine():
     """Create a test database engine."""
@@ -233,6 +251,9 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
         patch("app.routes.story.get_db_for_background") as mock_get_db_bg,
         patch("app.routes.story.index_story_chunks", new_callable=AsyncMock),
         patch("app.services.story_version.get_db_for_background") as mock_get_db_bg2,
+        # Usage scopes write the AI usage ledger in a fresh background session;
+        # point it at the test session so route tests record rows in the test DB.
+        patch("app.services.ai_usage.get_db_for_background") as mock_get_db_usage,
         patch("app.services.story_version.index_story_chunks", new_callable=AsyncMock),
         patch(
             "app.services.story_version.generate_change_summary",
@@ -253,6 +274,19 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 
         mock_get_db_bg.return_value = mock_bg_db()
         mock_get_db_bg2.side_effect = mock_bg_db2
+
+        # Usage writes get their own sessions on the test engine: scopes for
+        # intent analysis and embeddings exit concurrently, and one shared
+        # session cannot flush two writers at once.
+        usage_session_factory = async_sessionmaker(
+            bind=db_session.bind, class_=AsyncSession, expire_on_commit=False
+        )
+
+        async def mock_usage_db():
+            async with usage_session_factory() as usage_db:
+                yield usage_db
+
+        mock_get_db_usage.side_effect = mock_usage_db
 
         # Real change-summary generation calls out to an LLM provider;
         # short-circuit it to the deterministic fallback text so background

@@ -183,7 +183,13 @@ class GraphContextService:
             span.set_attribute("token_budget", token_budget)
 
             # 1. Parallel: intent analysis + embedding search
-            intent_task = self._analyze_intent(query, legacy_name, conversation_history)
+            intent_task = self._analyze_intent(
+                query,
+                legacy_name,
+                conversation_history,
+                user_id=user_id,
+                legacy_id=legacy_id,
+            )
             embedding_task = self._retrieve_embeddings(db, query, legacy_id, user_id)
             intent, embedding_results = await asyncio.gather(
                 intent_task, embedding_task
@@ -362,6 +368,9 @@ class GraphContextService:
         query: str,
         legacy_name: str,
         conversation_history: list[dict[str, str]] | None,
+        *,
+        user_id: UUID | None = None,
+        legacy_id: UUID | None = None,
     ) -> QueryIntent:
         """Wrapped intent analysis with a 500 ms timeout.
 
@@ -369,7 +378,13 @@ class GraphContextService:
         """
         try:
             return await asyncio.wait_for(
-                self._intent_analyzer.analyze(query, legacy_name, conversation_history),
+                self._intent_analyzer.analyze(
+                    query,
+                    legacy_name,
+                    conversation_history,
+                    user_id=user_id,
+                    legacy_id=legacy_id,
+                ),
                 timeout=0.5,
             )
         except Exception as exc:
