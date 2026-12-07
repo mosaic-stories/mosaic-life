@@ -75,6 +75,7 @@ from ..questions.read import find_open_question
 from ..questions.responses import upsert_response
 from ..story import add_story
 from ..teller import resolve_teller
+from .metrics import OUTCOME_DRAFTED_BY_HAND, OUTCOME_READY, CAPTURES_TOTAL
 from .tidy import TidyStrategy, empty_tidy
 
 logger = logging.getLogger(__name__)
@@ -403,6 +404,10 @@ async def _draft(
 
         span.set_attribute("story_id", str(story.id))
         span.set_attribute("question_answered", question_open)
+        CAPTURES_TOTAL.labels(
+            kind=current.kind,
+            outcome=OUTCOME_DRAFTED_BY_HAND if by_hand else OUTCOME_READY,
+        ).inc()
         logger.info(
             "capture.drafted_by_hand" if by_hand else "capture.ready",
             extra={

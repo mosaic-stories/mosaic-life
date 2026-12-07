@@ -21,6 +21,11 @@ STORY_CONTEXT_EXTRACT_CONCURRENCY = 1
 STORY_EVOLUTION_THRESHOLDS: list[tuple[int, int]] = [(3600, 20)]
 STORY_EVOLUTION_CONCURRENCY = 1
 
+# Creating or retrying a capture queues model work (page reading), page-to-story
+# design D7. The bucket is shared by createCapture and retryCapture. There is no
+# concurrency cap: the job queue bounds how many pages are read at once.
+CAPTURE_THRESHOLDS: list[tuple[int, int]] = [(3600, 20), (86400, 60)]
+
 # Change-summary generation (app.services.change_summary) runs post-commit in
 # the background (design.md Decision 4 of story-save-path-performance): there
 # is no client waiting on it and therefore nothing to apply backpressure to,

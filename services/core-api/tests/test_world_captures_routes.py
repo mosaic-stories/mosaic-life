@@ -1,0 +1,937 @@
+"""World capture operations (``page-to-story`` design D7 and Contract, task 9.1).
+
+``createCapture``, ``getCapture``, ``listCaptures``, ``draftCapture`` and
+``retryCapture``. A refused create writes nothing: no capture, no page, no job,
+no capture mark on the media and no rate-limit event.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import AsyncMock, patch
+from uuid import UUID, uuid4
+
+import pytest
+from httpx import AsyncClient, Response
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.ai_rate_limit import AIRateLimitEvent
+from app.models.associations import MediaLegacy
+from app.models.capture import (
+    STATUS_FAILED,
+    STATUS_PENDING,
+    STATUS_READY,
+    STATUS_WAITING,
+    STATUS_WORKING,
+    Capture,
+    CaptureMedia,
+)
+from app.models.derived_text import KIND_TRANSCRIPTION, DerivedText
+from app.models.job import (
+    STATUS_CANCELLED,
+    STATUS_FAILED as JOB_FAILED,
+    STATUS_QUEUED,
+    STATUS_RUNNING,
+    STATUS_WAITING as JOB_WAITING,
+    WAIT_NO_PROVIDER,
+    Job,
+)
+from app.models.legacy import Legacy, LegacyMember
+from app.models.media import Media
+from app.models.story import Story
+from app.models.story_attachment import StoryAttachment
+from app.models.user import User
+from app.models.world import WorldChange
+from app.services.capture import create as create_module, draft as draft_module
+from tests.conftest import create_auth_headers_for_user
+from tests.kg_support import World
+from tests.services.test_capture_draft import _capture
+from tests.test_media_access import _attach, _story
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture(autouse=True)
+def no_indexing() -> Iterator[AsyncMock]:
+    """Indexing after a draft commits, without a background session."""
+
+    async def _no_db() -> AsyncIterator[object]:
+        yield object()
+
+    with (
+        patch.object(draft_module, "get_db_for_background", _no_db),
+        patch.object(
+            draft_module, "index_story_chunks", new_callable=AsyncMock
+        ) as index,
+    ):
+        yield index
+
+
+def _base(legacy: Legacy | UUID) -> str:
+    lid = legacy.id if isinstance(legacy, Legacy) else legacy
+    return f"/api/world/v1/legacies/{lid}/captures"
+
+
+def _h(user: User) -> dict[str, str]:
+    return create_auth_headers_for_user(user)
+
+
+async def _count(db: AsyncSession, model: type[Any]) -> int:
+    return int((await db.execute(select(func.count()).select_from(model))).scalar_one())
+
+
+async def _counts(db: AsyncSession) -> dict[str, int]:
+    return {
+        "captures": await _count(db, Capture),
+        "pages": await _count(db, CaptureMedia),
+        "jobs": await _count(db, Job),
+        "limit_events": await _count(db, AIRateLimitEvent),
+        "marked": int(
+            (
+                await db.execute(
+                    select(func.count()).select_from(Media).where(Media.from_capture)
+                )
+            ).scalar_one()
+        ),
+    }
+
+
+async def _upload(
+    db: AsyncSession,
+    owner: User,
+    legacy: Legacy | None,
+    *,
+    confirmed: bool = True,
+    content_type: str = "image/jpeg",
+) -> Media:
+    """A private page upload: confirmed, with its origin, in no gallery."""
+    media = Media(
+        owner_id=owner.id,
+        filename="page.jpg",
+        content_type=content_type,
+        size_bytes=1024,
+        storage_path=f"user/{owner.id}/{uuid4()}",
+        confirmed_at=datetime.now(UTC) if confirmed else None,
+        upload_legacy_id=legacy.id if legacy is not None else None,
+    )
+    db.add(media)
+    await db.commit()
+    return media
+
+
+async def _create(
+    client: AsyncClient,
+    user: User,
+    legacy: Legacy,
+    media_ids: list[Any],
+    **extra: Any,
+) -> Response:
+    return await client.post(
+        _base(legacy),
+        json={"kind": "page", "media_ids": [str(m) for m in media_ids], **extra},
+        headers=_h(user),
+    )
+
+
+async def _admirer(db: AsyncSession, legacy: Legacy, user: User) -> None:
+    db.add(LegacyMember(legacy_id=legacy.id, user_id=user.id, role="admirer"))
+    await db.commit()
+
+
+class TestCreateReadAndList:
+    async def test_advocate_creates_polls_and_lists(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        pages = [await _upload(db_session, member, legacy) for _ in range(3)]
+        ids = [pages[2].id, pages[0].id, pages[1].id]
+        changes_before = await _count(db_session, WorldChange)
+
+        response = await _create(client, member, legacy, ids)
+
+        assert response.status_code == 202, response.text
+        assert response.headers["cache-control"] == "private, no-store"
+        body = response.json()
+        assert body["kind"] == "page"
+        assert body["status"] == "pending"
+        assert [p["media_id"] for p in body["pages"]] == [str(i) for i in ids]
+        assert [p["position"] for p in body["pages"]] == [0, 1, 2]
+        assert body["story_id"] is None
+        assert body["question_id"] is None
+        assert body["waiting_reason"] is None
+        assert body["can_write_myself"] is False
+        assert body["can_retry"] is False
+        assert set(body) == {
+            "id",
+            "kind",
+            "status",
+            "pages",
+            "story_id",
+            "question_id",
+            "waiting_reason",
+            "can_write_myself",
+            "can_retry",
+            "created_at",
+            "updated_at",
+        }
+
+        capture = await db_session.get(Capture, UUID(body["id"]))
+        assert capture is not None
+        job = (await db_session.execute(select(Job))).scalar_one()
+        assert (job.kind, job.status, job.attempts) == ("page.read", "queued", 0)
+        assert job.payload == {"capture_id": body["id"]}
+        assert job.user_id == member.id and job.legacy_id == legacy.id
+        assert job.dedupe_key == f"capture:{capture.id}:create"
+        assert capture.job_id == job.id
+
+        marked = (
+            (await db_session.execute(select(Media).where(Media.from_capture)))
+            .scalars()
+            .all()
+        )
+        assert {m.id for m in marked} == {p.id for p in pages}
+        # The pages are in no gallery and the capture is in no member's view.
+        assert await _count(db_session, MediaLegacy) == 0
+        assert await _count(db_session, WorldChange) == changes_before
+
+        polled = await client.get(f"{_base(legacy)}/{body['id']}", headers=_h(member))
+        assert polled.status_code == 200
+        assert polled.json() == body
+
+        listed = await client.get(f"{_base(legacy)}?open=true", headers=_h(member))
+        assert listed.status_code == 200
+        assert [c["id"] for c in listed.json()["captures"]] == [body["id"]]
+
+        await db_session.execute(
+            update(Capture)
+            .where(Capture.id == capture.id)
+            .values(status=STATUS_READY)
+            .execution_options(synchronize_session=False)
+        )
+        await db_session.commit()
+        still = await client.get(f"{_base(legacy)}", headers=_h(member))
+        assert [c["id"] for c in still.json()["captures"]] == [body["id"]]
+        open_only = await client.get(f"{_base(legacy)}?open=true", headers=_h(member))
+        assert open_only.json()["captures"] == []
+
+    async def test_list_is_newest_first_and_at_most_twenty(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        # Explicit times: the test database's now() has one-second resolution.
+        made = [
+            Capture(
+                legacy_id=legacy.id,
+                user_id=member.id,
+                kind="page",
+                created_at=datetime(2026, 12, 1, 12, 0, index, tzinfo=UTC),
+            )
+            for index in range(23)
+        ]
+        db_session.add_all(made)
+        await db_session.commit()
+
+        listed = (await client.get(_base(legacy), headers=_h(member))).json()
+
+        ids = [c["id"] for c in listed["captures"]]
+        assert ids == [str(c.id) for c in reversed(made)][:20]
+
+    async def test_waiting_shows_its_reason_and_the_choices(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, _, job = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["one"],
+            status=STATUS_WAITING,
+            job_status=JOB_WAITING,
+        )
+        job.wait_reason = WAIT_NO_PROVIDER
+        await db_session.commit()
+
+        body = (
+            await client.get(f"{_base(legacy)}/{capture.id}", headers=_h(member))
+        ).json()
+
+        assert body["status"] == "waiting"
+        assert body["waiting_reason"] == "no_provider"
+        assert body["can_write_myself"] is True
+        assert body["can_retry"] is False
+
+    async def test_failed_offers_both_choices_without_error_text(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, _, job = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["one"],
+            status=STATUS_FAILED,
+            job_status=JOB_FAILED,
+        )
+        job.last_error = "provider_error: secret details"
+        await db_session.commit()
+
+        response = await client.get(f"{_base(legacy)}/{capture.id}", headers=_h(member))
+
+        body = response.json()
+        assert body["can_write_myself"] is True and body["can_retry"] is True
+        assert body["waiting_reason"] is None
+        assert "secret" not in response.text
+
+    async def test_requires_a_session(
+        self, client: AsyncClient, kg_world: World
+    ) -> None:
+        response = await client.post(
+            _base(kg_world.legacy),
+            json={"kind": "page", "media_ids": [str(uuid4())]},
+        )
+        assert response.status_code == 401
+
+
+class TestAccess:
+    async def test_admirer_is_403_and_nothing_is_written(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        kg_world: World,
+        test_user_3: User,
+    ) -> None:
+        await _admirer(db_session, kg_world.legacy, test_user_3)
+        page = await _upload(db_session, test_user_3, kg_world.legacy)
+
+        response = await _create(client, test_user_3, kg_world.legacy, [page.id])
+
+        assert response.status_code == 403
+        assert set((await _counts(db_session)).values()) == {0}
+
+    async def test_non_member_is_403(
+        self, client: AsyncClient, kg_world: World, test_user_3: User
+    ) -> None:
+        response = await _create(client, test_user_3, kg_world.legacy, [uuid4()])
+        assert response.status_code == 403
+
+    async def test_admirer_cannot_draft_or_retry(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        kg_world: World,
+        test_user_3: User,
+    ) -> None:
+        await _admirer(db_session, kg_world.legacy, test_user_3)
+        for action in ("draft", "retry"):
+            response = await client.post(
+                f"{_base(kg_world.legacy)}/{uuid4()}/{action}",
+                headers=_h(test_user_3),
+            )
+            assert response.status_code == 403
+
+    async def test_another_members_capture_is_404_like_a_missing_one(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        legacy = kg_world.legacy
+        capture, _, _ = await _capture(
+            db_session,
+            kg_world.member,
+            legacy,
+            ["one"],
+            status=STATUS_FAILED,
+            job_status=JOB_FAILED,
+        )
+        jobs_before = await _count(db_session, Job)
+
+        for method, suffix in (
+            ("get", ""),
+            ("post", "/draft"),
+            ("post", "/retry"),
+        ):
+            theirs = await client.request(
+                method.upper(),
+                f"{_base(legacy)}/{capture.id}{suffix}",
+                headers=_h(kg_world.owner),
+            )
+            missing = await client.request(
+                method.upper(),
+                f"{_base(legacy)}/{uuid4()}{suffix}",
+                headers=_h(kg_world.owner),
+            )
+            assert theirs.status_code == missing.status_code == 404, suffix
+            assert theirs.json() == missing.json(), suffix
+
+        listed = await client.get(_base(legacy), headers=_h(kg_world.owner))
+        assert listed.json()["captures"] == []
+        assert await _count(db_session, Job) == jobs_before
+        await db_session.refresh(capture)
+        assert capture.status == STATUS_FAILED and capture.story_id is None
+
+
+class TestRefusedCreates:
+    async def _expect_nothing(
+        self, db: AsyncSession, response: Response, status: int = 422
+    ) -> None:
+        assert response.status_code == status, response.text
+        assert set((await _counts(db)).values()) == {0}
+
+    async def test_private_upload_with_origin_and_no_gallery_row_is_accepted(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        page = await _upload(db_session, member, legacy)
+        # Their own unpublished draft is not sharing.
+        draft = await _story(db_session, author=member, legacy=legacy, status="draft")
+        await _attach(db_session, draft, page, added_by=member)
+        await db_session.commit()
+
+        response = await _create(client, member, legacy, [page.id])
+
+        assert response.status_code == 202, response.text
+        assert await _count(db_session, MediaLegacy) == 0
+
+    async def test_a_page_with_another_legacys_origin_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member = kg_world.member
+        page = await _upload(db_session, member, kg_world.other_legacy)
+
+        response = await _create(client, member, kg_world.legacy, [page.id])
+
+        await self._expect_nothing(db_session, response)
+
+    async def test_a_page_with_no_origin_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        page = await _upload(db_session, kg_world.member, None)
+
+        response = await _create(client, kg_world.member, kg_world.legacy, [page.id])
+
+        await self._expect_nothing(db_session, response)
+
+    async def test_eleven_pages_are_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        pages = [
+            await _upload(db_session, kg_world.member, kg_world.legacy)
+            for _ in range(11)
+        ]
+
+        response = await _create(
+            client, kg_world.member, kg_world.legacy, [p.id for p in pages]
+        )
+
+        await self._expect_nothing(db_session, response)
+
+    async def test_ten_pages_are_accepted(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        pages = [
+            await _upload(db_session, kg_world.member, kg_world.legacy)
+            for _ in range(10)
+        ]
+
+        response = await _create(
+            client, kg_world.member, kg_world.legacy, [p.id for p in pages]
+        )
+
+        assert response.status_code == 202
+        assert len(response.json()["pages"]) == 10
+
+    async def test_no_pages_are_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        response = await _create(client, kg_world.member, kg_world.legacy, [])
+        await self._expect_nothing(db_session, response)
+
+    async def test_a_repeated_page_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        page = await _upload(db_session, kg_world.member, kg_world.legacy)
+
+        response = await _create(
+            client, kg_world.member, kg_world.legacy, [page.id, page.id]
+        )
+
+        await self._expect_nothing(db_session, response)
+
+    async def test_someone_elses_media_is_refused_like_missing_media(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        theirs = await _upload(db_session, kg_world.owner, kg_world.legacy)
+
+        other = await _create(client, kg_world.member, kg_world.legacy, [theirs.id])
+        missing = await _create(client, kg_world.member, kg_world.legacy, [uuid4()])
+
+        await self._expect_nothing(db_session, other)
+        assert missing.status_code == 422
+        assert other.json() == missing.json()
+
+    async def test_an_unconfirmed_upload_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        page = await _upload(
+            db_session, kg_world.member, kg_world.legacy, confirmed=False
+        )
+
+        response = await _create(client, kg_world.member, kg_world.legacy, [page.id])
+
+        await self._expect_nothing(db_session, response)
+
+    async def test_a_non_image_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        good = await _upload(db_session, kg_world.member, kg_world.legacy)
+        pdf = await _upload(
+            db_session,
+            kg_world.member,
+            kg_world.legacy,
+            content_type="application/pdf",
+        )
+
+        response = await _create(
+            client, kg_world.member, kg_world.legacy, [good.id, pdf.id]
+        )
+
+        await self._expect_nothing(db_session, response)
+
+    async def test_a_page_in_a_gallery_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        page = await _upload(db_session, kg_world.member, kg_world.legacy)
+        db_session.add(
+            MediaLegacy(
+                media_id=page.id,
+                legacy_id=kg_world.legacy.id,
+                role="primary",
+                position=0,
+            )
+        )
+        await db_session.commit()
+
+        response = await _create(client, kg_world.member, kg_world.legacy, [page.id])
+
+        await self._expect_nothing(db_session, response)
+
+    async def test_a_page_in_a_published_story_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        page = await _upload(db_session, member, legacy)
+        story = await _story(db_session, author=member, legacy=legacy)
+        await _attach(db_session, story, page, added_by=member)
+        await db_session.commit()
+        assert isinstance(story, Story)
+
+        response = await _create(client, member, legacy, [page.id])
+
+        await self._expect_nothing(db_session, response)
+        assert await _count(db_session, StoryAttachment) == 1
+
+    async def test_an_unknown_question_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        page = await _upload(db_session, kg_world.member, kg_world.legacy)
+
+        response = await _create(
+            client,
+            kg_world.member,
+            kg_world.legacy,
+            [page.id],
+            question_id="no-such-question",
+        )
+
+        await self._expect_nothing(db_session, response)
+
+    async def test_a_malformed_teller_is_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        page = await _upload(db_session, kg_world.member, kg_world.legacy)
+
+        response = await _create(
+            client,
+            kg_world.member,
+            kg_world.legacy,
+            [page.id],
+            teller={"kind": "nobody"},
+        )
+
+        await self._expect_nothing(db_session, response)
+
+
+class TestQuestionAndTeller:
+    async def test_an_open_question_is_stored_with_its_text(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        questions = (
+            await client.get(
+                f"/api/world/v1/legacies/{legacy.id}/questions?limit=20",
+                headers=_h(member),
+            )
+        ).json()["questions"]
+        question = questions[0]
+        page = await _upload(db_session, member, legacy)
+
+        response = await _create(
+            client, member, legacy, [page.id], question_id=question["id"]
+        )
+
+        assert response.status_code == 202, response.text
+        assert response.json()["question_id"] == question["id"]
+        capture = await db_session.get(Capture, UUID(response.json()["id"]))
+        assert capture is not None
+        assert capture.question_text == question["text"]
+
+    async def test_the_teller_choice_is_stored_after_its_shape_is_checked(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        page = await _upload(db_session, member, legacy)
+        choice = {"kind": "member", "user_id": str(kg_world.owner.id)}
+
+        response = await _create(client, member, legacy, [page.id], teller=choice)
+
+        assert response.status_code == 202, response.text
+        capture = await db_session.get(Capture, UUID(response.json()["id"]))
+        assert capture is not None
+        assert capture.teller_choice == choice
+
+    async def test_no_teller_stores_none(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        page = await _upload(db_session, member, legacy)
+
+        response = await _create(client, member, legacy, [page.id], teller=None)
+
+        capture = await db_session.get(Capture, UUID(response.json()["id"]))
+        assert capture is not None and capture.teller_choice is None
+
+
+class TestRateLimit:
+    async def _fill(self, db: AsyncSession, user: User, count: int = 20) -> None:
+        db.add_all(
+            AIRateLimitEvent(user_id=user.id, bucket="capture") for _ in range(count)
+        )
+        await db.commit()
+
+    async def test_over_the_limit_is_429_with_retry_after_and_writes_nothing(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        page = await _upload(db_session, member, legacy)
+        await self._fill(db_session, member)
+
+        response = await _create(client, member, legacy, [page.id])
+
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "3600"
+        counts = await _counts(db_session)
+        assert counts["captures"] == counts["pages"] == counts["jobs"] == 0
+        assert counts["marked"] == 0
+        assert counts["limit_events"] == 20
+
+    async def test_the_limit_is_per_member(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        await self._fill(db_session, kg_world.owner)
+        page = await _upload(db_session, kg_world.member, kg_world.legacy)
+
+        response = await _create(client, kg_world.member, kg_world.legacy, [page.id])
+
+        assert response.status_code == 202
+
+    async def test_retry_counts_against_the_bucket(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, _, _ = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["one"],
+            status=STATUS_FAILED,
+            job_status=JOB_FAILED,
+        )
+        await self._fill(db_session, member)
+        jobs_before = await _count(db_session, Job)
+
+        response = await client.post(
+            f"{_base(legacy)}/{capture.id}/retry", headers=_h(member)
+        )
+
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "3600"
+        assert await _count(db_session, Job) == jobs_before
+        await db_session.refresh(capture)
+        assert capture.status == STATUS_FAILED
+
+
+class TestAtomicCreate:
+    async def test_a_failure_after_the_job_is_queued_rolls_back_both(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        page = await _upload(db_session, member, legacy)
+        real_enqueue = create_module.enqueue
+
+        async def enqueue_then_fail(*args: Any, **kwargs: Any) -> Job:
+            await real_enqueue(*args, **kwargs)
+            raise RuntimeError("boom")
+
+        with (
+            patch.object(create_module, "enqueue", enqueue_then_fail),
+            pytest.raises(RuntimeError),
+        ):
+            await _create(client, member, legacy, [page.id])
+
+        counts = await _counts(db_session)
+        assert counts["captures"] == counts["pages"] == counts["jobs"] == 0
+        assert counts["marked"] == 0
+
+
+class TestDraftCapture:
+    @pytest.mark.parametrize(
+        ("status", "job_status"),
+        [(STATUS_WAITING, JOB_WAITING), (STATUS_FAILED, JOB_FAILED)],
+    )
+    async def test_drafts_from_waiting_and_failed(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        kg_world: World,
+        status: str,
+        job_status: str,
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, pages, job = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["Dear Ruth", None],
+            status=status,
+            job_status=job_status,
+        )
+
+        response = await client.post(
+            f"{_base(legacy)}/{capture.id}/draft", headers=_h(member)
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "ready"
+        assert body["can_write_myself"] is False and body["can_retry"] is False
+        story = await db_session.get(Story, UUID(body["story_id"]))
+        assert story is not None
+        assert (story.status, story.visibility) == ("draft", "private")
+        assert story.author_id == member.id
+        assert story.content == ""
+        sources = (
+            (
+                await db_session.execute(
+                    select(StoryAttachment)
+                    .where(StoryAttachment.story_id == story.id)
+                    .order_by(StoryAttachment.position)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [s.media_id for s in sources] == [p.id for p in pages]
+        assert {s.role for s in sources} == {"source"}
+        await db_session.refresh(capture)
+        assert capture.drafted_by_hand is True
+        await db_session.refresh(job)
+        expected = STATUS_CANCELLED if status == STATUS_WAITING else JOB_FAILED
+        assert job.status == expected
+
+    @pytest.mark.parametrize(
+        ("status", "job_status"),
+        [
+            (STATUS_PENDING, STATUS_QUEUED),
+            (STATUS_WORKING, STATUS_RUNNING),
+        ],
+    )
+    async def test_from_pending_or_working_is_409_and_changes_nothing(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        kg_world: World,
+        status: str,
+        job_status: str,
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, _, job = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["Dear Ruth"],
+            status=status,
+            job_status=job_status,
+        )
+        stories_before = await _count(db_session, Story)
+
+        response = await client.post(
+            f"{_base(legacy)}/{capture.id}/draft", headers=_h(member)
+        )
+
+        assert response.status_code == 409
+        assert await _count(db_session, Story) == stories_before
+        await db_session.refresh(capture)
+        await db_session.refresh(job)
+        assert capture.status == status and capture.story_id is None
+        assert job.status == job_status
+
+    async def test_from_ready_is_409(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, _, _ = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["Dear Ruth"],
+            status=STATUS_WAITING,
+            job_status=JOB_WAITING,
+        )
+        stories_before = await _count(db_session, Story)
+        first = await client.post(
+            f"{_base(legacy)}/{capture.id}/draft", headers=_h(member)
+        )
+        assert first.status_code == 200
+
+        again = await client.post(
+            f"{_base(legacy)}/{capture.id}/draft", headers=_h(member)
+        )
+
+        assert again.status_code == 409
+        assert await _count(db_session, Story) == stories_before + 1
+
+
+class TestRetryCapture:
+    async def test_retries_a_failed_capture_with_a_new_job(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, pages, old_job = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["page one text", None, None],
+            status=STATUS_FAILED,
+            job_status=JOB_FAILED,
+        )
+        old_job.attempts = old_job.max_attempts
+        await db_session.commit()
+        old_id = old_job.id
+
+        response = await client.post(
+            f"{_base(legacy)}/{capture.id}/retry", headers=_h(member)
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "pending"
+        assert body["can_retry"] is False and body["can_write_myself"] is False
+        assert [p["media_id"] for p in body["pages"]] == [str(p.id) for p in pages]
+
+        jobs = (
+            (await db_session.execute(select(Job).order_by(Job.created_at, Job.id)))
+            .scalars()
+            .all()
+        )
+        assert len(jobs) == 2
+        new = next(j for j in jobs if j.id != old_id)
+        assert new.kind == "page.read"
+        assert (new.status, new.attempts, new.reschedules) == ("queued", 0, 0)
+        assert new.payload == {"capture_id": str(capture.id)}
+        assert new.dedupe_key == f"capture:{capture.id}:retry:1"
+        await db_session.refresh(capture)
+        await db_session.refresh(old_job)
+        assert capture.job_id == new.id and capture.status == STATUS_PENDING
+        assert old_job.status == JOB_FAILED
+        # What was read is kept, so only the other pages are read again.
+        kept = (
+            (
+                await db_session.execute(
+                    select(DerivedText.media_id).where(
+                        DerivedText.kind == KIND_TRANSCRIPTION
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert list(kept) == [pages[0].id]
+
+    async def test_a_second_retry_counts_on(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, _, _ = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["one"],
+            status=STATUS_FAILED,
+            job_status=JOB_FAILED,
+        )
+        url = f"{_base(legacy)}/{capture.id}/retry"
+        assert (await client.post(url, headers=_h(member))).status_code == 200
+        await db_session.execute(
+            update(Capture)
+            .where(Capture.id == capture.id)
+            .values(status=STATUS_FAILED)
+            .execution_options(synchronize_session=False)
+        )
+        await db_session.commit()
+
+        assert (await client.post(url, headers=_h(member))).status_code == 200
+
+        keys = set(
+            (await db_session.execute(select(Job.dedupe_key))).scalars().all()
+        ) - {None}
+        assert keys == {
+            f"capture:{capture.id}:retry:1",
+            f"capture:{capture.id}:retry:2",
+        }
+
+    @pytest.mark.parametrize(
+        ("status", "job_status"),
+        [
+            (STATUS_PENDING, STATUS_QUEUED),
+            (STATUS_WORKING, STATUS_RUNNING),
+            (STATUS_WAITING, JOB_WAITING),
+        ],
+    )
+    async def test_from_any_other_state_is_409_and_counts_nothing(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        kg_world: World,
+        status: str,
+        job_status: str,
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, _, job = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["one"],
+            status=status,
+            job_status=job_status,
+        )
+
+        response = await client.post(
+            f"{_base(legacy)}/{capture.id}/retry", headers=_h(member)
+        )
+
+        assert response.status_code == 409
+        assert await _count(db_session, Job) == 1
+        assert await _count(db_session, AIRateLimitEvent) == 0
+        await db_session.refresh(capture)
+        assert capture.status == status and capture.job_id == job.id

@@ -165,7 +165,7 @@ Depends on: 5, 6, 7.
 ## 9. Capture operations (PR 9)
 Depends on: 8.
 
-- [ ] 9.1 [sonnet] Add `app/routes/world_captures.py` with `createCapture`, `getCapture`, `listCaptures`, `draftCapture` and `retryCapture` (design Contract), the response schemas in `app/schemas/world.py`, and the `capture` bucket in `config/ai_rate_limits.py` (20 per hour, 60 per day), enforced before any write on create and retry.
+- [x] 9.1 [sonnet] Add `app/routes/world_captures.py` with `createCapture`, `getCapture`, `listCaptures`, `draftCapture` and `retryCapture` (design Contract), the response schemas in `app/schemas/world.py`, and the `capture` bucket in `config/ai_rate_limits.py` (20 per hour, 60 per day), enforced before any write on create and retry.
   - `createCapture` validates `question_id` against the caller's open questions and stores its text. It accepts `teller` and ignores it until `story-told-by` ships. It enqueues `page.read` in the same transaction as the capture.
   - Add the `capture.*` spans and metrics.
 

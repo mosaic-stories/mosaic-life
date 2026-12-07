@@ -31,6 +31,12 @@ ALLOWED_GALLERY_MODULES: dict[str, str] = {
         "gallery after a legacy membership check, and requires legacy artwork "
         "to be in that legacy's gallery (design D3)"
     ),
+    "services/capture/create.py": (
+        "createCapture refuses a page that already has a gallery row, because "
+        "capture sources are private to the uploader (page-to-story); this "
+        "is an eligibility rule on the uploader's own media, not a read "
+        "decision, which media_access.can_read_media makes"
+    ),
     "services/world_media.py": (
         "creates the gallery row of a World upload, and scopes a legacy's "
         "content route to that legacy's own gallery; the read decision itself "
