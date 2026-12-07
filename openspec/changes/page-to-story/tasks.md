@@ -242,7 +242,7 @@ Depends on: 7. Parallel with: 10, 11.
 ## 14. Docs, rollout and verification
 Depends on: 1–13.
 
-- [ ] 14.1 [haiku] Add a "Captures and background jobs" section to `apps/docs/docs/developer-guide/world-api.md` (operations, states, polling, retry, derived text, page limits). Add a short "Background jobs" paragraph to `CLAUDE.md`: the table, enqueue in the same transaction, registering a kind with priority, `max_concurrent` and `needs_provider`, periodic jobs, and `JOBS_WORKER_ENABLED`. Verify that `just docs-build` succeeds
+- [x] 14.1 [haiku] Add a "Captures and background jobs" section to `apps/docs/docs/developer-guide/world-api.md` (operations, states, polling, retry, derived text, page limits). Add a short "Background jobs" paragraph to `CLAUDE.md`: the table, enqueue in the same transaction, registering a kind with priority, `max_concurrent` and `needs_provider`, periodic jobs, and `JOBS_WORKER_ENABLED`. Verify that `just docs-build` succeeds
 - [ ] 14.2 [main] In the compose stack, as an `advocate`, capture a real three-page handwritten letter. Record:
   - the time to draft
   - the draft body against the pages (unclear marks, no rewording)
