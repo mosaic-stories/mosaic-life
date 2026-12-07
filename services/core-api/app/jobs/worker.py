@@ -35,6 +35,7 @@ import traceback
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -45,7 +46,7 @@ from pydantic import BaseModel, ValidationError
 from ..adapters.ai import AIProviderError
 from ..database import get_async_session_factory
 from ..models.job import WAIT_NO_PROVIDER, Job
-from . import outcomes
+from . import metrics, outcomes
 from .claim import claim_next
 from .context import JobContext
 from .outcomes import (
@@ -235,6 +236,7 @@ class JobWorker:
             span.set_attribute("job.attempt", job.attempts)
             span.set_attribute("job.priority", job.priority)
             self._log(logging.INFO, "jobs.claimed", job)
+            self._observe_queue_wait(job)
             outcome = await self._run(job, started)
             if outcome is not None:
                 span.set_attribute("job.outcome", str(outcome))
@@ -473,11 +475,34 @@ class JobWorker:
         return outcome
 
     def _observe(self, outcome: str, job: Job, duration: float) -> None:
-        """Metrics seam (task 4.2): one call per finished run.
+        """Record one finished run: the outcome counter and the duration.
 
         ``outcome`` is an ``Outcome`` value or ``"lease_lost"``; ``duration``
-        is seconds from claim to outcome.
+        is seconds from claim to outcome. Metrics never fail a job.
         """
+        label = metrics.OUTCOME_LABELS.get(outcome, outcome)
+        try:
+            metrics.JOBS_TOTAL.labels(kind=job.kind, outcome=label).inc()
+            metrics.JOB_DURATION.labels(kind=job.kind).observe(duration)
+        except Exception:
+            logger.warning("jobs.metrics_failed", exc_info=True)
+
+    def _observe_queue_wait(self, job: Job) -> None:
+        """Creation to first claim, observed on a job's first attempt only.
+
+        A job given back (released, rescheduled) is claimed at attempt 1 again
+        and is observed again; its wait then includes the time it was held.
+        """
+        if job.attempts != 1 or job.created_at is None:
+            return
+        try:
+            created = job.created_at
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            wait = (datetime.now(timezone.utc) - created).total_seconds()
+            metrics.JOB_QUEUE_WAIT.labels(kind=job.kind).observe(max(wait, 0.0))
+        except Exception:
+            logger.warning("jobs.metrics_failed", exc_info=True)
 
     # -- logging ---------------------------------------------------------
 

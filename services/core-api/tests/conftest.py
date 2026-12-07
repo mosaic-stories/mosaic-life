@@ -19,6 +19,8 @@ from sqlalchemy.orm.util import identity_key
 _test_media_dir = tempfile.mkdtemp(prefix="mosaic_test_media_")
 os.environ["LOCAL_MEDIA_PATH"] = _test_media_dir
 os.environ["STORAGE_BACKEND"] = "local"
+# No background job worker in tests; job tests build their own JobWorker.
+os.environ["JOBS_WORKER_ENABLED"] = "false"
 
 from app.adapters.knowledge_graph import PostgresKnowledgeGraph  # noqa: E402
 from app.auth.middleware import create_session_cookie  # noqa: E402

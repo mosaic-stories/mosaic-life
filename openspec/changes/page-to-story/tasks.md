@@ -66,7 +66,7 @@ Depends on: 3. Parallel with: 1, 6.
   - a kind without `needs_provider` running when every provider check fails
   - lease loss cancelling the handler
   - release on `stop()`
-- [ ] 4.2 [sonnet] Start and stop the worker in the `main.py` lifespan behind `JOBS_WORKER_ENABLED` (default true; false in the test settings), and add `JOBS_WORKER_CONCURRENCY` and `JOBS_SHUTDOWN_GRACE_SECONDS` to `config/settings.py`. Add the job spans, metrics and log events from the design's Observability section. Verify with a lifespan test that the worker starts and stops, and that nothing starts when disabled. Run `just validate-backend`
+- [x] 4.2 [sonnet] Start and stop the worker in the `main.py` lifespan behind `JOBS_WORKER_ENABLED` (default true; false in the test settings), and add `JOBS_WORKER_CONCURRENCY` and `JOBS_SHUTDOWN_GRACE_SECONDS` to `config/settings.py`. Add the job spans, metrics and log events from the design's Observability section. Verify with a lifespan test that the worker starts and stops, and that nothing starts when disabled. Run `just validate-backend`
 - [x] 4.3 [haiku] Set `JOBS_WORKER_ENABLED: "false"` in `infra/config/runtime-env/staging.yaml` and `prod.yaml`, and `true` in compose `infra/compose/.env` (or the core-api environment block). Verify that `cd infra/cdk && npx cdk synth --quiet` succeeds and the env var appears in the core-api task definition
 
 ## 5. Sweeper and periodic jobs (PR 5)

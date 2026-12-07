@@ -182,6 +182,15 @@ class Settings(BaseModel):
         os.getenv("KNOWLEDGE_EXTRACTION_ENABLED"), True
     )
 
+    # In-process job worker (app/jobs). The worker runs claim loops in the
+    # core-api process; turn it off to leave queued jobs untouched.
+    jobs_worker_enabled: bool = _as_bool(os.getenv("JOBS_WORKER_ENABLED"), True)
+    jobs_worker_concurrency: int = int(os.getenv("JOBS_WORKER_CONCURRENCY", "2"))
+    # How long shutdown waits for running handlers before releasing their jobs.
+    jobs_shutdown_grace_seconds: float = float(
+        os.getenv("JOBS_SHUTDOWN_GRACE_SECONDS", "20")
+    )
+
     # World API event stream (GET /api/world/v1/legacies/{id}/events). The flag
     # turns the endpoint off (503) without touching any other World operation.
     world_events_enabled: bool = _as_bool(os.getenv("WORLD_EVENTS_ENABLED"), True)

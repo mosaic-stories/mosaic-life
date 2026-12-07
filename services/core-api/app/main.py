@@ -16,6 +16,7 @@ from prometheus_client import (
 
 from .config import get_settings
 from .logging import configure_logging
+from .jobs.worker import JobWorker
 from .observability.tracing import configure_tracing
 from .services.media_storage_cleanup import run_storage_cleanup_worker
 from .health import router as health_router
@@ -81,9 +82,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logging.getLogger(__name__).info("core-api.start", extra={"env": settings.env})
     cleanup_stop = asyncio.Event()
     cleanup_task = asyncio.create_task(run_storage_cleanup_worker(cleanup_stop))
+    job_worker: JobWorker | None = None
     try:
+        if settings.jobs_worker_enabled:
+            job_worker = JobWorker(
+                concurrency=settings.jobs_worker_concurrency,
+                grace_seconds=settings.jobs_shutdown_grace_seconds,
+            )
+            await job_worker.start()
         yield
     finally:
+        if job_worker is not None:
+            try:
+                await job_worker.stop()
+            except Exception:
+                logger.exception("jobs.worker_stop_failed")
         cleanup_stop.set()
         cleanup_task.cancel()
         try:
