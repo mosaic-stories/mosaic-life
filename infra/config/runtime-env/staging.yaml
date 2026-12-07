@@ -30,6 +30,8 @@ coreApi:
     KNOWLEDGE_EXTRACTION_ENABLED: "true"
     # World API event stream stays off until the web app consumes it.
     WORLD_EVENTS_ENABLED: "true"
+    # In-process jobs worker stays off until the page-to-story release is enabled.
+    JOBS_WORKER_ENABLED: "false"
     RUN_MIGRATIONS_ON_START: "false"
 
 web:
