@@ -18,6 +18,7 @@ from app.models import (  # noqa: F401
     ConnectionRequest,
     ContextFact,
     Invitation,
+    Job,
     KgClaim,
     KgClaimEvidence,
     KgClaimVote,

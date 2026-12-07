@@ -14,6 +14,7 @@ from .associations import (
 )
 from .favorite import UserFavorite
 from .invitation import Invitation
+from .job import Job
 from .knowledge import KnowledgeAuditLog, StoryChunk
 from .knowledge_graph import KgClaim, KgClaimEvidence, KgClaimVote, KgNode
 from .legacy import Legacy, LegacyMember
@@ -53,6 +54,7 @@ __all__ = [
     "ConversationChunk",
     "ConversationLegacy",
     "Invitation",
+    "Job",
     "KgClaim",
     "KgClaimEvidence",
     "KgClaimVote",

@@ -13,8 +13,8 @@ Depends on: approval of this change. Parallel with: 2, 6.
 ## 2. Jobs table, registry and enqueue (PR 2)
 Depends on: approval of this change. Parallel with: 1, 6.
 
-- [ ] 2.1 [opus] Add the `Job` model (`app/models/job.py`, design D1), including `priority`, `reschedules`, a nullable `user_id` and `wait_reason`, and register it. Write the Alembic revision with the check constraints, the three partial indexes and the partial unique index on `dedupe_key`. Verify that `uv run alembic upgrade head`, `downgrade -1` and `upgrade head` round-trip on the compose database
-- [ ] 2.2 [opus] Add `app/jobs/registry.py` and `app/jobs/enqueue.py`:
+- [x] 2.1 [opus] Add the `Job` model (`app/models/job.py`, design D1), including `priority`, `reschedules`, a nullable `user_id` and `wait_reason`, and register it. Write the Alembic revision with the check constraints, the three partial indexes and the partial unique index on `dedupe_key`. Verify that `uv run alembic upgrade head`, `downgrade -1` and `upgrade head` round-trip on the compose database
+- [x] 2.2 [opus] Add `app/jobs/registry.py` and `app/jobs/enqueue.py`:
   - `job_kind(name, *, payload_model, priority=100, max_concurrent=None, max_attempts=5, max_reschedules=100, lease_seconds=90, timeout_seconds=600, needs_provider=None, on_waiting=None, on_failed=None)`
   - `periodic_job(name, *, every, payload_model=None, priority=200, lease_seconds=90, timeout_seconds=600)`, which implies `max_concurrent=1` and no user
   - `register_provider_check(name, check)`
