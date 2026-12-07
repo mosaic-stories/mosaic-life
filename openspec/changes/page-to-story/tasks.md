@@ -177,7 +177,7 @@ Depends on: 8.
   - rate limit → 429 with `Retry-After` and nothing written
   - `draftCapture` from `waiting` and from `failed` (draft with pages, job cancelled) and from `working` → 409
   - `retryCapture` from `failed` (new job, fresh attempts, pages already read skipped) and from `working` → 409
-- [ ] 9.2 [opus] Add `listDerivedTexts` (`GET …/media/{media_id}/derived-texts`) under `can_read_media`. Verify that the uploader, a reader of a published story with the page as its source, a member when the page is attached only to another's draft (404) and a non-existent media id (same 404) behave as the `derived-text` spec says. Run `just validate-backend`
+- [x] 9.2 [opus] Add `listDerivedTexts` (`GET …/media/{media_id}/derived-texts`) under `can_read_media`. Verify that the uploader, a reader of a published story with the page as its source, a member when the page is attached only to another's draft (404) and a non-existent media id (same 404) behave as the `derived-text` spec says. Run `just validate-backend`
 - [ ] 9.3 [haiku] Run `just world-openapi` and `just world-sdk`, commit the contract and types, and export the six calls from `apps/web/src/sdk/world/`. Verify that the `world-contract` check passes locally, then run `just validate-backend` and `just validate-frontend`
 - [ ] 9.4 [haiku] Add `PAGE_READING_ENABLED`, `PAGE_READING_MODEL_ID` and `PAGE_READING_MAX_EDGE_PX` to `config/settings.py` defaults, compose and both runtime-env files, and set `JOBS_WORKER_ENABLED: "true"` for staging only. Verify that `npx cdk synth --quiet` succeeds
 
