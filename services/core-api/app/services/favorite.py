@@ -1,20 +1,24 @@
 """Favorite service — toggle, batch check, and list favorites."""
 
 import logging
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from ..models.associations import StoryLegacy
 from ..models.favorite import UserFavorite
 from ..models.legacy import Legacy
 from ..models.media import Media
 from ..models.story import Story
+from .activity import references_unreadable
 from .media_access import can_read_media, require_media_read
+from .subject_discovery import legacy_known_to
 
 logger = logging.getLogger(__name__)
 
@@ -160,8 +164,24 @@ async def list_favorites(
     limit: int = 20,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """List user's favorites with entity metadata."""
-    base_filter = [UserFavorite.user_id == user_id]
+    """List user's favorites with entity metadata.
+
+    A favorited story or legacy the user may no longer read (removed from the
+    legacy, a story narrowed to private or personal or turned back into a
+    draft, a legacy made private) is left out before the page is cut and is
+    not counted in ``total`` (``references_unreadable``). Its row is kept, so
+    the favorite returns when access does. Media the user may no longer read
+    is hidden the same way, item by item. Summaries are loaded once per entity
+    type, whatever the page size.
+    """
+    base_filter = [
+        UserFavorite.user_id == user_id,
+        not_(
+            references_unreadable(
+                UserFavorite.entity_type, UserFavorite.entity_id, user_id
+            )
+        ),
+    ]
     if entity_type:
         base_filter.append(UserFavorite.entity_type == entity_type)
 
@@ -182,13 +202,11 @@ async def list_favorites(
     result = await db.execute(query)
     favorites = result.scalars().all()
 
-    # Load entity metadata for each favorite
+    summaries = await _load_summaries(db, favorites, user_id)
     items: list[dict[str, Any]] = []
     orphan_found = False
     for fav in favorites:
-        entity_data = await _get_entity_summary(
-            db, fav.entity_type, fav.entity_id, user_id
-        )
+        entity_data = summaries.get((fav.entity_type, fav.entity_id))
         if entity_data is _UNREADABLE:
             # Media the user may no longer read: hide it, but keep the
             # favorite in case access returns.
@@ -219,68 +237,101 @@ async def list_favorites(
     return {"items": items, "total": total}
 
 
-async def _get_entity_summary(
+async def _load_summaries(
     db: AsyncSession,
-    entity_type: str,
-    entity_id: UUID,
+    favorites: Sequence[UserFavorite],
     user_id: UUID,
-) -> dict[str, Any] | None:
-    """Load a minimal summary of an entity for the favorites list.
+) -> dict[tuple[str, UUID], dict[str, Any]]:
+    """Minimal summaries of the favorited entities, keyed by (type, id).
 
-    Returns None for a deleted entity and ``_UNREADABLE`` for media the user
-    may not read.
+    A deleted entity has no entry; media the user may not read maps to
+    ``_UNREADABLE``. Stories and legacies are loaded in one query per type (the
+    list query has already left out those the user may not read). Media keeps
+    its per-item ``can_read_media`` check.
     """
-    model = ENTITY_MODEL_MAP.get(entity_type)
-    if not model:
-        return None
+    ids_by_type: dict[str, list[UUID]] = {}
+    for fav in favorites:
+        ids_by_type.setdefault(fav.entity_type, []).append(fav.entity_id)
+    summaries: dict[tuple[str, UUID], dict[str, Any]] = {}
 
-    query: Any = select(model).where(model.id == entity_id)  # type: ignore[attr-defined]
-    # Eagerly load legacy_associations for story/media to get legacy_id
-    if entity_type in ("story", "media") and hasattr(model, "legacy_associations"):
-        query = query.options(selectinload(model.legacy_associations))
-    result: Any = await db.execute(query)
-    entity = result.scalar_one_or_none()
-    if not entity:
-        return None
-
-    if entity_type == "story":
-        # Include first legacy_id for frontend routing
-        legacy_id = None
-        if hasattr(entity, "legacy_associations") and entity.legacy_associations:
-            legacy_id = str(entity.legacy_associations[0].legacy_id)
-        return {
-            "title": entity.title,
-            "content_preview": entity.content[:200] if entity.content else "",
-            "author_id": str(entity.author_id),
-            "visibility": entity.visibility,
-            "status": entity.status,
-            "favorite_count": entity.favorite_count or 0,
-            "legacy_id": legacy_id,
-        }
-    elif entity_type == "legacy":
-        return {
-            "id": str(entity.id),
-            "name": entity.name,
-            "biography": entity.biography,
-            "visibility": entity.visibility,
-            "birth_date": str(entity.birth_date) if entity.birth_date else None,
-            "death_date": str(entity.death_date) if entity.death_date else None,
-            "favorite_count": entity.favorite_count or 0,
-        }
-    elif entity_type == "media":
-        allowed, _reason = await can_read_media(
-            db, entity, user_id, surface="favorites"
+    story_ids = ids_by_type.get("story")
+    if story_ids:
+        stories = (
+            (await db.execute(select(Story).where(Story.id.in_(story_ids))))
+            .scalars()
+            .all()
         )
-        if not allowed:
-            return _UNREADABLE
-        # Include first legacy_id for frontend routing
-        legacy_id = None
-        if hasattr(entity, "legacy_associations") and entity.legacy_associations:
-            legacy_id = str(entity.legacy_associations[0].legacy_id)
-        return {
-            "filename": entity.filename,
-            "content_type": entity.content_type,
-            "favorite_count": entity.favorite_count or 0,
-            "legacy_id": legacy_id,
-        }
-    return None
+        # Route through the first legacy the user may know (``legacy_known_to``),
+        # never through a private legacy they are not a member of.
+        routes = await db.execute(
+            select(StoryLegacy.story_id, StoryLegacy.legacy_id)
+            .join(Legacy, Legacy.id == StoryLegacy.legacy_id)
+            .where(StoryLegacy.story_id.in_(story_ids), legacy_known_to(user_id))
+            .order_by(StoryLegacy.story_id, StoryLegacy.position)
+        )
+        route_for: dict[UUID, str] = {}
+        for story_id, legacy_id in routes.all():
+            route_for.setdefault(story_id, str(legacy_id))
+        for story in stories:
+            summaries[("story", story.id)] = {
+                "title": story.title,
+                "content_preview": story.content[:200] if story.content else "",
+                "author_id": str(story.author_id),
+                "visibility": story.visibility,
+                "status": story.status,
+                "favorite_count": story.favorite_count or 0,
+                "legacy_id": route_for.get(story.id),
+            }
+
+    legacy_ids = ids_by_type.get("legacy")
+    if legacy_ids:
+        legacies = (
+            (await db.execute(select(Legacy).where(Legacy.id.in_(legacy_ids))))
+            .scalars()
+            .all()
+        )
+        for legacy in legacies:
+            summaries[("legacy", legacy.id)] = {
+                "id": str(legacy.id),
+                "name": legacy.name,
+                "biography": legacy.biography,
+                "visibility": legacy.visibility,
+                "birth_date": str(legacy.birth_date) if legacy.birth_date else None,
+                "death_date": str(legacy.death_date) if legacy.death_date else None,
+                "favorite_count": legacy.favorite_count or 0,
+            }
+
+    media_ids = ids_by_type.get("media")
+    if media_ids:
+        medias = (
+            (
+                await db.execute(
+                    select(Media)
+                    .options(selectinload(Media.legacy_associations))
+                    .where(Media.id.in_(media_ids))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for media in medias:
+            allowed, _reason = await can_read_media(
+                db, media, user_id, surface="favorites"
+            )
+            if not allowed:
+                summaries[("media", media.id)] = _UNREADABLE
+                continue
+            # Include first legacy_id for frontend routing
+            media_legacy_id = (
+                str(media.legacy_associations[0].legacy_id)
+                if media.legacy_associations
+                else None
+            )
+            summaries[("media", media.id)] = {
+                "filename": media.filename,
+                "content_type": media.content_type,
+                "favorite_count": media.favorite_count or 0,
+                "legacy_id": media_legacy_id,
+            }
+
+    return summaries
