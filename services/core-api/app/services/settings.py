@@ -13,9 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..adapters.storage import get_storage_adapter
 from ..config import get_settings
 from ..models.ai import AIConversation
+from ..models.ai_usage import AIUsageEvent
 from ..models.app_state import AppState
 from ..models.associations import MediaLegacy, StoryLegacy
+from ..models.capture import Capture, CaptureMedia
+from ..models.derived_text import DerivedText
 from ..models.favorite import UserFavorite
+from ..models.job import Job
 from ..models.knowledge_graph import KgClaim, KgClaimEvidence, KgClaimVote, KgNode
 from ..models.legacy_link import LegacyLink
 from ..models.legacy import Legacy, LegacyMember
@@ -39,6 +43,7 @@ from ..schemas.preferences import (
 from ..schemas.session import SessionListResponse, SessionResponse
 from ..schemas.stats import UserStatsResponse
 from .activity import clear_user_activity
+from .capture.removal import delete_captures
 from .email import send_data_export_email
 from .knowledge import ClaimNotFound, recalculate_claim_status, remove_story_knowledge
 from .media import world_legacies_by_media
@@ -496,6 +501,18 @@ async def delete_user_account(
             .where(AppState.updated_by_user_id == user_id)
             .values(updated_by_user_id=None)
         )
+        # Captures, jobs and usage records are the member's own and go with the
+        # account; derived text they asked for stays with its source's owner
+        # without naming them (page-to-story D5, D7, D8). Explicit, like the
+        # rows above, so SQLite matches PostgreSQL's cascade and SET NULL.
+        await delete_captures(db, Capture.user_id == user_id)
+        await db.execute(delete(Job).where(Job.user_id == user_id))
+        await db.execute(delete(AIUsageEvent).where(AIUsageEvent.user_id == user_id))
+        await db.execute(
+            update(DerivedText)
+            .where(DerivedText.requested_by_user_id == user_id)
+            .values(requested_by_user_id=None)
+        )
         # Claims the account asserted lose their asserting user (a visible change).
         for claim_id, claim_legacy_id in (
             await db.execute(
@@ -536,6 +553,15 @@ async def delete_user_account(
                 delete(QuestionResponse).where(
                     QuestionResponse.legacy_id.in_(doomed_legacy_ids)
                 )
+            )
+            # Other members' captures and jobs in those legacies go with them;
+            # their usage records stay without the legacy.
+            await delete_captures(db, Capture.legacy_id.in_(doomed_legacy_ids))
+            await db.execute(delete(Job).where(Job.legacy_id.in_(doomed_legacy_ids)))
+            await db.execute(
+                update(AIUsageEvent)
+                .where(AIUsageEvent.legacy_id.in_(doomed_legacy_ids))
+                .values(legacy_id=None)
             )
         for story_id in story_ids:
             story_legacy_ids = (
@@ -826,6 +852,119 @@ async def _build_questions_export(
     ]
 
 
+async def _build_captures_export(
+    db: AsyncSession, user_id: UUID
+) -> list[dict[str, Any]]:
+    """The member's captures, each with its pages in reading order."""
+    captures = (
+        (
+            await db.execute(
+                select(Capture)
+                .where(Capture.user_id == user_id)
+                .order_by(Capture.created_at, Capture.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    pages: dict[UUID, list[dict[str, Any]]] = {c.id: [] for c in captures}
+    if pages:
+        page_rows = await db.execute(
+            select(
+                CaptureMedia.capture_id, CaptureMedia.media_id, CaptureMedia.position
+            )
+            .where(CaptureMedia.capture_id.in_(list(pages)))
+            .order_by(CaptureMedia.capture_id, CaptureMedia.position)
+        )
+        for capture_id, media_id, position in page_rows.all():
+            pages[capture_id].append({"media_id": str(media_id), "position": position})
+    return [
+        {
+            "id": str(capture.id),
+            "legacy_id": str(capture.legacy_id),
+            "kind": capture.kind,
+            "status": capture.status,
+            "pages": pages[capture.id],
+            "story_id": str(capture.story_id) if capture.story_id is not None else None,
+            "question_id": capture.question_id,
+            "drafted_by_hand": capture.drafted_by_hand,
+            "created_at": capture.created_at.isoformat(),
+            "updated_at": capture.updated_at.isoformat(),
+        }
+        for capture in captures
+    ]
+
+
+async def _build_derived_texts_export(
+    db: AsyncSession, user_id: UUID
+) -> list[dict[str, Any]]:
+    """Derived text of every media item the member owns.
+
+    The requester is reported only as whether it was the member, so the export
+    names no other account.
+    """
+    rows = (
+        (
+            await db.execute(
+                select(DerivedText)
+                .join(Media, Media.id == DerivedText.media_id)
+                .where(Media.owner_id == user_id)
+                .order_by(DerivedText.media_id, DerivedText.kind)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "media_id": str(row.media_id),
+            "kind": row.kind,
+            "language": row.language,
+            "provider": row.provider,
+            "model": row.model,
+            "text": row.text,
+            "segments": row.segments,
+            "requested_by_you": row.requested_by_user_id == user_id,
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in rows
+    ]
+
+
+async def _build_ai_usage_export(
+    db: AsyncSession, user_id: UUID
+) -> list[dict[str, Any]]:
+    """The member's usage records. Units a provider did not report stay null."""
+    rows = (
+        (
+            await db.execute(
+                select(AIUsageEvent)
+                .where(AIUsageEvent.user_id == user_id)
+                .order_by(AIUsageEvent.created_at, AIUsageEvent.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "legacy_id": str(row.legacy_id) if row.legacy_id is not None else None,
+            "operation": row.operation,
+            "provider": row.provider,
+            "model": row.model,
+            "input_tokens": row.input_tokens,
+            "output_tokens": row.output_tokens,
+            "audio_seconds": (
+                float(row.audio_seconds) if row.audio_seconds is not None else None
+            ),
+            "images": row.images,
+            "key_source": row.key_source,
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in rows
+    ]
+
+
 async def get_user_data_export(
     db: AsyncSession,
     user_id: UUID,
@@ -1079,6 +1218,9 @@ async def get_user_data_export(
         ),
         "apps": await _build_apps_export(db, user_id),
         "questions": await _build_questions_export(db, user_id),
+        "captures": await _build_captures_export(db, user_id),
+        "derived_texts": await _build_derived_texts_export(db, user_id),
+        "ai_usage": await _build_ai_usage_export(db, user_id),
     }
 
     return export_data

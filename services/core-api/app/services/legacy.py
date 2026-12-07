@@ -6,14 +6,17 @@ from typing import TypedDict
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..models.associations import StoryLegacy
 
 from ..adapters.storage import get_storage_adapter
+from ..models.ai_usage import AIUsageEvent
 from ..models.app_state import AppState
+from ..models.capture import Capture
+from ..models.job import Job
 from ..models.legacy import Legacy, LegacyMember
 from ..models.person import Person
 from ..models.question_response import QuestionResponse
@@ -26,6 +29,7 @@ from ..schemas.legacy import (
     LegacySearchResponse,
     LegacyUpdate,
 )
+from .capture.removal import delete_captures
 from .subject_discovery import is_discoverable_subject
 from .world_changes import note_change
 
@@ -1146,6 +1150,15 @@ async def delete_legacy(
     await db.execute(delete(AppState).where(AppState.legacy_id == legacy_id))
     await db.execute(
         delete(QuestionResponse).where(QuestionResponse.legacy_id == legacy_id)
+    )
+    # Captures and jobs for the legacy go with it; usage records on it stay
+    # without the legacy (page-to-story D7, D8). Explicit for the same reason.
+    await delete_captures(db, Capture.legacy_id == legacy_id)
+    await db.execute(delete(Job).where(Job.legacy_id == legacy_id))
+    await db.execute(
+        update(AIUsageEvent)
+        .where(AIUsageEvent.legacy_id == legacy_id)
+        .values(legacy_id=None)
     )
     await db.delete(legacy)
     await db.commit()

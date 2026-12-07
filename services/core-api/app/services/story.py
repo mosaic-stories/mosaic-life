@@ -17,6 +17,7 @@ from sqlalchemy.orm import selectinload
 
 from ..config import get_settings
 from ..models.associations import StoryLegacy
+from ..models.capture import Capture
 from ..models.legacy import Legacy, LegacyMember
 from ..models.question_response import QuestionResponse
 from ..models.story import Story
@@ -1674,6 +1675,11 @@ async def delete_story(
         update(QuestionResponse)
         .where(QuestionResponse.story_id == story_id)
         .values(story_id=None)
+    )
+    # A capture whose draft this was stays, with its pages, and no draft
+    # (page-to-story D7; explicit for the same reason).
+    await db.execute(
+        update(Capture).where(Capture.story_id == story_id).values(story_id=None)
     )
 
     # Delete story (associations will cascade), then its teller's record when
