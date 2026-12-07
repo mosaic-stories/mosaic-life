@@ -72,7 +72,7 @@ Depends on: 3. Parallel with: 1, 6.
 ## 5. Sweeper and periodic jobs (PR 5)
 Depends on: 4. Parallel with: 1, 6.
 
-- [ ] 5.1 [opus] Add `app/jobs/sweeper.py`, run by the worker every 60 s. Each cycle:
+- [x] 5.1 [opus] Add `app/jobs/sweeper.py`, run by the worker every 60 s. Each cycle:
   - re-queues `running` jobs whose `locked_at` is older than their kind's lease
   - re-queues `waiting` jobs whose provider check now passes
   - enqueues each periodic job for the current window with `dedupe_key = periodic:{name}:{window_start}`

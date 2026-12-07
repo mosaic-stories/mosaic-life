@@ -63,7 +63,11 @@ async def test_worker_starts_and_stops_with_the_app(
     async with main.lifespan(main.app):
         (worker,) = SpyWorker.instances
         assert worker.events == ["start"]
-        assert worker.kwargs == {"concurrency": 3, "grace_seconds": 7.0}
+        assert worker.kwargs == {
+            "concurrency": 3,
+            "grace_seconds": 7.0,
+            "sweep": main.sweep_once,
+        }
     assert worker.events == ["start", "stop"]
 
 

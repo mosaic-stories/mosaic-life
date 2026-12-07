@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 def configure_tracing(
-    app: FastAPI,
+    app: FastAPI | None,
     service_name: str = "core-api",
     environment: str = "dev",
     otlp_endpoint: str | None = None,
@@ -29,7 +29,8 @@ def configure_tracing(
     """Configure OpenTelemetry tracing with Resource and FastAPI auto-instrumentation.
 
     Args:
-        app: FastAPI application instance to instrument.
+        app: FastAPI application instance to instrument; ``None`` (the
+            standalone job worker) sets up tracing without instrumenting one.
         service_name: Service name for Resource attributes.
         environment: Deployment environment (dev, staging, prod).
         otlp_endpoint: Optional OTLP HTTP endpoint for span export.
@@ -52,6 +53,8 @@ def configure_tracing(
     if debug:
         provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
 
+    if app is None:
+        return
     FastAPIInstrumentor.instrument_app(
         app=app,
         excluded_urls="healthz,readyz,metrics",

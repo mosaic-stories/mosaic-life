@@ -16,6 +16,7 @@ from prometheus_client import (
 
 from .config import get_settings
 from .logging import configure_logging
+from .jobs.sweeper import sweep_once
 from .jobs.worker import JobWorker
 from .observability.tracing import configure_tracing
 from .services.media_storage_cleanup import run_storage_cleanup_worker
@@ -88,6 +89,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             job_worker = JobWorker(
                 concurrency=settings.jobs_worker_concurrency,
                 grace_seconds=settings.jobs_shutdown_grace_seconds,
+                sweep=sweep_once,
             )
             await job_worker.start()
         yield

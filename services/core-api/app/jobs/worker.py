@@ -80,9 +80,9 @@ ERROR_KIND_AI_PROVIDER = "ai_provider"
 # Not an ``Outcome``: the run ended because another worker holds the job now.
 LEASE_LOST = "lease_lost"
 
-# The sweeper (task 5.1) is a coroutine function the worker calls every
-# ``sweep_interval_seconds``.
-Sweep = Callable[[], Awaitable[None]]
+# The sweeper (``app.jobs.sweeper.sweep_once``) is a coroutine function the
+# worker calls every ``sweep_interval_seconds``; its result is ignored.
+Sweep = Callable[[], Awaitable[object]]
 
 
 def make_worker_id() -> str:
@@ -102,7 +102,7 @@ class _Active:
 
 
 class JobWorker:
-    """Runs claim loops (and, from task 5.1, the sweeper) in this process."""
+    """Runs claim loops (and the sweeper, when one is set) in this process."""
 
     def __init__(
         self,
@@ -123,8 +123,8 @@ class JobWorker:
         self.idle_sleep_seconds = idle_sleep_seconds
         self.heartbeat_seconds = heartbeat_seconds
         self.worker_id = worker_id or make_worker_id()
-        # SWEEPER HOOK (task 5.1): ``app/jobs/sweeper.py`` supplies this
-        # callable; ``start()`` then runs it every ``sweep_interval_seconds``.
+        # ``app.jobs.sweeper.sweep_once`` in the app; ``start()`` runs it
+        # every ``sweep_interval_seconds``.
         self.sweep = sweep
         self.sweep_interval_seconds = sweep_interval_seconds
         self._session_factory = session_factory
