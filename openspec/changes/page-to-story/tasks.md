@@ -155,7 +155,7 @@ Depends on: 5, 6, 7.
   - a non-retryable error → `failed`
 
   Run `just validate-backend`
-- [ ] 8.4 [opus] Add the visibility guarantees as tests:
+- [x] 8.4 [opus] Add the visibility guarantees as tests:
   - another member's snapshot ETag is unchanged across a capture's whole life (304)
   - the captured draft and its pages are absent from another member's story list and snapshot until published
   - `ingestion.py`, retrieval, graph context and AI context modules never query `derived_texts` (a test that scans their compiled SQL and imports)
