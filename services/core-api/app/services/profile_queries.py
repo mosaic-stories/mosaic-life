@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -26,6 +26,7 @@ from ..schemas.profile import (
 from .connection import is_connected as check_connected
 from .legacy import get_profile_image_url, get_story_counts, viewable_legacy_ids
 from .story import create_content_preview
+from .subject_discovery import legacy_known_to
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,9 @@ async def get_profile_by_username(
         else None
     )
     stories = (
-        await _list_profile_stories(db, user.id, include_non_public=is_self)
+        await _list_profile_stories(
+            db, user.id, viewer_user_id, include_non_public=is_self
+        )
         if visibility_context.show_stories
         else None
     )
@@ -191,11 +194,17 @@ async def _list_profile_legacies(
 async def _list_profile_stories(
     db: AsyncSession,
     profile_user_id: UUID,
+    viewer_user_id: UUID | None,
     *,
     include_non_public: bool,
 ) -> list[ProfileStoryCard]:
+    # The first legacy's name only when the viewer may know that legacy
+    # (``legacy_known_to``), so a public story never names a private legacy.
     stmt = (
-        select(Story, Legacy.name)
+        select(
+            Story,
+            case((legacy_known_to(viewer_user_id), Legacy.name), else_=None),
+        )
         .join(
             StoryLegacy,
             (StoryLegacy.story_id == Story.id) & (StoryLegacy.position == 0),

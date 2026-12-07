@@ -19,6 +19,7 @@ from ..models.story import Story
 from ..models.user import User
 from .legacy import viewable_legacy_ids
 from .media_access import can_read_media
+from .subject_discovery import legacy_known_to
 from .teller import teller_views
 
 logger = logging.getLogger(__name__)
@@ -646,20 +647,28 @@ async def enrich_entities(
         story_rows = await db.execute(select(Story).where(Story.id.in_(story_ids)))
         stories = list(story_rows.scalars().all())
 
-        # Get primary legacy associations for these stories
+        # Each story's legacy as the viewer may know it (``legacy_known_to``):
+        # the primary when known, else the first known by position. A story
+        # whose legacies are all hidden from the viewer carries none, so the
+        # feed never names a private legacy the viewer is not a member of.
         if stories:
             sl_rows = await db.execute(
-                select(StoryLegacy, Legacy.id, Legacy.name)
+                select(StoryLegacy.story_id, Legacy.id, Legacy.name)
                 .join(Legacy, StoryLegacy.legacy_id == Legacy.id)
                 .where(
                     StoryLegacy.story_id.in_([s.id for s in stories]),
-                    StoryLegacy.role == "primary",
+                    legacy_known_to(viewer_id),
+                )
+                .order_by(
+                    StoryLegacy.story_id,
+                    (StoryLegacy.role == "primary").desc(),
+                    StoryLegacy.position,
                 )
             )
             # Build story_id -> (legacy_id, legacy_name) map
             story_legacy_map: dict[UUID, tuple[str, str]] = {}
-            for sl, leg_id, leg_name in sl_rows.all():
-                story_legacy_map[sl.story_id] = (str(leg_id), leg_name)
+            for sl_story_id, leg_id, leg_name in sl_rows.all():
+                story_legacy_map.setdefault(sl_story_id, (str(leg_id), leg_name))
 
             # Get author names
             author_ids = list({s.author_id for s in stories})

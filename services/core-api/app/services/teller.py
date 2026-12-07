@@ -826,12 +826,40 @@ NAMED_NOTICE_MESSAGE = (
 _UNKNOWN_AUTHOR = "Someone"
 
 
-async def _story_links(db: AsyncSession, story_ids: Sequence[UUID]) -> dict[UUID, str]:
-    """Each story's page, under its primary legacy (else its first). One query."""
+async def _story_links(
+    db: AsyncSession, pairs: Sequence[tuple[UUID, UUID]]
+) -> dict[tuple[UUID, UUID], str]:
+    """Each (story, recipient)'s link to the story's page. One query.
+
+    Under the first of the story's legacies the recipient may know (public, or
+    one they are an active member of, as ``legacy_known_to``), the primary
+    first, so the link never carries a private legacy the recipient is not a
+    member of. A story none of whose legacies they know (a public story kept
+    in private legacies) falls back to its primary legacy, since the story
+    page is only reachable under a legacy.
+    """
+    story_ids = list({story_id for story_id, _ in pairs})
+    member_ids = list({member_id for _, member_id in pairs})
+    if not story_ids:
+        return {}
     rows = (
         await db.execute(
-            select(StoryLegacy.story_id, StoryLegacy.legacy_id)
-            .where(StoryLegacy.story_id.in_(list(story_ids)))
+            select(
+                StoryLegacy.story_id,
+                StoryLegacy.legacy_id,
+                Legacy.visibility,
+                LegacyMember.user_id,
+            )
+            .join(Legacy, Legacy.id == StoryLegacy.legacy_id)
+            .outerjoin(
+                LegacyMember,
+                and_(
+                    LegacyMember.legacy_id == StoryLegacy.legacy_id,
+                    LegacyMember.user_id.in_(member_ids),
+                    LegacyMember.role.in_(ACTIVE_ROLES),
+                ),
+            )
+            .where(StoryLegacy.story_id.in_(story_ids))
             .order_by(
                 StoryLegacy.story_id,
                 (StoryLegacy.role == "primary").desc(),
@@ -839,9 +867,32 @@ async def _story_links(db: AsyncSession, story_ids: Sequence[UUID]) -> dict[UUID
             )
         )
     ).all()
-    links: dict[UUID, str] = {}
-    for story_id, legacy_id in rows:
-        links.setdefault(story_id, f"/legacy/{legacy_id}/story/{story_id}")
+    ordered: dict[UUID, list[UUID]] = {}
+    public: set[UUID] = set()
+    memberships: set[tuple[UUID, UUID]] = set()
+    for story_id, legacy_id, visibility, member_id in rows:
+        legacies = ordered.setdefault(story_id, [])
+        if legacy_id not in legacies:
+            legacies.append(legacy_id)
+        if visibility == "public":
+            public.add(legacy_id)
+        if member_id is not None:
+            memberships.add((legacy_id, member_id))
+
+    links: dict[tuple[UUID, UUID], str] = {}
+    for story_id, member_id in pairs:
+        candidates = ordered.get(story_id)
+        if not candidates:
+            continue
+        legacy_id = next(
+            (
+                lid
+                for lid in candidates
+                if lid in public or (lid, member_id) in memberships
+            ),
+            candidates[0],
+        )
+        links[(story_id, member_id)] = f"/legacy/{legacy_id}/story/{story_id}"
     return links
 
 
@@ -913,7 +964,9 @@ async def notify_named_tellers(
         if not readable:
             return 0
 
-        links = await _story_links(db, [story.id for story, _ in readable])
+        links = await _story_links(
+            db, [(story.id, member_id) for story, member_id in readable]
+        )
         author_names = {
             row.id: row.name or row.username
             for row in (
@@ -938,7 +991,7 @@ async def notify_named_tellers(
                                 author=author_names.get(story.author_id)
                                 or _UNKNOWN_AUTHOR
                             ),
-                            link=links.get(story.id),
+                            link=links.get((story.id, member_id)),
                             actor_id=story.author_id,
                             resource_type="story",
                             resource_id=story.id,

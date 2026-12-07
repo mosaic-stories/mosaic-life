@@ -67,6 +67,12 @@ export default function StoriesTabContent({
 
   const { data: recentlyViewedData } = useRecentlyViewed('story', 6);
 
+  // A story lists only the legacies the viewer may know, so it can list none
+  // (an author who left its only legacy); the story page needs one.
+  const openStory = (storyId: string, legacyId: string | undefined) => {
+    if (legacyId) navigate(`/legacy/${legacyId}/story/${storyId}`);
+  };
+
   const recentStoryLegacyMap = new Map<string, string>(
     (recentlyViewedData?.items ?? [])
       .filter((item) => item.entity?.legacy_id)
@@ -163,9 +169,7 @@ export default function StoriesTabContent({
               <StoryCard
                 key={story.id}
                 story={story}
-                onClick={() =>
-                  navigate(`/legacy/${story.legacies[0]?.legacy_id}/story/${story.id}`)
-                }
+                onClick={() => openStory(story.id, story.legacies[0]?.legacy_id)}
                 isFavorited={favoriteData?.favorites[story.id] ?? false}
               />
             ))}
@@ -176,9 +180,7 @@ export default function StoriesTabContent({
               <StoryCardList
                 key={story.id}
                 story={story}
-                onClick={() =>
-                  navigate(`/legacy/${story.legacies[0]?.legacy_id}/story/${story.id}`)
-                }
+                onClick={() => openStory(story.id, story.legacies[0]?.legacy_id)}
                 isFavorited={favoriteData?.favorites[story.id] ?? false}
               />
             ))}
