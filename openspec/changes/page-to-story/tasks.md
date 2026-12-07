@@ -186,15 +186,15 @@ Depends on: 8.
 ## 10. Web: capture flow (PR 10)
 Depends on: 9. Parallel with: 11, 13.
 
-- [ ] 10.1 [sonnet] Create `apps/web/src/features/capture/` with hooks over the SDK: `useCreateCapture`, `useCapture(legacyId, id)` (3 s `refetchInterval` while visible and not `ready`), `useOpenCaptures(legacyId)`, `useDraftCapture` and `useRetryCapture`, with a `captureKeys` factory. Verify with hook tests using the SDK test helpers
-- [ ] 10.2 [sonnet] Add the capture page at `/legacy/:legacyId/capture/page` (design D10):
+- [x] 10.1 [sonnet] Create `apps/web/src/features/capture/` with hooks over the SDK: `useCreateCapture`, `useCapture(legacyId, id)` (3 s `refetchInterval` while visible and not `ready`), `useOpenCaptures(legacyId)`, `useDraftCapture` and `useRetryCapture`, with a `captureKeys` factory. Verify with hook tests using the SDK test helpers
+- [x] 10.2 [sonnet] Add the capture page at `/legacy/:legacyId/capture/page` (design D10):
   - a picker with `multiple`, plus a separate "Take a photo" input with `capture="environment"`
   - thumbnails with up and down reorder
   - uploads privately one by one through A's SDK upload calls, with an "n of m uploaded" line
   - "Read these pages" calls `createCapture` and goes to the progress page
 
   Nothing is uploaded before "Read these pages". Verify with component tests for ordering, the upload sequence and no request before the button
-- [ ] 10.3 [sonnet] Add the progress page at `/legacy/:legacyId/capture/:captureId`, with copy per state, "Write it myself" on `waiting` and `failed`, and "Try again" on `failed`, replacing the route with the draft's edit page on `ready`. Add the quiet legacy-page line from `useOpenCaptures` above the Stories section. Turn "Add Story" in `ProfileHeader.tsx` into a two-item menu (advocate and above only). Verify with component tests for each state and control, the line's presence and absence, and the menu for advocate and admirer. Then run `just validate-frontend`
+- [x] 10.3 [sonnet] Add the progress page at `/legacy/:legacyId/capture/:captureId`, with copy per state, "Write it myself" on `waiting` and `failed`, and "Try again" on `failed`, replacing the route with the draft's edit page on `ready`. Add the quiet legacy-page line from `useOpenCaptures` above the Stories section. Turn "Add Story" in `ProfileHeader.tsx` into a two-item menu (advocate and above only). Verify with component tests for each state and control, the line's presence and absence, and the menu for advocate and admirer. Then run `just validate-frontend`
 - [ ] 10.4 [owner] Review the capture copy (picker, progress, waiting, failed, try again, legacy page line) against the product's warm register before merge
 
 ## 11. Web: sources panel and derived text (PR 11)

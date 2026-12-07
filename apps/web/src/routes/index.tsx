@@ -23,6 +23,8 @@ const LegacyCreation = lazy(() => import('@/features/legacy/components/LegacyCre
 const LegacyEdit = lazy(() => import('@/features/legacy/components/LegacyEdit'));
 const InviteAcceptPage = lazy(() => import('@/features/members/components/InviteAcceptPage'));
 const NotificationHistory = lazy(() => import('@/features/notifications/components/NotificationHistory'));
+const CapturePage = lazy(() => import('@/features/capture/components/CapturePage'));
+const CaptureProgressPage = lazy(() => import('@/features/capture/components/CaptureProgressPage'));
 const StoryEvolution = lazy(() => import('@/features/evolve-workspace/EvolveWorkspace'));
 const TermsOfService = lazy(() => import('@/pages/TermsOfService'));
 const PrivacyPolicy = lazy(() => import('@/pages/PrivacyPolicy'));
@@ -75,6 +77,15 @@ function WithLegacyId({ Component }: { Component: React.ComponentType<{ legacyId
 function WithStoryProps({ Component }: { Component: React.ComponentType<{ legacyId: string; storyId?: string }> }) {
   const { legacyId, storyId } = useParams<{ legacyId: string; storyId?: string }>();
   return <Component legacyId={legacyId || ''} storyId={storyId} />;
+}
+
+function WithCaptureId({
+  Component,
+}: {
+  Component: React.ComponentType<{ legacyId: string; captureId: string }>;
+}) {
+  const { legacyId, captureId } = useParams<{ legacyId: string; captureId: string }>();
+  return <Component legacyId={legacyId || ''} captureId={captureId || ''} />;
 }
 
 export const routes: RouteObject[] = [
@@ -199,6 +210,22 @@ export const routes: RouteObject[] = [
         element: (
           <ProtectedRoute>
             <LazyPage><WithStoryProps Component={StoryEvolution} /></LazyPage>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'legacy/:legacyId/capture/page',
+        element: (
+          <ProtectedRoute>
+            <LazyPage><WithLegacyId Component={CapturePage} /></LazyPage>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'legacy/:legacyId/capture/:captureId',
+        element: (
+          <ProtectedRoute>
+            <LazyPage><WithCaptureId Component={CaptureProgressPage} /></LazyPage>
           </ProtectedRoute>
         ),
       },
