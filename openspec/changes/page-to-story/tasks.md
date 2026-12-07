@@ -25,12 +25,12 @@ Depends on: approval of this change. Parallel with: 1, 6.
 ## 3. Claim and outcomes (PR 3)
 Depends on: 2. Parallel with: 1, 6.
 
-- [ ] 3.1 [opus] Add `app/jobs/claim.py`: `claim_next(worker_id)` in its own committed transaction. It takes the jobs-claim advisory lock, finds the kinds at their `max_concurrent`, and runs the claim ordered by `priority, run_after, created_at` with `FOR UPDATE SKIP LOCKED` (design D1). Verify against the test PostgreSQL that:
+- [x] 3.1 [opus] Add `app/jobs/claim.py`: `claim_next(worker_id)` in its own committed transaction. It takes the jobs-claim advisory lock, finds the kinds at their `max_concurrent`, and runs the claim ordered by `priority, run_after, created_at` with `FOR UPDATE SKIP LOCKED` (design D1). Verify against the test PostgreSQL that:
   - two concurrent claims never return the same job
   - a lower `priority` value is claimed first, then the earlier `run_after`, then the earlier `created_at`
   - with `max_concurrent=2` and two of a kind running, a third is skipped while another kind is claimed
   - fifty priority-60 jobs and one priority-10 job queued later → the priority-10 job is claimed next
-- [ ] 3.2 [opus] Add `app/jobs/outcomes.py` and `JobContext`:
+- [x] 3.2 [opus] Add `app/jobs/outcomes.py` and `JobContext`:
   - `heartbeat()`, which fails if the lease was taken
   - `succeed`
   - `retry`, with backoff 30 s × 2^(n−1), capped at 30 min, ±20% jitter

@@ -7,12 +7,9 @@ import pytest
 from PIL import Image
 
 from app.config.settings import get_settings
+from app.jobs.outcomes import PermanentJobError
 from app.services.capture import images
-from app.services.capture.images import (
-    MAX_PREPARED_BYTES,
-    PermanentJobError,
-    prepare_page_image,
-)
+from app.services.capture.images import MAX_PREPARED_BYTES, prepare_page_image
 
 
 def _encode(image: Image.Image, fmt: str, **kwargs: object) -> bytes:

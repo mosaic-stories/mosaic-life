@@ -11,6 +11,7 @@ import warnings
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from ...config.settings import get_settings
+from ...jobs.outcomes import PermanentJobError
 
 logger = logging.getLogger(__name__)
 
@@ -26,12 +27,6 @@ _JPEG_QUALITIES = (85, 70)
 # until it fits (or MAX_SHRINK_ROUNDS is reached).
 _SHRINK_FACTOR = 0.75
 _MAX_SHRINK_ROUNDS = 4
-
-
-# TODO(page-to-story 3.2): import from app.jobs.outcomes once it exists, and
-# delete this local class.
-class PermanentJobError(Exception):
-    """The job can never succeed; retrying will not help."""
 
 
 def _flatten_to_rgb(image: Image.Image) -> Image.Image:
