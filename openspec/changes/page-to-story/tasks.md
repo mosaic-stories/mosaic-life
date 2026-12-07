@@ -91,14 +91,14 @@ Depends on: 4. Parallel with: 1, 6.
 ## 6. Model call with images, storage reads, image preparation (PR 6)
 Depends on: approval of this change. Parallel with: 1 to 5.
 
-- [ ] 6.1 [sonnet] Add Pillow to `services/core-api/pyproject.toml` with `uv add pillow`. Confirm that `docker compose -f infra/compose/docker-compose.yml build core-api` succeeds on the Python 3.15 slim image (wheel or builder-stage build). Record which one in the PR
-- [ ] 6.2 [sonnet] In `adapters/ai.py`:
+- [x] 6.1 [sonnet] Add Pillow to `services/core-api/pyproject.toml` with `uv add pillow`. Confirm that `docker compose -f infra/compose/docker-compose.yml build core-api` succeeds on the Python 3.15 slim image (wheel or builder-stage build). Record which one in the PR
+- [x] 6.2 [sonnet] In `adapters/ai.py`:
   - add `TextPart`, `ImagePart`, `GenerateMessage`, `Usage` and `GenerateResult`
   - add `generate(messages, system_prompt, model_id, max_tokens=1024) -> GenerateResult` and `supports_images: bool` to `LLMProvider`
 
   Implement them in `BedrockAdapter` (non-streaming `converse`, image content blocks, resolved alias, usage in and out, `ai.generate` span, retryable mapping as in streaming). Verify with stubbed-client tests for text only, text plus two images, usage mapping and throttling → retryable
-- [ ] 6.3 [sonnet] Implement `generate` in `adapters/litellm.py` and `adapters/openai.py` (`image_url` data URLs, `usage` from the response) with the same tests. Then add `read_bytes(path, max_bytes)` to `StorageAdapter`, with local and S3 implementations that refuse objects over `max_bytes`, plus tests. Run `just validate-backend`
-- [ ] 6.4 [sonnet] Add `app/services/capture/images.py` with `prepare_page_image(data) -> (bytes, "image/jpeg")` (design D4: EXIF orientation, RGB, long edge ≤ `PAGE_READING_MAX_EDGE_PX`, quality 85 stepping to 70 above 3.75 MB, a decompression bomb raises `PermanentJobError`). Verify with fixture images: rotated, large, PNG with alpha, oversized pixel count. Run `just validate-backend`
+- [x] 6.3 [sonnet] Implement `generate` in `adapters/litellm.py` and `adapters/openai.py` (`image_url` data URLs, `usage` from the response) with the same tests. Then add `read_bytes(path, max_bytes)` to `StorageAdapter`, with local and S3 implementations that refuse objects over `max_bytes`, plus tests. Run `just validate-backend`
+- [x] 6.4 [sonnet] Add `app/services/capture/images.py` with `prepare_page_image(data) -> (bytes, "image/jpeg")` (design D4: EXIF orientation, RGB, long edge ≤ `PAGE_READING_MAX_EDGE_PX`, quality 85 stepping to 70 above 3.75 MB, a decompression bomb raises `PermanentJobError`). Verify with fixture images: rotated, large, PNG with alpha, oversized pixel count. Run `just validate-backend`
 
 ## 7. Capture, derived text and usage tables (PR 7)
 Depends on: 2; `story-attachments` merged. Parallel with: 3 to 6.

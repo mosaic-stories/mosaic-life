@@ -165,6 +165,9 @@ class Settings(BaseModel):
         os.getenv("CHANGE_SUMMARY_TIMEOUT_SECONDS", "10")
     )
 
+    # Page reading (page-to-story): longest image edge sent to the model.
+    page_reading_max_edge_px: int = int(os.getenv("PAGE_READING_MAX_EDGE_PX", "1568"))
+
     # Internal API token for CronJob endpoints (cleanup, etc.)
     internal_api_token: str | None = os.getenv("INTERNAL_API_TOKEN")
 

@@ -317,3 +317,180 @@ class TestGetLiteLLMAdapter:
             api_key="sk-test",
         )
         assert adapter1 is not adapter2
+
+
+class TestLiteLLMGenerate:
+    """Tests for the non-streaming, image-capable ``generate`` call."""
+
+    def _make_adapter(self):
+        from app.adapters.litellm import LiteLLMAdapter
+
+        return LiteLLMAdapter(base_url="http://litellm:4000", api_key="sk-test-key")
+
+    @staticmethod
+    def _stub(adapter, response: Mock):
+        client = AsyncMock()
+        client.post = AsyncMock(return_value=response)
+        client_cm = AsyncMock()
+        client_cm.__aenter__ = AsyncMock(return_value=client)
+        client_cm.__aexit__ = AsyncMock(return_value=None)
+        return client, patch.object(adapter, "_client", return_value=client_cm)
+
+    @staticmethod
+    def _ok(text: str = "Dear Anna") -> Mock:
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 7},
+        }
+        return response
+
+    def test_supports_images(self) -> None:
+        assert self._make_adapter().supports_images is True
+
+    @pytest.mark.asyncio
+    async def test_generate_text_only(self) -> None:
+        from app.adapters.ai import GenerateMessage, TextPart
+
+        adapter = self._make_adapter()
+        client, ctx = self._stub(adapter, self._ok("Hello there"))
+
+        with ctx:
+            result = await adapter.generate(
+                [GenerateMessage("user", [TextPart("Hi")])],
+                "Be brief.",
+                "claude-sonnet-5-5",
+                max_tokens=256,
+            )
+
+        assert result.text == "Hello there"
+        assert result.provider == "litellm"
+        assert result.model == "claude-sonnet-5-5"
+        path = client.post.call_args.args[0]
+        payload = client.post.call_args.kwargs["json"]
+        assert path == "/v1/chat/completions"
+        assert "stream" not in payload
+        assert payload["max_tokens"] == 256
+        assert payload["messages"] == [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "Hi"},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_generate_text_and_two_images_use_data_urls(self) -> None:
+        import base64
+
+        from app.adapters.ai import GenerateMessage, ImagePart, TextPart
+
+        adapter = self._make_adapter()
+        client, ctx = self._stub(adapter, self._ok())
+        one, two = b"\xff\xd8one", b"\x89PNGtwo"
+
+        with ctx:
+            await adapter.generate(
+                [
+                    GenerateMessage(
+                        "user",
+                        [
+                            TextPart("Transcribe."),
+                            ImagePart(one, "image/jpeg"),
+                            ImagePart(two, "image/png"),
+                        ],
+                    )
+                ],
+                "sys",
+                "claude-sonnet-5-5",
+            )
+
+        content = client.post.call_args.kwargs["json"]["messages"][1]["content"]
+        assert content == [
+            {"type": "text", "text": "Transcribe."},
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": "data:image/jpeg;base64," + base64.b64encode(one).decode()
+                },
+            },
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": "data:image/png;base64," + base64.b64encode(two).decode()
+                },
+            },
+        ]
+
+    @pytest.mark.asyncio
+    async def test_generate_maps_usage(self) -> None:
+        from app.adapters.ai import GenerateMessage, TextPart
+
+        adapter = self._make_adapter()
+        _, ctx = self._stub(adapter, self._ok())
+
+        with ctx:
+            result = await adapter.generate(
+                [GenerateMessage("user", [TextPart("Hi")])], "sys", "m"
+            )
+
+        assert result.usage.input_tokens == 120
+        assert result.usage.output_tokens == 7
+        assert result.stop_reason == "stop"
+
+    @pytest.mark.asyncio
+    async def test_generate_missing_usage_is_none(self) -> None:
+        from app.adapters.ai import GenerateMessage, TextPart
+
+        adapter = self._make_adapter()
+        response = Mock(status_code=200)
+        response.json.return_value = {"choices": [{"message": {"content": "x"}}]}
+        _, ctx = self._stub(adapter, response)
+
+        with ctx:
+            result = await adapter.generate(
+                [GenerateMessage("user", [TextPart("Hi")])], "sys", "m"
+            )
+
+        assert result.usage.input_tokens is None
+        assert result.usage.output_tokens is None
+
+    @pytest.mark.asyncio
+    async def test_generate_rate_limit_is_retryable(self) -> None:
+        from app.adapters.ai import GenerateMessage, TextPart
+
+        adapter = self._make_adapter()
+        response = Mock(status_code=429, text="Rate limited")
+        response.json.return_value = {"error": {"message": "Rate limited"}}
+        response.aread = AsyncMock()
+        _, ctx = self._stub(adapter, response)
+
+        with ctx:
+            with pytest.raises(AIProviderError) as exc:
+                await adapter.generate(
+                    [GenerateMessage("user", [TextPart("Hi")])], "sys", "m"
+                )
+
+        assert exc.value.code == "rate_limit"
+        assert exc.value.retryable is True
+        assert exc.value.provider == "litellm"
+        assert exc.value.operation == "generate"
+
+    @pytest.mark.asyncio
+    async def test_generate_connection_error_is_retryable(self) -> None:
+        import httpx
+
+        from app.adapters.ai import GenerateMessage, TextPart
+
+        adapter = self._make_adapter()
+        client = AsyncMock()
+        client.post = AsyncMock(side_effect=httpx.ConnectError("down"))
+        client_cm = AsyncMock()
+        client_cm.__aenter__ = AsyncMock(return_value=client)
+        client_cm.__aexit__ = AsyncMock(return_value=None)
+
+        with patch.object(adapter, "_client", return_value=client_cm):
+            with pytest.raises(AIProviderError) as exc:
+                await adapter.generate(
+                    [GenerateMessage("user", [TextPart("Hi")])], "sys", "m"
+                )
+
+        assert exc.value.retryable is True
+        assert exc.value.code == "provider_unavailable"

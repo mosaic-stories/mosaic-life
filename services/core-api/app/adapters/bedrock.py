@@ -14,7 +14,14 @@ import yaml
 from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 from opentelemetry import trace
 
-from .ai import AIProviderError
+from .ai import (
+    AIProviderError,
+    GenerateMessage,
+    GenerateResult,
+    ImagePart,
+    TextPart,
+    Usage,
+)
 from .telemetry import (
     AI_ERROR_TYPE,
     AI_LATENCY_MS,
@@ -92,6 +99,15 @@ def _map_bedrock_error(error_code: str) -> tuple[str, bool]:
     return "unknown", False
 
 
+# Converse image block formats, keyed by media type.
+_CONVERSE_IMAGE_FORMATS = {
+    "image/jpeg": "jpeg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+}
+
+
 def _extract_triggered_filters(guardrail_trace: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract list of triggered filters from guardrail trace data.
 
@@ -133,6 +149,8 @@ class BedrockError(AIProviderError):
 
 class BedrockAdapter:
     """Async adapter for AWS Bedrock streaming API."""
+
+    supports_images = True
 
     def __init__(self, region: str = "us-east-1"):
         """Initialize the Bedrock adapter.
@@ -420,6 +438,171 @@ class BedrockAdapter:
                     provider="bedrock",
                     model=model_id,
                     operation="stream_generate",
+                    persona_id="",
+                ).observe(elapsed)
+
+    def _format_generate_messages(
+        self, messages: list[GenerateMessage]
+    ) -> list[dict[str, Any]]:
+        """Format multi-part messages (text and images) for the Converse API."""
+        formatted: list[dict[str, Any]] = []
+        for msg in messages:
+            blocks: list[dict[str, Any]] = []
+            for part in msg.content:
+                if isinstance(part, TextPart):
+                    blocks.append({"text": part.text})
+                elif isinstance(part, ImagePart):
+                    image_format = _CONVERSE_IMAGE_FORMATS.get(part.media_type)
+                    if image_format is None:
+                        raise BedrockError(
+                            "Unsupported image type.",
+                            retryable=False,
+                            code="invalid_request",
+                            provider="bedrock",
+                            operation="generate",
+                        )
+                    blocks.append(
+                        {
+                            "image": {
+                                "format": image_format,
+                                "source": {"bytes": part.data},
+                            }
+                        }
+                    )
+            formatted.append({"role": msg.role, "content": blocks})
+        return formatted
+
+    async def generate(
+        self,
+        messages: list[GenerateMessage],
+        system_prompt: str,
+        model_id: str,
+        max_tokens: int = 1024,
+    ) -> GenerateResult:
+        """Generate a complete response with the non-streaming Converse API.
+
+        Messages may mix text and image parts. No guardrail is applied.
+
+        Args:
+            messages: Turns made of text and image parts.
+            system_prompt: System prompt for the model.
+            model_id: Model alias from the Bedrock catalog, a raw Bedrock
+                model ID/ARN, or empty for the configured default chat model.
+            max_tokens: Maximum tokens to generate.
+
+        Returns:
+            The text, the usage the provider reported and the resolved model id.
+
+        Raises:
+            BedrockError: On API errors; ``retryable`` is set as for streaming.
+        """
+        started = time.perf_counter()
+        model_alias, model_id = resolve_model_id(model_id)
+        with tracer.start_as_current_span("ai.generate") as span:
+            span.set_attribute(AI_PROVIDER, "bedrock")
+            span.set_attribute(AI_OPERATION, "generate")
+            span.set_attribute(AI_MODEL_ALIAS, model_alias)
+            span.set_attribute(AI_MODEL_ID, model_id)
+            span.set_attribute(AI_MODEL, model_id)
+            span.set_attribute("message_count", len(messages))
+
+            try:
+                formatted_messages = self._format_generate_messages(messages)
+                async with self._get_client() as client:
+                    response = await client.converse(
+                        modelId=model_id,
+                        messages=formatted_messages,
+                        system=[{"text": system_prompt}],
+                        inferenceConfig={"maxTokens": max_tokens},
+                    )
+
+                content = (
+                    response.get("output", {}).get("message", {}).get("content", [])
+                )
+                text = "".join(
+                    block["text"]
+                    for block in content
+                    if isinstance(block.get("text"), str)
+                )
+                raw_usage = response.get("usage") or {}
+                usage = Usage(
+                    input_tokens=raw_usage.get("inputTokens"),
+                    output_tokens=raw_usage.get("outputTokens"),
+                )
+                stop_reason = response.get("stopReason")
+
+                span.set_attribute("input_tokens", usage.input_tokens or 0)
+                span.set_attribute("output_tokens", usage.output_tokens or 0)
+                span.set_attribute("stop_reason", stop_reason or "unknown")
+                for direction, count in (
+                    ("input", usage.input_tokens),
+                    ("output", usage.output_tokens),
+                ):
+                    if count:
+                        AI_TOKENS.labels(
+                            provider="bedrock", model=model_id, direction=direction
+                        ).inc(count)
+
+                return GenerateResult(
+                    text=text,
+                    usage=usage,
+                    provider="bedrock",
+                    model=model_id,
+                    stop_reason=stop_reason,
+                )
+
+            except BedrockError as e:
+                span.set_attribute(AI_ERROR_TYPE, e.code)
+                span.set_attribute(AI_RETRYABLE, e.retryable)
+                raise
+
+            except ClientError as e:
+                error_code = e.response.get("Error", {}).get("Code", "")
+                mapped_error, retryable = _map_bedrock_error(error_code)
+                span.set_attribute("error", True)
+                span.set_attribute(AI_ERROR_TYPE, mapped_error)
+                span.set_attribute(AI_RETRYABLE, retryable)
+                logger.warning(
+                    "bedrock.generate_error",
+                    extra={"model_id": model_id, "code": error_code},
+                )
+                if error_code == "ThrottlingException":
+                    message = "Rate limit exceeded. Please try again."
+                elif error_code == "ModelTimeoutException":
+                    message = "Request timed out. Please try again."
+                else:
+                    message = "An error occurred while generating response."
+                raise BedrockError(
+                    message,
+                    retryable=retryable,
+                    code=mapped_error,
+                    provider="bedrock",
+                    operation="generate",
+                ) from e
+
+            except Exception as e:
+                span.set_attribute("error", True)
+                span.record_exception(e)
+                span.set_attribute(AI_ERROR_TYPE, "unknown")
+                span.set_attribute(AI_RETRYABLE, False)
+                logger.error(
+                    "bedrock.error",
+                    extra={"error": str(e), "model_id": model_id},
+                )
+                raise BedrockError(
+                    "An error occurred while generating response.",
+                    retryable=False,
+                    code="unknown",
+                    provider="bedrock",
+                    operation="generate",
+                ) from e
+            finally:
+                elapsed = time.perf_counter() - started
+                span.set_attribute(AI_LATENCY_MS, int(elapsed * 1000))
+                AI_REQUEST_DURATION.labels(
+                    provider="bedrock",
+                    model=model_id,
+                    operation="generate",
                     persona_id="",
                 ).observe(elapsed)
 

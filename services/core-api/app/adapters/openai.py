@@ -10,10 +10,17 @@ from typing import Any
 import httpx
 from opentelemetry import trace
 
-from .ai import AIProviderError
+from .ai import (
+    AIProviderError,
+    GenerateMessage,
+    GenerateResult,
+    parse_openai_chat_result,
+    to_openai_chat_messages,
+)
 from ..observability.metrics import (
     AI_EMBEDDING_DURATION,
     AI_REQUEST_DURATION,
+    AI_TOKENS,
 )
 from .telemetry import (
     AI_ERROR_TYPE,
@@ -51,6 +58,8 @@ def _is_bedrock_model_id(model_id: str) -> bool:
 
 class OpenAIProvider:
     """Direct OpenAI provider implementation for LLM and embeddings."""
+
+    supports_images = True
 
     def __init__(
         self,
@@ -219,6 +228,95 @@ class OpenAIProvider:
                     provider="openai",
                     model=resolved_model,
                     operation="stream_generate",
+                    persona_id="",
+                ).observe(elapsed)
+
+    async def generate(
+        self,
+        messages: list[GenerateMessage],
+        system_prompt: str,
+        model_id: str,
+        max_tokens: int = 1024,
+    ) -> GenerateResult:
+        """Generate a complete response (non-streaming), with optional images."""
+        resolved_model = self._resolve_chat_model(model_id)
+        started = time.perf_counter()
+
+        with tracer.start_as_current_span("ai.generate") as span:
+            span.set_attribute(AI_PROVIDER, "openai")
+            span.set_attribute(AI_OPERATION, "generate")
+            span.set_attribute(AI_MODEL, resolved_model)
+            span.set_attribute("message_count", len(messages))
+
+            payload: dict[str, Any] = {
+                "model": resolved_model,
+                "messages": to_openai_chat_messages(system_prompt, messages),
+                "max_tokens": max_tokens,
+            }
+
+            try:
+                async with self._client() as client:
+                    response = await client.post("/chat/completions", json=payload)
+                    if response.status_code >= 400:
+                        message = await self._read_error_message(response)
+                        code, retryable = _http_status_to_error(response.status_code)
+                        raise AIProviderError(
+                            message=message,
+                            retryable=retryable,
+                            code=code,
+                            provider="openai",
+                            operation="generate",
+                        )
+                    result = parse_openai_chat_result(
+                        response.json(), provider="openai", model=resolved_model
+                    )
+
+                for direction, count in (
+                    ("input", result.usage.input_tokens),
+                    ("output", result.usage.output_tokens),
+                ):
+                    if count:
+                        span.set_attribute(f"{direction}_tokens", count)
+                        AI_TOKENS.labels(
+                            provider="openai", model=resolved_model, direction=direction
+                        ).inc(count)
+                return result
+
+            except AIProviderError as e:
+                span.set_attribute(AI_RETRYABLE, e.retryable)
+                span.set_attribute(AI_ERROR_TYPE, e.code)
+                raise
+            except httpx.HTTPError as e:
+                span.set_attribute("error", True)
+                span.record_exception(e)
+                span.set_attribute(AI_RETRYABLE, True)
+                span.set_attribute(AI_ERROR_TYPE, "provider_unavailable")
+                raise AIProviderError(
+                    message="OpenAI request failed",
+                    retryable=True,
+                    code="provider_unavailable",
+                    provider="openai",
+                    operation="generate",
+                ) from e
+            except Exception as e:
+                span.set_attribute("error", True)
+                span.record_exception(e)
+                span.set_attribute(AI_RETRYABLE, False)
+                span.set_attribute(AI_ERROR_TYPE, "unknown")
+                raise AIProviderError(
+                    message="An error occurred while generating response.",
+                    retryable=False,
+                    code="unknown",
+                    provider="openai",
+                    operation="generate",
+                ) from e
+            finally:
+                elapsed = time.perf_counter() - started
+                span.set_attribute(AI_LATENCY_MS, int(elapsed * 1000))
+                AI_REQUEST_DURATION.labels(
+                    provider="openai",
+                    model=resolved_model,
+                    operation="generate",
                     persona_id="",
                 ).observe(elapsed)
 
