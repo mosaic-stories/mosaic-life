@@ -121,7 +121,7 @@ Depends on: 2; `story-attachments` merged. Parallel with: 3 to 6.
 ## 8. Reading and the draft step (PR 8)
 Depends on: 5, 6, 7.
 
-- [ ] 8.1 [sonnet] Add `app/services/capture/tidy.py` with `tidy_transcription(pages: list[str]) -> str` (design D3) and the strategy types (`TidyResult(text, usage: list[UsageRecord])`, the `TidyStrategy` protocol, `page_tidy` and `empty_tidy`). Verify with unit tests for:
+- [x] 8.1 [sonnet] Add `app/services/capture/tidy.py` with `tidy_transcription(pages: list[str]) -> str` (design D3) and the strategy types (`TidyResult(text, usage: list[UsageRecord])`, the `TidyStrategy` protocol, `page_tidy` and `empty_tidy`). Verify with unit tests for:
   - wrapped lines joined
   - hyphenated line ends rejoined, with real hyphens kept
   - blank-line paragraphs kept
