@@ -129,7 +129,7 @@ Depends on: 5, 6, 7.
   - pages joined by a blank line
   - each markdown control (`#`, `>`, `-`, `*`, links, `![`, `<`, backticks) rendered as plain text
   - no word changed (property test: the multiset of words is unchanged apart from rejoined hyphenations)
-- [ ] 8.2 [opus] Add `app/services/capture/draft.py` `make_draft(db, capture, *, tidy, question_id=None) -> Story` and `app/services/capture/hooks.py` (`capture_on_waiting`, `capture_on_failed`), as in design D7:
+- [x] 8.2 [opus] Add `app/services/capture/draft.py` `make_draft(db, capture, *, tidy, question_id=None) -> Story` and `app/services/capture/hooks.py` (`capture_on_waiting`, `capture_on_failed`), as in design D7:
   - it returns the existing draft if there is one
   - it commits before calling the strategy
   - in one transaction it re-checks contributor access, creates the story (with the question quote when given), attaches the sources in order, applies the teller (D9, a no-op until `story-told-by` ships), writes the strategy's usage, records the question answered when still open, and sets `ready`
