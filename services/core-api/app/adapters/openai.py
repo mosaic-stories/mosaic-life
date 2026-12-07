@@ -17,6 +17,7 @@ from .ai import (
     parse_openai_chat_result,
     to_openai_chat_messages,
 )
+from ..services.ai_usage import report_usage
 from ..observability.metrics import (
     AI_EMBEDDING_DURATION,
     AI_REQUEST_DURATION,
@@ -136,6 +137,7 @@ class OpenAIProvider:
                 "model": resolved_model,
                 "messages": openai_messages,
                 "stream": True,
+                "stream_options": {"include_usage": True},
                 "max_tokens": max_tokens,
             }
 
@@ -168,6 +170,7 @@ class OpenAIProvider:
                                 operation="stream_generate",
                             )
 
+                        reported: dict[str, Any] | None = None
                         async for line in response.aiter_lines():
                             if not line or not line.startswith("data: "):
                                 continue
@@ -181,6 +184,12 @@ class OpenAIProvider:
                             except json.JSONDecodeError:
                                 continue
 
+                            # With include_usage, the last chunk carries usage
+                            # and no choices.
+                            usage = event.get("usage")
+                            if isinstance(usage, dict) and usage:
+                                reported = usage
+
                             choices = event.get("choices", [])
                             if not choices:
                                 continue
@@ -189,6 +198,24 @@ class OpenAIProvider:
                             content = delta.get("content")
                             if isinstance(content, str) and content:
                                 yield content
+
+                        if reported is not None:
+                            input_tokens = reported.get("prompt_tokens")
+                            output_tokens = reported.get("completion_tokens")
+                            report_usage(
+                                "openai", resolved_model, input_tokens, output_tokens
+                            )
+                            for direction, count in (
+                                ("input", input_tokens),
+                                ("output", output_tokens),
+                            ):
+                                if isinstance(count, int) and count:
+                                    span.set_attribute(f"{direction}_tokens", count)
+                                    AI_TOKENS.labels(
+                                        provider="openai",
+                                        model=resolved_model,
+                                        direction=direction,
+                                    ).inc(count)
 
             except AIProviderError as e:
                 span.set_attribute(AI_RETRYABLE, e.retryable)
@@ -360,6 +387,13 @@ class OpenAIProvider:
                     data = response.json()
                     rows = data.get("data", [])
                     embeddings = [row.get("embedding", []) for row in rows]
+                    usage = data.get("usage")
+                    report_usage(
+                        "openai",
+                        resolved_model,
+                        usage.get("prompt_tokens") if isinstance(usage, dict) else None,
+                        None,
+                    )
 
                     return [e for e in embeddings if isinstance(e, list)]
 

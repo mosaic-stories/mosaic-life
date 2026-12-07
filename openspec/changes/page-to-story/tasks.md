@@ -216,7 +216,7 @@ Depends on: 10; `story-told-by` merged. If this change reaches group 10 before `
 ## 13. Usage for existing model calls (PR 13 and PR 14)
 Depends on: 7. Parallel with: 10, 11.
 
-- [ ] 13.1 [opus] PR 13:
+- [x] 13.1 [opus] PR 13:
   - In `app/services/ai_usage.py`, add `usage_scope(user_id, legacy_id, operation)` (a ContextVar) and `report_usage(provider, model, input_tokens, output_tokens)`. Rows are written on scope exit in a fresh short session, best-effort; failures are logged as `ai_usage.write_failed` and counted.
   - Have the Bedrock streaming path report input and output tokens, and LiteLLM/OpenAI request `stream_options.include_usage` and report.
 

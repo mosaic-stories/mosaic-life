@@ -25,6 +25,7 @@ from .telemetry import (
     AI_PROVIDER,
     AI_RETRYABLE,
 )
+from ..services.ai_usage import report_usage
 from ..observability.metrics import (
     AI_EMBEDDING_DURATION,
     AI_REQUEST_DURATION,
@@ -113,6 +114,7 @@ class LiteLLMAdapter:
                 "model": model_id,
                 "messages": openai_messages,
                 "stream": True,
+                "stream_options": {"include_usage": True},
                 "max_tokens": max_tokens,
             }
 
@@ -154,6 +156,7 @@ class LiteLLMAdapter:
                             )
 
                         total_tokens = 0
+                        reported: dict[str, Any] | None = None
                         async for line in response.aiter_lines():
                             if not line or not line.startswith("data: "):
                                 continue
@@ -169,9 +172,10 @@ class LiteLLMAdapter:
 
                             # Extract usage from streaming chunks if present
                             usage = event.get("usage")
-                            if usage:
-                                total_tokens = usage.get(
-                                    "completion_tokens", total_tokens
+                            if isinstance(usage, dict) and usage:
+                                reported = usage
+                                total_tokens = (
+                                    usage.get("completion_tokens") or total_tokens
                                 )
 
                             choices = event.get("choices", [])
@@ -183,6 +187,13 @@ class LiteLLMAdapter:
                             if isinstance(content, str) and content:
                                 yield content
 
+                        if reported is not None:
+                            report_usage(
+                                "litellm",
+                                model_id,
+                                reported.get("prompt_tokens"),
+                                reported.get("completion_tokens"),
+                            )
                         if total_tokens:
                             span.set_attribute("output_tokens", total_tokens)
                             AI_TOKENS.labels(
@@ -357,6 +368,13 @@ class LiteLLMAdapter:
                     data = response.json()
                     rows = data.get("data", [])
                     embeddings = [row.get("embedding", []) for row in rows]
+                    usage = data.get("usage")
+                    report_usage(
+                        "litellm",
+                        model_id,
+                        usage.get("prompt_tokens") if isinstance(usage, dict) else None,
+                        None,
+                    )
 
                     logger.info(
                         "litellm.embed_complete",

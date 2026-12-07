@@ -33,6 +33,7 @@ from .telemetry import (
     AI_RETRYABLE,
 )
 from ..config.settings import get_settings
+from ..services.ai_usage import report_usage
 from ..observability.metrics import (
     AI_EMBEDDING_DURATION,
     AI_GUARDRAIL_TRIGGERS,
@@ -334,8 +335,17 @@ class BedrockAdapter:
                         # Handle metadata with usage stats and guardrail trace
                         elif "metadata" in event:
                             metadata = event["metadata"]
-                            usage = metadata.get("usage", {})
-                            total_tokens = usage.get("outputTokens", 0)
+                            usage = metadata.get("usage") or {}
+                            total_tokens = usage.get("outputTokens") or 0
+                            if usage:
+                                input_tokens = usage.get("inputTokens")
+                                span.set_attribute("input_tokens", input_tokens or 0)
+                                report_usage(
+                                    "bedrock",
+                                    model_id,
+                                    input_tokens,
+                                    usage.get("outputTokens"),
+                                )
 
                             # Capture guardrail trace if present
                             trace_data = metadata.get("trace", {})
@@ -637,6 +647,7 @@ class BedrockAdapter:
             span.set_attribute("dimensions", dimensions)
 
             embeddings: list[list[float]] = []
+            input_tokens: int | None = None
 
             try:
                 async with self._get_client() as client:
@@ -655,6 +666,11 @@ class BedrockAdapter:
                         body_bytes = await response["body"].read()
                         result = json.loads(body_bytes)
                         embeddings.append(result["embedding"])
+                        token_count = result.get("inputTextTokenCount")
+                        if isinstance(token_count, int):
+                            input_tokens = (input_tokens or 0) + token_count
+
+                report_usage("bedrock", model_id, input_tokens, None)
 
                 logger.info(
                     "bedrock.embed_complete",
