@@ -16,6 +16,7 @@ import {
 import { worldClient } from '@/features/knowledge/worldClient';
 import { validateFile } from '@/features/media';
 import { useCreateCapture } from '../hooks/useCaptures';
+import WriterChoice, { type WriterValue } from './WriterChoice';
 
 export const MAX_PAGES = 10;
 const ACCEPT = 'image/jpeg,image/png,image/webp';
@@ -54,6 +55,8 @@ export default function CapturePage({ legacyId }: CapturePageProps) {
   const [uploaded, setUploaded] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Who wrote it; nothing goes up until "Read these pages".
+  const [writer, setWriter] = useState<WriterValue>({ ready: false, teller: null });
   const pickRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const counter = useRef(0);
@@ -137,7 +140,7 @@ export default function CapturePage({ legacyId }: CapturePageProps) {
   };
 
   const send = async () => {
-    if (pages.length === 0 || busy) return;
+    if (pages.length === 0 || busy || !writer.ready) return;
     setError(null);
     setNotice(null);
     const order = pages;
@@ -161,7 +164,11 @@ export default function CapturePage({ legacyId }: CapturePageProps) {
       }
       setPhase('creating');
       const mediaIds = order.map((p) => uploadedIds.current.get(p.key) as string);
-      const capture = await createCapture.mutateAsync({ kind: 'page', media_ids: mediaIds });
+      const capture = await createCapture.mutateAsync({
+        kind: 'page',
+        media_ids: mediaIds,
+        teller: writer.teller,
+      });
       navigate(`/legacy/${legacyId}/capture/${capture.id}`);
     } catch (failure) {
       setError(describeFailure(failure));
@@ -298,11 +305,13 @@ export default function CapturePage({ legacyId }: CapturePageProps) {
         </ol>
       )}
 
+      <WriterChoice legacyId={legacyId} disabled={busy} onChange={setWriter} />
+
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <Button
           type="button"
           className="min-h-11 gap-2"
-          disabled={pages.length === 0 || busy}
+          disabled={pages.length === 0 || busy || !writer.ready}
           onClick={() => void send()}
         >
           {busy && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}

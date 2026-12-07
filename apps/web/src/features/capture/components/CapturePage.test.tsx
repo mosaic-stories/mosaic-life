@@ -11,6 +11,7 @@ import {
   worldMediaUploadFixture,
   worldPaths,
 } from '@/sdk/world/testing';
+import type { WorldVisiblePerson } from '@/sdk/world';
 import { captureFixture, CAPTURE_ID } from '../testing';
 import CapturePage, { MAX_PAGES } from './CapturePage';
 
@@ -38,6 +39,18 @@ function picture(name: string, type = 'image/jpeg', size = 8): File {
   return new File([new Uint8Array(size)], name, { type });
 }
 
+/** Serve the legacy's people; none by default, so the page starts on "Me". */
+function servePeople(people: WorldVisiblePerson[] = []) {
+  server.use(http.get(mswPath(worldPaths.people), () => HttpResponse.json({ people })));
+}
+
+/** Press "Read these pages" once the people have loaded and the button is usable. */
+async function pressRead(user: ReturnType<typeof userEvent.setup>) {
+  const button = screen.getByRole('button', { name: /^(Read these pages|Try again)$/ });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+}
+
 interface Calls {
   /** Every request, in order, as `kind:name`. */
   order: string[];
@@ -46,8 +59,9 @@ interface Calls {
 }
 
 /** Mock the whole path; `failPut` names a file whose PUT is refused once. */
-function mockServer(options: { failPutOnce?: string; gate?: Promise<void> } = {}): Calls {
+function mockServer(options: { failPutOnce?: string; gate?: Promise<void>; keepPeople?: boolean } = {}): Calls {
   const calls: Calls = { order: [], uploadBodies: [], created: [] };
+  if (!options.keepPeople) servePeople();
   const names = new Map<string, string>();
   let failed = false;
   let n = 0;
@@ -143,7 +157,7 @@ describe('CapturePage', () => {
     await user.click(screen.getByRole('button', { name: /move page 1 down/i }));
     expect(pageNames()).toEqual(['c.webp', 'a.jpg', 'b.png']);
 
-    await user.click(screen.getByRole('button', { name: 'Read these pages' }));
+    await pressRead(user);
     await screen.findByText('progress page');
 
     expect(calls.order).toEqual([
@@ -154,7 +168,7 @@ describe('CapturePage', () => {
     ]);
     // Every upload is asked for as private: not a gallery item.
     expect(calls.uploadBodies.every((b) => (b as { gallery: boolean }).gallery === false)).toBe(true);
-    expect(calls.created).toEqual([{ kind: 'page', media_ids: ['m1', 'm2', 'm3'] }]);
+    expect(calls.created).toEqual([{ kind: 'page', media_ids: ['m1', 'm2', 'm3'], teller: null }]);
   });
 
   it('shows "n of m uploaded" while pages go up one by one', async () => {
@@ -168,7 +182,7 @@ describe('CapturePage', () => {
       picture('b.jpg'),
       picture('c.jpg'),
     ]);
-    await user.click(screen.getByRole('button', { name: 'Read these pages' }));
+    await pressRead(user);
 
     expect(await screen.findByText('1 of 3 uploaded')).toBeInTheDocument();
     release();
@@ -207,7 +221,7 @@ describe('CapturePage', () => {
       picture('b.jpg'),
       picture('c.jpg'),
     ]);
-    await user.click(screen.getByRole('button', { name: 'Read these pages' }));
+    await pressRead(user);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/went wrong/i);
     expect(calls.order).toEqual([
@@ -215,7 +229,7 @@ describe('CapturePage', () => {
       'create:b.jpg', 'put:b.jpg',
     ]);
 
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await pressRead(user);
     await screen.findByText('progress page');
 
     // a.jpg is not uploaded a second time; b and c are.
@@ -226,7 +240,7 @@ describe('CapturePage', () => {
       'capture',
     ]);
     // The first upload's id (m1) is reused, in page order.
-    expect(calls.created).toEqual([{ kind: 'page', media_ids: ['m1', 'm3', 'm4'] }]);
+    expect(calls.created).toEqual([{ kind: 'page', media_ids: ['m1', 'm3', 'm4'], teller: null }]);
   });
 
   it('keeps every uploaded id when creating the capture fails, and retries only that call', async () => {
@@ -246,15 +260,15 @@ describe('CapturePage', () => {
     const user = userEvent.setup();
     renderPage();
     await user.upload(screen.getByTestId('capture-file-input'), [picture('a.jpg'), picture('b.jpg')]);
-    await user.click(screen.getByRole('button', { name: 'Read these pages' }));
+    await pressRead(user);
     expect(await screen.findByRole('alert')).toHaveTextContent(/lot of pages/i);
 
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await pressRead(user);
     await screen.findByText('progress page');
     expect(calls.order.filter((s) => s.startsWith('create:'))).toHaveLength(2);
     expect(calls.created).toEqual([
-      { kind: 'page', media_ids: ['m1', 'm2'] },
-      { kind: 'page', media_ids: ['m1', 'm2'] },
+      { kind: 'page', media_ids: ['m1', 'm2'], teller: null },
+      { kind: 'page', media_ids: ['m1', 'm2'], teller: null },
     ]);
   });
 
@@ -266,5 +280,140 @@ describe('CapturePage', () => {
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(2));
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+  });
+
+  describe('who wrote this', () => {
+    const KAREN: WorldVisiblePerson = { kind: 'subject', name: 'Karen Hewitt', person_id: 'p-karen' };
+    const KAREN_WITH_ACCOUNT: WorldVisiblePerson = { ...KAREN, user_id: 'u-karen' };
+    const JOE: WorldVisiblePerson = { kind: 'member', name: 'Joe Hewitt', user_id: 'u-joe' };
+    const ROSE: WorldVisiblePerson = { kind: 'person', name: 'Rose Walsh', person_id: 'p-rose' };
+
+    async function setUp(people: WorldVisiblePerson[]) {
+      const calls = mockServer();
+      servePeople(people);
+      const user = userEvent.setup();
+      renderPage();
+      await user.upload(screen.getByTestId('capture-file-input'), [picture('a.jpg')]);
+      return { calls, user };
+    }
+
+    const sentTeller = (calls: Calls) => (calls.created[0] as { teller?: unknown }).teller;
+
+    it('defaults to the legacy subject, shown by name, and sends them', async () => {
+      const { calls, user } = await setUp([KAREN_WITH_ACCOUNT, JOE]);
+      expect(await screen.findByRole('radio', { name: 'Karen Hewitt' })).toBeChecked();
+      expect(screen.getByRole('radio', { name: 'Me' })).not.toBeChecked();
+
+      await pressRead(user);
+      await screen.findByText('progress page');
+      expect(sentTeller(calls)).toEqual({ kind: 'subject', legacy_id: LEGACY });
+    });
+
+    it('holds a subject without an account until it is confirmed, then sends the confirmation', async () => {
+      const { calls, user } = await setUp([KAREN]);
+      expect(await screen.findByRole('radio', { name: 'Karen Hewitt' })).toBeChecked();
+      expect(screen.getByText('Before you name them')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Read these pages' })).toBeDisabled();
+
+      await user.click(screen.getByRole('radio', { name: /karen hewitt has died/i }));
+      await pressRead(user);
+      await screen.findByText('progress page');
+      expect(sentTeller(calls)).toEqual({
+        kind: 'subject',
+        legacy_id: LEGACY,
+        confirmation: 'deceased',
+      });
+    });
+
+    it('"Me" sends null, and leaving the subject drops the confirmation need', async () => {
+      const { calls, user } = await setUp([KAREN]);
+      await user.click(await screen.findByRole('radio', { name: 'Me' }));
+      expect(screen.queryByText('Before you name them')).not.toBeInTheDocument();
+
+      await pressRead(user);
+      await screen.findByText('progress page');
+      expect(calls.created).toEqual([{ kind: 'page', media_ids: ['m1'], teller: null }]);
+    });
+
+    it('defaults to "Me" when the legacy has no subject', async () => {
+      const { calls, user } = await setUp([JOE]);
+      expect(await screen.findByRole('radio', { name: 'Me' })).toBeChecked();
+      expect(screen.queryByRole('radio', { name: 'Karen Hewitt' })).not.toBeInTheDocument();
+
+      await pressRead(user);
+      await screen.findByText('progress page');
+      expect(sentTeller(calls)).toBeNull();
+    });
+
+    it('"Someone else" -> a member sends the member choice', async () => {
+      const { calls, user } = await setUp([KAREN_WITH_ACCOUNT, JOE, ROSE]);
+      await user.click(await screen.findByRole('radio', { name: 'Someone else' }));
+      expect(screen.getByRole('button', { name: 'Read these pages' })).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: 'Choose someone' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Joe Hewitt' }));
+      expect(screen.getByRole('button', { name: 'Joe Hewitt' })).toBeInTheDocument();
+
+      await pressRead(user);
+      await screen.findByText('progress page');
+      expect(sentTeller(calls)).toEqual({ kind: 'member', user_id: 'u-joe' });
+    });
+
+    it('"Someone else" -> a person without an account is confirmed first', async () => {
+      const { calls, user } = await setUp([KAREN_WITH_ACCOUNT, ROSE]);
+      await user.click(await screen.findByRole('radio', { name: 'Someone else' }));
+      await user.click(screen.getByRole('button', { name: 'Choose someone' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Rose Walsh' }));
+
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByRole('button', { name: 'Name them' })).toBeDisabled();
+      await user.click(within(dialog).getByRole('radio', { name: /rose walsh knows/i }));
+      await user.click(within(dialog).getByRole('button', { name: 'Name them' }));
+
+      await pressRead(user);
+      await screen.findByText('progress page');
+      expect(sentTeller(calls)).toEqual({
+        kind: 'person',
+        person_id: 'p-rose',
+        confirmation: 'knows',
+      });
+    });
+
+    it('"Someone else" -> a new name with confirmation', async () => {
+      const { calls, user } = await setUp([KAREN_WITH_ACCOUNT]);
+      await user.click(await screen.findByRole('radio', { name: 'Someone else' }));
+      await user.click(screen.getByRole('button', { name: 'Choose someone' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Someone not listed…' }));
+
+      const dialog = await screen.findByRole('dialog');
+      await user.type(within(dialog).getByLabelText('Name'), 'Uncle Ray');
+      await user.click(within(dialog).getByRole('radio', { name: /uncle ray has died/i }));
+      await user.click(within(dialog).getByRole('button', { name: 'Name them' }));
+      expect(screen.getByRole('button', { name: 'Uncle Ray' })).toBeInTheDocument();
+
+      await pressRead(user);
+      await screen.findByText('progress page');
+      expect(sentTeller(calls)).toEqual({ kind: 'new', name: 'Uncle Ray', confirmation: 'deceased' });
+    });
+
+    it('cancelling the confirmation names no one', async () => {
+      const { user } = await setUp([KAREN_WITH_ACCOUNT, ROSE]);
+      await user.click(await screen.findByRole('radio', { name: 'Someone else' }));
+      await user.click(screen.getByRole('button', { name: 'Choose someone' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Rose Walsh' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+
+      expect(screen.getByRole('button', { name: 'Choose someone' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Read these pages' })).toBeDisabled();
+    });
+
+    it('sends nothing before "Read these pages", whatever is chosen', async () => {
+      const { calls, user } = await setUp([KAREN_WITH_ACCOUNT, JOE]);
+      await user.click(await screen.findByRole('radio', { name: 'Someone else' }));
+      await user.click(screen.getByRole('button', { name: 'Choose someone' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Joe Hewitt' }));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(calls.order).toEqual([]);
+    });
   });
 });

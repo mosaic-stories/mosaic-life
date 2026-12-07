@@ -53,11 +53,11 @@ interface PendingPerson {
   name: string;
 }
 
-function needsConfirmation(person: WorldVisiblePerson): boolean {
+export function needsConfirmation(person: WorldVisiblePerson): boolean {
   return person.kind === 'person' || (person.kind === 'subject' && !person.user_id);
 }
 
-function choiceFor(person: WorldVisiblePerson, legacyId: string): TellerChoice | null {
+export function choiceFor(person: WorldVisiblePerson, legacyId: string): TellerChoice | null {
   if (person.kind === 'subject') return { kind: 'subject', legacy_id: legacyId };
   if (person.kind === 'member') {
     return person.user_id ? { kind: 'member', user_id: person.user_id } : null;
@@ -65,7 +65,39 @@ function choiceFor(person: WorldVisiblePerson, legacyId: string): TellerChoice |
   return person.person_id ? { kind: 'person', person_id: person.person_id } : null;
 }
 
-interface ConfirmDialogProps {
+/** The "knows their words are kept here / has died" choice before naming someone without an account. */
+export function ConfirmationFieldset({
+  name,
+  value,
+  onChange,
+  groupName = 'teller-confirmation',
+}: {
+  name: string;
+  value: TellerConfirmation | null;
+  onChange: (value: TellerConfirmation) => void;
+  groupName?: string;
+}) {
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">{CONFIRMATION_LEGEND}</legend>
+      {confirmationChoices(name).map((choice) => (
+        <label key={choice.value} className="flex items-start gap-2 text-sm">
+          <input
+            type="radio"
+            name={groupName}
+            value={choice.value}
+            checked={value === choice.value}
+            onChange={() => onChange(choice.value)}
+            className="mt-0.5"
+          />
+          <span>{choice.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+export interface ConfirmDialogProps {
   open: boolean;
   title: string;
   /** Ask for a name (someone new) or show a fixed one. */
@@ -74,7 +106,7 @@ interface ConfirmDialogProps {
   onSubmit: (name: string, confirmation: TellerConfirmation) => void;
 }
 
-function ConfirmDialog({ open, title, fixedName, onCancel, onSubmit }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, title, fixedName, onCancel, onSubmit }: ConfirmDialogProps) {
   const [typedName, setTypedName] = useState('');
   const [confirmation, setConfirmation] = useState<TellerConfirmation | null>(null);
   const name = fixedName ?? typedName.trim();
@@ -108,22 +140,7 @@ function ConfirmDialog({ open, title, fixedName, onCancel, onSubmit }: ConfirmDi
               />
             </div>
           )}
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">{CONFIRMATION_LEGEND}</legend>
-            {confirmationChoices(name).map((choice) => (
-              <label key={choice.value} className="flex items-start gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="teller-confirmation"
-                  value={choice.value}
-                  checked={confirmation === choice.value}
-                  onChange={() => setConfirmation(choice.value)}
-                  className="mt-0.5"
-                />
-                <span>{choice.label}</span>
-              </label>
-            ))}
-          </fieldset>
+          <ConfirmationFieldset name={name} value={confirmation} onChange={setConfirmation} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onCancel}>
               {CONFIRM_CANCEL}
