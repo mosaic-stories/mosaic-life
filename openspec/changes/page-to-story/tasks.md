@@ -7,7 +7,7 @@ Each group below lands as one PR of under 400 LOC and carries its own tests. Gro
 ## 1. ADR 0004 (PR 1)
 Depends on: approval of this change. Parallel with: 2, 6.
 
-- [ ] 1.1 [sonnet] Write `docs/adr/0004-capture-before-memory-house.md` (design D11). It records the new order after the question engine and the jobs worker running inside core-api, with the separate-service alternative. Add a dated note to ADR 0003's "Follow-on Changes" pointing to it. Check that every relative link resolves (`grep -o '](\.[^)]*)'` and open each path)
+- [x] 1.1 [sonnet] Write `docs/adr/0004-capture-before-memory-house.md` (design D11). It records the new order after the question engine and the jobs worker running inside core-api, with the separate-service alternative. Add a dated note to ADR 0003's "Follow-on Changes" pointing to it. Check that every relative link resolves (`grep -o '](\.[^)]*)'` and open each path)
 - [ ] 1.2 [owner] Review and accept ADR 0004
 
 ## 2. Jobs table, registry and enqueue (PR 2)
