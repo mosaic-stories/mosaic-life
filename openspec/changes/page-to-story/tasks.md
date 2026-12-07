@@ -103,8 +103,8 @@ Depends on: approval of this change. Parallel with: 1 to 5.
 ## 7. Capture, derived text and usage tables (PR 7)
 Depends on: 2; `story-attachments` merged. Parallel with: 3 to 6.
 
-- [ ] 7.1 [sonnet] Add the `DerivedText` (with `requested_by_user_id`), `Capture` (with `teller_choice`, `question_id` and `question_text`), `CaptureMedia` and `AIUsageEvent` models (design D5, D7, D8), register them, and write one Alembic revision. The capture `kind` check allows `page` only. Verify the upgrade/downgrade round-trip on the compose database
-- [ ] 7.2 [sonnet] Add `app/services/ai_usage.py` with `UsageRecord` and `record_usage(...)` (design D8). Verify with a test that the row is added to the caller's session and disappears when the caller rolls back
+- [x] 7.1 [sonnet] Add the `DerivedText` (with `requested_by_user_id`), `Capture` (with `teller_choice`, `question_id` and `question_text`), `CaptureMedia` and `AIUsageEvent` models (design D5, D7, D8), register them, and write one Alembic revision. The capture `kind` check allows `page` only. Verify the upgrade/downgrade round-trip on the compose database
+- [x] 7.2 [sonnet] Add `app/services/ai_usage.py` with `UsageRecord` and `record_usage(...)` (design D8). Verify with a test that the row is added to the caller's session and disappears when the caller rolls back
 - [ ] 7.3 [opus] Extend the data export (`services/settings.py`) with:
   - `captures`: kind, status, pages in order, `story_id`, `question_id`, `drafted_by_hand`
   - `derived_texts` for media the member owns
