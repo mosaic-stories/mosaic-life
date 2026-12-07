@@ -65,3 +65,23 @@ describe('RecentlyViewedSection story byline', () => {
     expect(screen.getByTestId('story-byline')).not.toHaveTextContent(/told by/i);
   });
 });
+
+describe('RecentlyViewedSection story without a legacy', () => {
+  it('renders non-interactive with a note instead of a no-op button', () => {
+    renderSection({ legacy_id: null });
+
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByText('Open from a legacy you belong to')).toBeInTheDocument();
+    expect(screen.getByText('Sunday Supper').closest('[aria-disabled]')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('stays a button when a legacy is known', () => {
+    renderSection({});
+
+    expect(screen.getByRole('button')).toBeInTheDocument();
+    expect(screen.queryByText('Open from a legacy you belong to')).not.toBeInTheDocument();
+  });
+});

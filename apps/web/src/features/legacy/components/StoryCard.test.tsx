@@ -124,4 +124,35 @@ describe('StoryCard', () => {
     expect(screen.getByTestId('story-byline')).toHaveTextContent('Jordan Example');
     expect(screen.queryByText(/told by/i)).not.toBeInTheDocument();
   });
+
+  it('is interactive by default', async () => {
+    const onClick = vi.fn();
+    const { container } = render(<MemoryRouter><StoryCard story={story} onClick={onClick} /></MemoryRouter>);
+
+    const card = container.firstElementChild as HTMLElement;
+    expect(card.className).toMatch(/cursor-pointer/);
+    expect(card).not.toHaveAttribute('aria-disabled');
+    card.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('is non-interactive with a note when it cannot be opened', () => {
+    const onClick = vi.fn();
+    const { container } = render(
+      <MemoryRouter>
+        <StoryCard
+          story={{ ...story, legacies: [] }}
+          onClick={onClick}
+          unavailableNote="Open from a legacy you belong to"
+        />
+      </MemoryRouter>,
+    );
+
+    const card = container.firstElementChild as HTMLElement;
+    expect(card).toHaveAttribute('aria-disabled', 'true');
+    expect(card.className).not.toMatch(/cursor-pointer|hover:/);
+    expect(screen.getByText('Open from a legacy you belong to')).toBeInTheDocument();
+    card.click();
+    expect(onClick).not.toHaveBeenCalled();
+  });
 });

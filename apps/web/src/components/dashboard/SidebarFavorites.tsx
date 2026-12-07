@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { legacyMediaPath } from '@/lib/navigation';
 import { Heart, Loader2 } from 'lucide-react';
 import { useMyFavorites } from '@/features/favorites/hooks/useFavorites';
+import { OPEN_FROM_LEGACY_NOTE } from '@/features/story/utils/storyAccess';
 import type { EntityType, FavoriteItem } from '@/features/favorites/api/favorites';
 
 type FilterType = 'all' | EntityType;
@@ -82,12 +83,10 @@ export default function SidebarFavorites() {
               (entity.filename as string) ||
               'Untitled';
             const legacyName = entity.legacy_name as string | undefined;
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleItemClick(item)}
-                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg bg-neutral-50 hover:bg-neutral-100 transition-colors text-left"
-              >
+            // Stories and media open through a legacy the viewer may no longer see.
+            const openable = item.entity_type === 'legacy' || Boolean(entity.legacy_id);
+            const content = (
+              <>
                 <Heart className="size-3 text-theme-primary opacity-70 shrink-0" />
                 <div className="min-w-0">
                   <div className="text-xs font-medium truncate">{title}</div>
@@ -95,8 +94,30 @@ export default function SidebarFavorites() {
                     {item.entity_type}
                     {legacyName ? ` \u00b7 ${legacyName}` : ''}
                   </div>
+                  {!openable && (
+                    <div className="text-[11px] italic text-neutral-400" data-testid="favorite-unavailable-note">
+                      {OPEN_FROM_LEGACY_NOTE}
+                    </div>
+                  )}
                 </div>
+              </>
+            );
+            return openable ? (
+              <button
+                key={item.id}
+                onClick={() => handleItemClick(item)}
+                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg bg-neutral-50 hover:bg-neutral-100 transition-colors text-left"
+              >
+                {content}
               </button>
+            ) : (
+              <div
+                key={item.id}
+                aria-disabled="true"
+                className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg bg-neutral-50 text-left"
+              >
+                {content}
+              </div>
             );
           })}
         </div>

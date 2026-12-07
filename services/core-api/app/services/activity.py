@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, exists, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from ..adapters.storage import get_storage_adapter
 from ..models.activity import UserActivity
@@ -17,8 +18,8 @@ from ..models.legacy import Legacy, LegacyMember
 from ..models.media import Media
 from ..models.story import Story
 from ..models.user import User
-from .legacy import viewable_legacy_ids
 from .media_access import can_read_media
+from .story_access import story_readable_by
 from .subject_discovery import legacy_known_to
 from .teller import teller_views
 
@@ -326,6 +327,43 @@ def _templated_pairs_clause() -> Any:
     )
 
 
+def references_unreadable(
+    entity_type: Any, entity_id: Any, viewer_id: UUID
+) -> ColumnElement[bool]:
+    """Condition: the referenced story or legacy exists but the viewer may not read it.
+
+    Activity and favorite rows outlive access: a member is removed, a story is
+    narrowed to private or personal or turned back into a draft, a legacy is
+    made private. Lists built from such rows exclude these references in their
+    WHERE clause, before any limit, so a list never shows a title, preview,
+    name or biography the viewer can no longer read, and pages stay full. The
+    rows themselves are kept, so the entry returns if access does. A deleted
+    story or legacy is not matched (lists keep their own handling for it).
+
+    Stories follow ``story_readable_by`` (the read rule of
+    ``require_story_read_access``); legacies follow ``legacy_known_to``.
+    """
+    return or_(
+        and_(
+            entity_type == "story",
+            exists().where(Story.id == entity_id, not_(story_readable_by(viewer_id))),
+        ),
+        and_(
+            entity_type == "legacy",
+            exists().where(Legacy.id == entity_id, not_(legacy_known_to(viewer_id))),
+        ),
+    )
+
+
+def _still_readable(viewer_id: UUID) -> ColumnElement[bool]:
+    """Activity rows whose story or legacy the viewer may still read (or that is gone)."""
+    return not_(
+        references_unreadable(
+            UserActivity.entity_type, UserActivity.entity_id, viewer_id
+        )
+    )
+
+
 async def record_activity(
     db: AsyncSession,
     user_id: UUID,
@@ -418,7 +456,11 @@ async def get_activity_feed(
             "tracking_enabled": False,
         }
 
-    filters = [UserActivity.user_id == user_id, _templated_pairs_clause()]
+    filters = [
+        UserActivity.user_id == user_id,
+        _templated_pairs_clause(),
+        _still_readable(user_id),
+    ]
     if entity_type:
         filters.append(UserActivity.entity_type == entity_type)
     if action:
@@ -466,7 +508,7 @@ async def get_recent_items(
         return {"items": [], "tracking_enabled": False}
 
     # Subquery: latest activity per (entity_type, entity_id)
-    filters = [UserActivity.user_id == user_id]
+    filters = [UserActivity.user_id == user_id, _still_readable(user_id)]
     if entity_type:
         filters.append(UserActivity.entity_type == entity_type)
 
@@ -596,9 +638,11 @@ async def enrich_entities(
     """Batch-load entity details for activity items shown to ``viewer_id``.
 
     Returns a dict keyed by (entity_type, entity_id) with entity summary dicts.
-    Missing entities (deleted) are omitted from the result, and so is media the
-    viewer may no longer read (``media_access``). A legacy's profile image URL
-    is issued only while the viewer may see the legacy.
+    Missing entities (deleted) are omitted from the result, and so is anything
+    the viewer may no longer read: a story (``story_readable_by``), a legacy
+    (``legacy_known_to``) or media (``media_access``). The lists that call this
+    drop such entries before their limit (``references_unreadable``); omitting
+    them here as well keeps any other caller from showing their content.
     """
     if not items:
         return {}
@@ -616,20 +660,15 @@ async def enrich_entities(
         rows = await db.execute(
             select(Legacy)
             .options(selectinload(Legacy.profile_image))
-            .where(Legacy.id.in_(legacy_ids))
+            .where(Legacy.id.in_(legacy_ids), legacy_known_to(viewer_id))
         )
         legacies = list(rows.scalars().all())
-        with_artwork = await viewable_legacy_ids(
-            db, [legacy.id for legacy in legacies], viewer_id
-        )
+        # Every legacy loaded is one the viewer may see, so its artwork may be
+        # signed (media-access, "Withdrawal bounds new downloads").
         storage = get_storage_adapter()
         for legacy in legacies:
             profile_image_url = None
-            if (
-                legacy.id in with_artwork
-                and legacy.profile_image
-                and legacy.profile_image.storage_path
-            ):
+            if legacy.profile_image and legacy.profile_image.storage_path:
                 profile_image_url = storage.generate_download_url(
                     legacy.profile_image.storage_path
                 )
@@ -644,7 +683,9 @@ async def enrich_entities(
 
     # Enrich stories (with primary legacy info and author name)
     if story_ids:
-        story_rows = await db.execute(select(Story).where(Story.id.in_(story_ids)))
+        story_rows = await db.execute(
+            select(Story).where(Story.id.in_(story_ids), story_readable_by(viewer_id))
+        )
         stories = list(story_rows.scalars().all())
 
         # Each story's legacy as the viewer may know it (``legacy_known_to``):
@@ -705,15 +746,23 @@ async def enrich_entities(
         media_rows = await db.execute(select(Media).where(Media.id.in_(media_ids)))
         medias = list(media_rows.scalars().all())
 
+        # Each item's gallery as the viewer may know it (``legacy_known_to``):
+        # the primary when known, else the first known by position. An item
+        # readable through a public story may sit in a private gallery the
+        # viewer is not a member of; it then carries none.
         ml_rows = await db.execute(
-            select(MediaLegacy).where(
-                MediaLegacy.media_id.in_(media_ids),
-                MediaLegacy.role == "primary",
+            select(MediaLegacy.media_id, MediaLegacy.legacy_id)
+            .join(Legacy, Legacy.id == MediaLegacy.legacy_id)
+            .where(MediaLegacy.media_id.in_(media_ids), legacy_known_to(viewer_id))
+            .order_by(
+                MediaLegacy.media_id,
+                (MediaLegacy.role == "primary").desc(),
+                MediaLegacy.position,
             )
         )
-        media_legacy_map: dict[UUID, str] = {
-            ml.media_id: str(ml.legacy_id) for ml in ml_rows.scalars().all()
-        }
+        media_legacy_map: dict[UUID, str] = {}
+        for ml_media_id, ml_legacy_id in ml_rows.all():
+            media_legacy_map.setdefault(ml_media_id, str(ml_legacy_id))
 
         for media in medias:
             # Activity rows outlive grants: a viewed item may since have
@@ -826,6 +875,7 @@ async def get_social_feed(
         or_(*scope_filters),
         UserActivity.action != "viewed",  # Exclude ephemeral
         _templated_pairs_clause(),
+        _still_readable(user_id),
     ]
     if cursor:
         filters.append(UserActivity.created_at < cursor)
@@ -938,7 +988,7 @@ async def get_enriched_recent_items(
     if prefs and not prefs.get("activity_tracking_enabled", True):
         return {"items": [], "tracking_enabled": False}
 
-    filters = [UserActivity.user_id == user_id]
+    filters = [UserActivity.user_id == user_id, _still_readable(user_id)]
     if entity_type:
         filters.append(UserActivity.entity_type == entity_type)
     if action:

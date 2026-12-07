@@ -18,7 +18,8 @@ export interface LegacyAccessRequestResponse {
   user_name: string;
   user_avatar_url: string | null;
   legacy_id: string;
-  legacy_name: string;
+  /** Null when the requester may not know the legacy (private, not a member). */
+  legacy_name: string | null;
   requested_role: string;
   assigned_role: string | null;
   message: string | null;
@@ -31,7 +32,8 @@ export interface LegacyAccessRequestResponse {
 export interface OutgoingAccessRequestResponse {
   id: string;
   legacy_id: string;
-  legacy_name: string;
+  /** Null when the requester may not know the legacy (private, not a member). */
+  legacy_name: string | null;
   requested_role: string;
   status: string;
   created_at: string;

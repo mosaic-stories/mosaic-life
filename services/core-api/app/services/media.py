@@ -2,7 +2,7 @@
 """Service layer for media operations."""
 
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -43,6 +43,7 @@ from .capture_rules import ensure_artwork_allowed
 from .legacy import ROLE_LEVELS
 from .media_storage_cleanup import attempt_storage_cleanup, enqueue_storage_cleanup
 from .story_access import ACTIVE_ROLES
+from .subject_discovery import legacy_known_to
 from .teller import remove_unused_person, visible_people
 from .world_changes import note_change
 
@@ -196,25 +197,45 @@ def generate_storage_path(user_id: UUID, media_id: UUID, ext: str) -> str:
     return f"users/{user_id}/{media_id}{ext}"
 
 
-async def _get_legacy_names(
-    db: AsyncSession, legacy_ids: list[UUID]
+async def _known_legacy_names(
+    db: AsyncSession, legacy_ids: Iterable[UUID], viewer_id: UUID | None
 ) -> dict[UUID, str]:
-    """Fetch legacy names by IDs.
+    """Names of the legacies among ``legacy_ids`` that the viewer may know.
 
-    Args:
-        db: Database session
-        legacy_ids: List of legacy IDs
-
-    Returns:
-        Mapping of legacy ID to legacy name
+    One query. ``legacy_known_to``: a public legacy, or one the viewer is an
+    active member of; public only when anonymous. A gallery legacy missing from
+    the result is left out of the item's ``legacies`` (id and name), so reading
+    a photo never tells a viewer which private galleries also hold it. This
+    changes only what is listed, never who may read the item (``media_access``).
+    A legacy whose gallery the viewer lists is one they are a member of, and so
+    always known.
     """
-    if not legacy_ids:
+    ids = list(dict.fromkeys(legacy_ids))
+    if not ids:
         return {}
 
     result = await db.execute(
-        select(Legacy.id, Legacy.name).where(Legacy.id.in_(legacy_ids))
+        select(Legacy.id, Legacy.name).where(
+            Legacy.id.in_(ids), legacy_known_to(viewer_id)
+        )
     )
     return {row[0]: row[1] for row in result.all()}
+
+
+def _legacy_entries(
+    media: Media, names: dict[UUID, str]
+) -> list[LegacyAssociationResponse]:
+    """The item's gallery associations with legacies in ``names``, by position."""
+    return [
+        LegacyAssociationResponse(
+            legacy_id=assoc.legacy_id,
+            legacy_name=names[assoc.legacy_id],
+            role=assoc.role,
+            position=assoc.position,
+        )
+        for assoc in sorted(media.legacy_associations, key=lambda a: a.position)
+        if assoc.legacy_id in names
+    ]
 
 
 def validate_upload_request(data: UploadUrlRequest) -> None:
@@ -452,12 +473,12 @@ async def list_user_media(
     )
     media_list = result.scalars().unique().all()
 
-    # Get all unique legacy IDs from all media
-    all_legacy_ids: set[UUID] = set()
-    for media in media_list:
-        all_legacy_ids.update(assoc.legacy_id for assoc in media.legacy_associations)
-
-    legacy_names = await _get_legacy_names(db, list(all_legacy_ids))
+    # Names of the gallery legacies the owner may still know (one query).
+    legacy_names = await _known_legacy_names(
+        db,
+        (a.legacy_id for m in media_list for a in m.legacy_associations),
+        user_id,
+    )
 
     storage = get_storage_adapter()
 
@@ -514,15 +535,7 @@ async def list_user_media(
             uploader_name=m.owner.name,
             uploader_username=m.owner.username,
             uploader_avatar_url=m.owner.avatar_url,
-            legacies=[
-                LegacyAssociationResponse(
-                    legacy_id=assoc.legacy_id,
-                    legacy_name=legacy_names.get(assoc.legacy_id, "Unknown"),
-                    role=assoc.role,
-                    position=assoc.position,
-                )
-                for assoc in sorted(m.legacy_associations, key=lambda a: a.position)
-            ],
+            legacies=_legacy_entries(m, legacy_names),
             created_at=m.created_at,
             favorite_count=m.favorite_count or 0,
             caption=m.caption,
@@ -576,12 +589,13 @@ async def list_legacy_media(
     )
     media_list = result.scalars().unique().all()
 
-    # Get all unique legacy IDs from all media
-    all_legacy_ids: set[UUID] = set()
-    for media in media_list:
-        all_legacy_ids.update(assoc.legacy_id for assoc in media.legacy_associations)
-
-    legacy_names = await _get_legacy_names(db, list(all_legacy_ids))
+    # Names of the gallery legacies the viewer may know (one query). The
+    # listed legacy is always among them: the caller is its member.
+    legacy_names = await _known_legacy_names(
+        db,
+        (a.legacy_id for m in media_list for a in m.legacy_associations),
+        user_id,
+    )
 
     storage = get_storage_adapter()
 
@@ -624,15 +638,7 @@ async def list_legacy_media(
             uploader_name=m.owner.name,
             uploader_username=m.owner.username,
             uploader_avatar_url=m.owner.avatar_url,
-            legacies=[
-                LegacyAssociationResponse(
-                    legacy_id=assoc.legacy_id,
-                    legacy_name=legacy_names.get(assoc.legacy_id, "Unknown"),
-                    role=assoc.role,
-                    position=assoc.position,
-                )
-                for assoc in sorted(m.legacy_associations, key=lambda a: a.position)
-            ],
+            legacies=_legacy_entries(m, legacy_names),
             created_at=m.created_at,
             favorite_count=m.favorite_count or 0,
             caption=m.caption,
@@ -667,7 +673,7 @@ async def get_media_detail(
         HTTPException: 404 if missing or not readable by the user
     """
     media = await require_media_read(db, media_id, user_id, surface="detail")
-    return await _build_media_detail(db, media)
+    return await _build_media_detail(db, media, user_id)
 
 
 async def get_media_content_url(
@@ -985,7 +991,7 @@ async def add_media_legacy_association(
 
     await db.refresh(media, attribute_names=["legacy_associations"])
     await db.refresh(media, attribute_names=["owner"])
-    return await _build_media_detail(db, media)
+    return await _build_media_detail(db, media, user_id)
 
 
 async def _require_legacy_membership(
@@ -1004,19 +1010,21 @@ async def _require_legacy_membership(
 async def _build_media_detail(
     db: AsyncSession,
     media: Media,
+    viewer_id: UUID,
 ) -> MediaDetail:
     """Build a full MediaDetail response from a loaded Media ORM object.
 
     Args:
         db: Database session
         media: Media ORM object (legacy_associations must already be loaded)
+        viewer_id: The reader; only gallery legacies they may know are listed
 
     Returns:
         MediaDetail with tags, people, and download URL populated
     """
-    # Get legacy names
-    legacy_ids = [assoc.legacy_id for assoc in media.legacy_associations]
-    legacy_names = await _get_legacy_names(db, legacy_ids)
+    legacy_names = await _known_legacy_names(
+        db, (assoc.legacy_id for assoc in media.legacy_associations), viewer_id
+    )
 
     # Bulk fetch tags for this media
     tag_result = await db.execute(
@@ -1055,15 +1063,7 @@ async def _build_media_detail(
         uploader_name=media.owner.name,
         uploader_username=media.owner.username,
         uploader_avatar_url=media.owner.avatar_url,
-        legacies=[
-            LegacyAssociationResponse(
-                legacy_id=assoc.legacy_id,
-                legacy_name=legacy_names.get(assoc.legacy_id, "Unknown"),
-                role=assoc.role,
-                position=assoc.position,
-            )
-            for assoc in sorted(media.legacy_associations, key=lambda a: a.position)
-        ],
+        legacies=_legacy_entries(media, legacy_names),
         created_at=media.created_at,
         favorite_count=media.favorite_count or 0,
         caption=media.caption,
@@ -1119,7 +1119,7 @@ async def update_media(
         },
     )
 
-    return await _build_media_detail(db, media)
+    return await _build_media_detail(db, media, user_id)
 
 
 async def list_media_people(

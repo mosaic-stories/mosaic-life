@@ -21,7 +21,7 @@ from sqlalchemy.sql import Select
 from app.models.associations import StoryLegacy
 from app.models.invitation import Invitation
 from app.models.legacy import Legacy, LegacyMember
-from app.models.legacy_link import LegacyLink
+from app.models.legacy_link import LegacyLink, LegacyLinkShare
 from app.models.notification import Notification
 from app.models.person import Person
 from app.models.story import Story
@@ -30,6 +30,7 @@ from app.services import teller as teller_service
 from app.services.invitation import accept_invitation
 from app.services.legacy_link import respond_to_link
 from app.services.teller import (
+    NAMED_NOTICE_MESSAGE,
     NAMED_NOTICE_TITLE,
     STORY_TELLER_NAMED,
     member_person,
@@ -399,6 +400,127 @@ class TestGrants:
         notices = await _notices(db_session, test_user_3)
         assert len(notices) == 1
         assert notices[0].resource_id == story.id
+
+
+async def _private_legacy(db: AsyncSession, creator: User, name: str) -> Legacy:
+    person = Person(canonical_name=name)
+    db.add(person)
+    await db.flush()
+    legacy = Legacy(
+        name=name, created_by=creator.id, visibility="private", person_id=person.id
+    )
+    db.add(legacy)
+    await db.flush()
+    db.add(LegacyMember(legacy_id=legacy.id, user_id=creator.id, role="creator"))
+    await db.commit()
+    return legacy
+
+
+def _mentions(notice: Notification, legacy: Legacy) -> bool:
+    return any(
+        str(legacy.id) in (text or "")
+        for text in (notice.title, notice.message, notice.link)
+    )
+
+
+class TestLinkTarget:
+    """The notice links only through a legacy the recipient may know."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("recipient_side", ["requester", "target"])
+    async def test_link_shared_recipient_gets_their_own_linked_legacy(
+        self,
+        recipient_side: str,
+        test_legacy_2: Legacy,
+        test_person: Person,
+        test_user: User,
+        test_user_3: User,
+        db_session: AsyncSession,
+    ):
+        # The story sits in private legacy 2 only; the recipient is a member of
+        # another private legacy that an active link joins to it.
+        theirs = await _private_legacy(db_session, test_user_3, "Their Legacy")
+        story = await _direct_story(
+            db_session, author=test_user, legacy=test_legacy_2, teller=test_user_3
+        )
+        if recipient_side == "requester":
+            # The story side shares everything.
+            link = LegacyLink(
+                person_id=test_person.id,
+                requester_legacy_id=theirs.id,
+                target_legacy_id=test_legacy_2.id,
+                requested_by=test_user_3.id,
+                status="active",
+                target_share_mode="all",
+            )
+            db_session.add(link)
+        else:
+            # The story side shares this story only.
+            link = LegacyLink(
+                person_id=test_person.id,
+                requester_legacy_id=test_legacy_2.id,
+                target_legacy_id=theirs.id,
+                requested_by=test_user.id,
+                status="active",
+                requester_share_mode="selective",
+            )
+            db_session.add(link)
+            await db_session.flush()
+            db_session.add(
+                LegacyLinkShare(
+                    legacy_link_id=link.id,
+                    source_legacy_id=test_legacy_2.id,
+                    resource_type="story",
+                    resource_id=story.id,
+                    shared_by=test_user.id,
+                )
+            )
+        await db_session.commit()
+
+        assert await notify_named_tellers(db_session, story_ids=[story.id]) == 1
+        (notice,) = await _notices(db_session, test_user_3)
+        assert notice.link == f"/legacy/{theirs.id}/story/{story.id}"
+        assert not _mentions(notice, test_legacy_2)
+
+    @pytest.mark.asyncio
+    async def test_recipient_who_knows_no_legacy_gets_a_notice_without_a_link(
+        self,
+        test_legacy_2: Legacy,
+        test_person: Person,
+        test_user: User,
+        test_user_3: User,
+        db_session: AsyncSession,
+    ):
+        # A public story kept in a private legacy the recipient is not in. A
+        # link that shares nothing from the story side does not count.
+        theirs = await _private_legacy(db_session, test_user_3, "Their Legacy")
+        db_session.add(
+            LegacyLink(
+                person_id=test_person.id,
+                requester_legacy_id=theirs.id,
+                target_legacy_id=test_legacy_2.id,
+                requested_by=test_user_3.id,
+                status="active",
+                target_share_mode="selective",
+            )
+        )
+        await db_session.commit()
+        story = await _direct_story(
+            db_session,
+            author=test_user,
+            legacy=test_legacy_2,
+            teller=test_user_3,
+            visibility="public",
+        )
+
+        assert await notify_named_tellers(db_session, story_ids=[story.id]) == 1
+        (notice,) = await _notices(db_session, test_user_3)
+        assert notice.link is None
+        assert notice.resource_id == story.id
+        assert notice.message == NAMED_NOTICE_MESSAGE.format(
+            author=test_user.name or test_user.username
+        )
+        assert not _mentions(notice, test_legacy_2)
 
 
 class TestOnce:

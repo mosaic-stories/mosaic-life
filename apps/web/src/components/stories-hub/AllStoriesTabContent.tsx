@@ -3,7 +3,8 @@ import { Loader2, BookOpen } from 'lucide-react';
 import StoryCard from '@/features/legacy/components/StoryCard';
 import { useScopedStories } from '@/features/story/hooks/useStories';
 import { useFavoriteCheck } from '@/features/favorites/hooks/useFavorites';
-import type { StoryScope } from '@/features/story/api/stories';
+import type { StoryScope, StorySummary } from '@/features/story/api/stories';
+import { OPEN_FROM_LEGACY_NOTE } from '@/features/story/utils/storyAccess';
 import QuickFilters from '@/components/legacies-hub/QuickFilters';
 import type { FilterOption } from '@/components/legacies-hub/QuickFilters';
 
@@ -26,10 +27,13 @@ export default function AllStoriesTabContent({ activeFilter, onFilterChange }: A
     { key: 'favorites', label: 'Favorites' },
   ];
 
-  const handleStoryClick = (storyId: string, legacyId?: string) => {
-    if (legacyId) {
-      navigate(`/legacy/${legacyId}/story/${storyId}`);
-    }
+  // A story lists only the legacies the viewer may know, so it can list none;
+  // then the card is non-interactive rather than a silent no-op.
+  const cardProps = (story: StorySummary) => {
+    const legacyId = story.legacies[0]?.legacy_id;
+    return legacyId
+      ? { onClick: () => navigate(`/legacy/${legacyId}/story/${story.id}`) }
+      : { unavailableNote: OPEN_FROM_LEGACY_NOTE };
   };
 
   return (
@@ -48,7 +52,7 @@ export default function AllStoriesTabContent({ activeFilter, onFilterChange }: A
             <StoryCard
               key={story.id}
               story={story}
-              onClick={() => handleStoryClick(story.id, story.legacies[0]?.legacy_id)}
+              {...cardProps(story)}
               isFavorited={favoriteData?.favorites[story.id] ?? false}
             />
           ))}

@@ -44,10 +44,23 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from opentelemetry import trace
-from sqlalchemy import Select, and_, delete, or_, select, union, update
+from sqlalchemy import (
+    Integer,
+    Select,
+    and_,
+    delete,
+    false,
+    literal_column,
+    or_,
+    select,
+    union,
+    union_all,
+    update,
+)
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ..models.associations import MediaPerson, StoryLegacy
 from ..models.knowledge_graph import KgNode
@@ -74,7 +87,12 @@ from . import notification as notification_service
 from .knowledge_read import KnowledgeAccess, readable_story_filters
 from .legacy import ROLE_LEVELS
 from .media_access import in_legacy_gallery, readable_media_filters
-from .story_access import ACTIVE_ROLES, can_read_story, require_story_read_access
+from .story_access import (
+    ACTIVE_ROLES,
+    can_read_story,
+    link_shares_story,
+    require_story_read_access,
+)
 from .subject_discovery import legacy_known_to
 from .world_changes import note_story_fanout
 
@@ -831,68 +849,84 @@ async def _story_links(
 ) -> dict[tuple[UUID, UUID], str]:
     """Each (story, recipient)'s link to the story's page. One query.
 
-    Under the first of the story's legacies the recipient may know (public, or
-    one they are an active member of, as ``legacy_known_to``), the primary
-    first, so the link never carries a private legacy the recipient is not a
-    member of. A story none of whose legacies they know (a public story kept
-    in private legacies) falls back to its primary legacy, since the story
-    page is only reachable under a legacy.
+    Only under a legacy the recipient may know, so the link never carries a
+    private legacy they are not a member of:
+
+    1. the first of the story's legacies they know (public, or one they are an
+       active member of, as ``legacy_known_to``), the primary first;
+    2. else a legacy of their own (active member) that an active link joins to
+       one of the story's legacies and that the story side shares the story
+       with (``link_shares_story``, the link rule of ``story_readable_by``):
+       the legacy through which they read a link-shared story.
+
+    A pair with neither has no entry, and its notice carries no link.
     """
     story_ids = list({story_id for story_id, _ in pairs})
     member_ids = list({member_id for _, member_id in pairs})
     if not story_ids:
         return {}
-    rows = (
-        await db.execute(
-            select(
-                StoryLegacy.story_id,
-                StoryLegacy.legacy_id,
-                Legacy.visibility,
-                LegacyMember.user_id,
-            )
-            .join(Legacy, Legacy.id == StoryLegacy.legacy_id)
-            .outerjoin(
-                LegacyMember,
-                and_(
-                    LegacyMember.legacy_id == StoryLegacy.legacy_id,
-                    LegacyMember.user_id.in_(member_ids),
-                    LegacyMember.role.in_(ACTIVE_ROLES),
-                ),
-            )
-            .where(StoryLegacy.story_id.in_(story_ids))
-            .order_by(
-                StoryLegacy.story_id,
-                (StoryLegacy.role == "primary").desc(),
-                StoryLegacy.position,
-            )
+    is_primary = (StoryLegacy.role == "primary").label("is_primary")
+    # The story's own legacies; a public one is known to every recipient
+    # (``member_id`` NULL when none of them is a member).
+    own = (
+        select(
+            StoryLegacy.story_id,
+            LegacyMember.user_id.label("member_id"),
+            StoryLegacy.legacy_id,
+            literal_column("0", Integer).label("tier"),
+            (Legacy.visibility == "public").label("is_public"),
+            is_primary,
+            StoryLegacy.position,
         )
-    ).all()
-    ordered: dict[UUID, list[UUID]] = {}
-    public: set[UUID] = set()
-    memberships: set[tuple[UUID, UUID]] = set()
-    for story_id, legacy_id, visibility, member_id in rows:
-        legacies = ordered.setdefault(story_id, [])
-        if legacy_id not in legacies:
-            legacies.append(legacy_id)
-        if visibility == "public":
-            public.add(legacy_id)
-        if member_id is not None:
-            memberships.add((legacy_id, member_id))
-
-    links: dict[tuple[UUID, UUID], str] = {}
-    for story_id, member_id in pairs:
-        candidates = ordered.get(story_id)
-        if not candidates:
-            continue
-        legacy_id = next(
-            (
-                lid
-                for lid in candidates
-                if lid in public or (lid, member_id) in memberships
+        .join(Legacy, Legacy.id == StoryLegacy.legacy_id)
+        .outerjoin(
+            LegacyMember,
+            and_(
+                LegacyMember.legacy_id == StoryLegacy.legacy_id,
+                LegacyMember.user_id.in_(member_ids),
+                LegacyMember.role.in_(ACTIVE_ROLES),
             ),
-            candidates[0],
         )
-        links[(story_id, member_id)] = f"/legacy/{legacy_id}/story/{story_id}"
+        .where(StoryLegacy.story_id.in_(story_ids))
+    )
+    # The recipients' own legacies a link shares the story with.
+    story_legacy = aliased(StoryLegacy)
+    member = aliased(LegacyMember)
+    link = aliased(LegacyLink)
+    via_link = select(
+        story_legacy.story_id,
+        member.user_id,
+        member.legacy_id,
+        literal_column("1", Integer),
+        false(),
+        story_legacy.role == "primary",
+        story_legacy.position,
+    ).where(
+        story_legacy.story_id.in_(story_ids),
+        member.user_id.in_(member_ids),
+        member.role.in_(ACTIVE_ROLES),
+        link_shares_story(member, link, story_legacy, story_legacy.story_id),
+    )
+    rows = (await db.execute(union_all(own, via_link))).all()
+
+    # Best first: tier, then the story legacy's primary flag and position.
+    ranked = sorted(
+        rows,
+        key=lambda r: (r.tier, not r.is_primary, r.position, str(r.legacy_id)),
+    )
+    wanted = set(pairs)
+    links: dict[tuple[UUID, UUID], str] = {}
+    for row in ranked:
+        if row.is_public:
+            recipients = [m for s, m in wanted if s == row.story_id]
+        elif row.member_id is not None:
+            recipients = [row.member_id]
+        else:
+            continue
+        for member_id in recipients:
+            key = (row.story_id, member_id)
+            if key in wanted:
+                links.setdefault(key, f"/legacy/{row.legacy_id}/story/{row.story_id}")
     return links
 
 

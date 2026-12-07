@@ -4,25 +4,42 @@ import { legacyMediaPath } from '@/lib/navigation';
 import { Heart, Loader2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { useMyFavorites } from '../hooks/useFavorites';
+import { OPEN_FROM_LEGACY_NOTE } from '@/features/story/utils/storyAccess';
 import type { EntityType, FavoriteItem } from '../api/favorites';
 
 type FilterType = 'all' | EntityType;
 
+/**
+ * Stories and media open through a legacy. A favorite whose legacy is no longer
+ * visible to the viewer (legacy_id null) has nowhere to go; legacies always can.
+ */
+function canOpenFavorite(item: FavoriteItem): boolean {
+  if (item.entity_type === 'legacy') return true;
+  return Boolean((item.entity as Record<string, string> | null)?.legacy_id);
+}
+
 function FavoriteCard({ item, onClick }: { item: FavoriteItem; onClick: () => void }) {
   if (!item.entity) return null;
 
+  const openable = canOpenFavorite(item);
+  const interactiveProps = openable
+    ? {
+        role: 'button',
+        tabIndex: 0,
+        onClick,
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onClick();
+          }
+        },
+      }
+    : { 'aria-disabled': true as const };
+
   return (
     <Card
-      role="button"
-      tabIndex={0}
-      className="overflow-hidden hover:shadow-md transition-shadow cursor-pointer p-4 space-y-2"
-      onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onClick();
-        }
-      }}
+      className={`overflow-hidden p-4 space-y-2 ${openable ? 'hover:shadow-md transition-shadow cursor-pointer' : ''}`}
+      {...interactiveProps}
     >
       <div className="flex items-center gap-2">
         <span className="inline-flex items-center rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-600 capitalize">
@@ -47,6 +64,12 @@ function FavoriteCard({ item, onClick }: { item: FavoriteItem; onClick: () => vo
       {(item.entity as Record<string, string>).biography && (
         <p className="text-xs text-neutral-500 line-clamp-2">
           {(item.entity as Record<string, string>).biography}
+        </p>
+      )}
+
+      {!openable && (
+        <p className="text-xs italic text-neutral-400" data-testid="favorite-unavailable-note">
+          {OPEN_FROM_LEGACY_NOTE}
         </p>
       )}
     </Card>
