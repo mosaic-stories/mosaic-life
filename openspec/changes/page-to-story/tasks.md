@@ -51,7 +51,7 @@ Depends on: 2. Parallel with: 1, 6.
 ## 4. Worker loop and lifespan (PR 4)
 Depends on: 3. Parallel with: 1, 6.
 
-- [ ] 4.1 [opus] Add `app/jobs/worker.py` (design D2). `JobWorker` runs `JOBS_WORKER_CONCURRENCY` claim loops with a 2 s idle sleep. For each claimed job it:
+- [x] 4.1 [opus] Add `app/jobs/worker.py` (design D2). `JobWorker` runs `JOBS_WORKER_CONCURRENCY` claim loops with a 2 s idle sleep. For each claimed job it:
   - calls the kind's provider check first, if it declares one, and on failure makes the job wait without calling the handler
   - runs the handler under `timeout_seconds`, with an automatic 30 s heartbeat task
   - cancels the handler when a heartbeat finds its lease taken
