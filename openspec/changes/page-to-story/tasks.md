@@ -200,12 +200,12 @@ Depends on: 9. Parallel with: 11, 13.
 ## 11. Web: sources panel and derived text (PR 11)
 Depends on: 9; `story-attachments`' story detail attachments. Parallel with: 10, 13.
 
-- [ ] 11.1 [sonnet] Add `features/capture/components/SourcesPanel.tsx`: source pages in order, each with a "Read the transcription" toggle using `listDerivedTexts`. It is written so `recording-to-story` can add a player per source without changing the panel's layout. In `StoryEditPage`, when the story has `source` attachments:
+- [x] 11.1 [sonnet] Add `features/capture/components/SourcesPanel.tsx`: source pages in order, each with a "Read the transcription" toggle using `listDerivedTexts`. It is written so `recording-to-story` can add a player per source without changing the panel's layout. In `StoryEditPage`, when the story has `source` attachments:
   - wide screens: a `ResizablePanelGroup` with sources at 40% and text at 60%
   - below `md`: a "Show the pages" disclosure above the editor
 
   No other change to the page. Verify with component tests (with sources, without sources, mobile), and a Playwright scenario at 390 px asserting no horizontal scroll
-- [ ] 11.2 [sonnet] Add the same transcription toggle under each source page on the read page, inside A's source rendering. Verify with a component test, then run `just validate-frontend`
+- [x] 11.2 [sonnet] Add the same transcription toggle under each source page on the read page, inside A's source rendering. Verify with a component test, then run `just validate-frontend`
 
 ## 12. Teller preset (PR 12)
 Depends on: 10; `story-told-by` merged. If this change reaches group 10 before `story-told-by` merges, move this group into `story-told-by`'s tasks instead.

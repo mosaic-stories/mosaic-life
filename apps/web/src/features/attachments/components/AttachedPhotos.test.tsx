@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -33,7 +33,6 @@ const porch = worldAttachmentWithMediaFixture({
 });
 const garden = worldAttachmentWithMediaFixture({
   position: 0,
-  role: 'source',
   media: worldMediaFixture({ id: 'm-garden', caption: null, filename: 'IMG_0042.jpg' }),
 });
 
@@ -90,6 +89,84 @@ describe('AttachedPhotos', () => {
     const { container } = renderRow();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(container).toBeEmptyDOMElement();
+  });
+
+  describe('source pages', () => {
+    const DERIVED = mswPath(worldPaths.derivedTexts);
+    const pageTwo = worldAttachmentWithMediaFixture({
+      position: 1,
+      role: 'source',
+      media: worldMediaFixture({ id: 'm-page-2' }),
+    });
+    const pageOne = worldAttachmentWithMediaFixture({
+      position: 0,
+      role: 'source',
+      media: worldMediaFixture({ id: 'm-page-1' }),
+    });
+
+    function derived(mediaId: string, text: string) {
+      return {
+        id: `d-${mediaId}`,
+        kind: 'transcription',
+        language: 'en',
+        text,
+        segments: null,
+        model: 'm',
+        requested_by_user_id: null,
+        created_at: '2026-01-01T00:00:00Z',
+      };
+    }
+
+    it('shows each source page in order with a closed transcription toggle, apart from the photos', async () => {
+      respondWith([porch, pageTwo, pageOne]);
+      renderRow();
+
+      const pages = await screen.findAllByTestId('source-item');
+      expect(pages).toHaveLength(2);
+      expect(within(pages[0]!).getByRole('img', { name: 'Page 1' })).toHaveAttribute(
+        'src',
+        pageOne.media.content_path,
+      );
+      expect(within(pages[1]!).getByRole('img', { name: 'Page 2' })).toHaveAttribute(
+        'src',
+        pageTwo.media.content_path,
+      );
+      const toggles = screen.getAllByRole('button', { name: 'Read the transcription' });
+      expect(toggles).toHaveLength(2);
+      toggles.forEach((toggle) => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+      // The illustration is still a thumbnail; the pages are not.
+      expect(screen.getAllByRole('button', { name: /view photo/i })).toHaveLength(1);
+    });
+
+    it('reads one page transcription as plain text when its toggle is opened', async () => {
+      const user = userEvent.setup();
+      let asked: string[] = [];
+      server.use(
+        http.get(DERIVED, ({ params }) => {
+          asked = [...asked, String(params.media_id)];
+          return HttpResponse.json([derived(String(params.media_id), 'Dear Anna,\n<b>not bold</b>')]);
+        }),
+      );
+      respondWith([pageOne, pageTwo]);
+      renderRow();
+
+      const [first] = await screen.findAllByRole('button', { name: 'Read the transcription' });
+      expect(asked).toEqual([]);
+      await user.click(first!);
+
+      const text = await screen.findByTestId('transcription-text');
+      expect(text).toHaveTextContent('Dear Anna, <b>not bold</b>');
+      expect(text.querySelector('b')).toBeNull();
+      expect(first).toHaveAttribute('aria-expanded', 'true');
+      expect(asked).toEqual(['m-page-1']);
+    });
+
+    it('does not make a list of pages when a story has only photos', async () => {
+      respondWith([porch]);
+      renderRow();
+      await screen.findByRole('button', { name: /view photo/i });
+      expect(screen.queryByTestId('source-item')).not.toBeInTheDocument();
+    });
   });
 
   it('renders nothing for an empty list', async () => {

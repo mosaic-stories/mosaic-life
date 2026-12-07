@@ -15,8 +15,11 @@ import {
   AudiencePanel,
   invalidateAudience,
   useAddPhotos,
+  useStoryAttachments,
   useStoryAudience,
 } from '@/features/attachments';
+import { SourcesLayout } from '@/features/capture/components/SourcesLayout';
+import { sourcePages } from '@/features/capture/sourcePages';
 import type { WorldStoryAudience } from '@/sdk/world';
 import { ApiError } from '@/lib/api/client';
 import type { TellerChoice, UpdateStoryInput } from '@/features/story/api/stories';
@@ -497,6 +500,9 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const activeStoryId = storyId ?? createdId;
   const audienceQuery = useStoryAudience(legacyId, activeStoryId, { visibility });
   const audience = audienceQuery.data;
+  // Source pages (a story made from a capture) show beside the text. The query
+  // is the same one the photo strip reads, so it costs no extra request.
+  const sources = sourcePages(useStoryAttachments(legacyId, activeStoryId).data?.attachments);
   useEffect(() => {
     if (!audience) return;
     setCaptured(audience.captured);
@@ -604,7 +610,9 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         </div>
       </div>
 
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+      <main
+        className={`${sources.length > 0 ? 'max-w-6xl' : 'max-w-3xl'} mx-auto px-4 sm:px-6 py-10 space-y-6`}
+      >
         <Input
           value={title}
           onChange={(e) => handleChange({ title: e.target.value })}
@@ -654,12 +662,14 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
           error={tellerError}
         />
 
-        <StoryEditor
-          content={content}
-          onChange={(markdown) => handleChange({ content: markdown })}
-          legacyId={legacyId}
-          placeholder="Start writing your story here..."
-        />
+        <SourcesLayout legacyId={legacyId} sources={sources}>
+          <StoryEditor
+            content={content}
+            onChange={(markdown) => handleChange({ content: markdown })}
+            legacyId={legacyId}
+            placeholder="Start writing your story here..."
+          />
+        </SourcesLayout>
 
         <AttachmentStrip legacyId={legacyId} storyId={activeStoryId} uploads={uploads} />
 
