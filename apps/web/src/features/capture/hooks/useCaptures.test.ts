@@ -95,6 +95,29 @@ describe('useCapture', () => {
     expect(asked).toBe(3);
   });
 
+  it('stops polling once the capture has failed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const statuses = ['working', 'failed'] as const;
+    let asked = 0;
+    server.use(
+      http.get(CAPTURE, () => {
+        const status = statuses[Math.min(asked, statuses.length - 1)];
+        asked += 1;
+        return HttpResponse.json(captureFixture({ status }));
+      }),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useCapture(LEGACY, CAPTURE_ID), { wrapper });
+    await waitFor(() => expect(result.current.data?.status).toBe('working'));
+
+    await act(() => vi.advanceTimersByTimeAsync(CAPTURE_POLL_MS));
+    await waitFor(() => expect(result.current.data?.status).toBe('failed'));
+    expect(asked).toBe(2);
+
+    await act(() => vi.advanceTimersByTimeAsync(CAPTURE_POLL_MS * 3));
+    expect(asked).toBe(2);
+  });
+
   it('does not poll while the document is hidden', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let asked = 0;

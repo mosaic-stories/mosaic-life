@@ -91,15 +91,22 @@ def require_contributor(access: KnowledgeAccess) -> None:
         raise HTTPException(status_code=403, detail=CONTRIBUTE_FORBIDDEN)
 
 
-async def enforce_capture_limit(db: AsyncSession, user_id: UUID) -> None:
+async def enforce_capture_limit(
+    db: AsyncSession, user_id: UUID, *, commit: bool = True
+) -> None:
     """Count one capture request against the ``capture`` bucket, or answer 429.
 
-    ``enforce_ai_rate_limit`` commits the session, so call it before any write
-    the request makes.
+    By default ``enforce_ai_rate_limit`` commits the session, so call it before
+    any write the request makes. With ``commit=False`` the count is committed
+    with the caller's own transaction, or dropped if that is rolled back.
     """
     try:
         await enforce_ai_rate_limit(
-            db, user_id, bucket=RATE_LIMIT_BUCKET, thresholds=CAPTURE_THRESHOLDS
+            db,
+            user_id,
+            bucket=RATE_LIMIT_BUCKET,
+            thresholds=CAPTURE_THRESHOLDS,
+            commit=commit,
         )
     except AIRateLimitError as exc:
         raise HTTPException(
@@ -405,11 +412,12 @@ async def retry_capture(
         user_id = access.user_id
         legacy_id = access.legacy_id
 
-        await enforce_capture_limit(db, user_id)
-
         try:
             # Locked and re-checked: the state may have moved since the read.
+            # The limit is counted after that check and committed with the
+            # retry, so a retry refused as 409 never uses up quota.
             capture = await _locked_failed_capture(db, capture_id)
+            await enforce_capture_limit(db, user_id, commit=False)
             earlier = await db.scalar(
                 select(func.count(Job.id)).where(
                     Job.dedupe_key.like(f"capture:{capture_id}:retry:%")

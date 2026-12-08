@@ -44,6 +44,7 @@ async def enforce_ai_rate_limit(
     *,
     bucket: str,
     thresholds: list[tuple[int, int]],
+    commit: bool = True,
 ) -> None:
     """Enforce ordered per-user frequency thresholds for an AI bucket.
 
@@ -52,7 +53,9 @@ async def enforce_ai_rate_limit(
     200/hour). Raises `AIRateLimitError` on the first threshold whose count
     meets or exceeds its `max_count`. On success, records a new
     `AIRateLimitEvent` row and opportunistically prunes rows older than the
-    largest configured window.
+    largest configured window. With ``commit=False`` the event is only added
+    to the session, so the caller can commit it with the change it pays for
+    and a refusal after the check leaves nothing counted.
 
     Always observes the highest count/max_count ratio seen across the
     thresholds actually checked into `AI_RATE_LIMIT_USAGE_RATIO`, whether or
@@ -133,4 +136,5 @@ async def enforce_ai_rate_limit(
         )
     )
 
-    await db.commit()
+    if commit:
+        await db.commit()

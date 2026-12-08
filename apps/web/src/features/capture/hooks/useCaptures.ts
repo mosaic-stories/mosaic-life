@@ -45,9 +45,15 @@ function isSettledError(error: unknown): boolean {
   return error instanceof WorldApiError && (error.status === 403 || error.status === 404);
 }
 
+/** `ready` and `failed` change only when the member acts, not by themselves. */
+function isTerminal(status: WorldCapture['status'] | undefined): boolean {
+  return status === 'ready' || status === 'failed';
+}
+
 /**
- * One capture. Read again every 3 s until it is `ready`, but only while the
- * document is visible (TanStack pauses the interval in a hidden tab and reads
+ * One capture. Read again every 3 s until it is `ready` or `failed` (both stay
+ * as they are until the member acts, and each action refreshes the query), but
+ * only while the document is visible (TanStack pauses the interval in a hidden tab and reads
  * once when the tab returns). A 403 or 404 is not retried or polled.
  */
 export function useCapture(legacyId: string, captureId: string) {
@@ -57,7 +63,7 @@ export function useCapture(legacyId: string, captureId: string) {
     enabled: Boolean(legacyId && captureId),
     retry: (count, error) => !isSettledError(error) && count < 2,
     refetchInterval: (query) =>
-      query.state.data?.status === 'ready' || isSettledError(query.state.error)
+      isTerminal(query.state.data?.status) || isSettledError(query.state.error)
         ? false
         : CAPTURE_POLL_MS,
     refetchIntervalInBackground: false,

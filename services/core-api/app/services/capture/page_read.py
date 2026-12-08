@@ -70,6 +70,7 @@ from .draft import (
 )
 from .hooks import capture_on_failed, capture_on_waiting
 from .images import prepare_page_image
+from .removal import delete_captures
 from .tidy import page_tidy
 
 logger = logging.getLogger(__name__)
@@ -336,6 +337,30 @@ async def _write_page(
     return written
 
 
+async def _settle_withdrawn(db: AsyncSession, capture_id: UUID) -> None:
+    """Leave the capture somewhere the member can act on after a withdrawal.
+
+    The capture itself is gone, or already has its draft: nothing to do. Every
+    page withdrawn: nothing remains to read or write, so the capture is
+    removed (the progress page then answers 404 and stops polling). Some pages
+    remain but one was withdrawn while the text was tidied: the job fails so
+    the member can try again or write it themselves.
+    """
+    await db.rollback()
+    current = await db.get(Capture, capture_id, populate_existing=True)
+    if current is None or current.status == STATUS_READY:
+        return
+    remaining = await db.scalar(
+        select(func.count())
+        .select_from(CaptureMedia)
+        .where(CaptureMedia.capture_id == capture_id)
+    )
+    if remaining:
+        raise PermanentJobError("pages_withdrawn")
+    await delete_captures(db, Capture.id == capture_id)
+    await db.commit()
+
+
 async def _draft(ctx: JobContext, capture_id: UUID) -> None:
     """Make the capture's draft, mapping refusals to job outcomes."""
 
@@ -356,11 +381,11 @@ async def _draft(ctx: JobContext, capture_id: UUID) -> None:
                 before_commit=before_commit,
             )
         except CaptureWithdrawnError:
-            # The capture or a page was withdrawn: nothing is left to do.
             logger.info(
                 "capture.withdrawn",
                 extra={"capture_id": str(capture_id), "job_id": str(ctx.job_id)},
             )
+            await _settle_withdrawn(db, capture_id)
             return
         except CaptureNotAllowedError as exc:
             raise PermanentJobError("not_allowed") from exc

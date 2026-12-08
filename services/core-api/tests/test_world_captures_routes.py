@@ -885,6 +885,45 @@ class TestRateLimit:
         await db_session.refresh(capture)
         assert capture.status == STATUS_FAILED
 
+    async def test_a_retry_refused_after_the_read_counts_nothing(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        kg_world: World,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        capture, _, _ = await _capture(
+            db_session,
+            member,
+            legacy,
+            ["one"],
+            status=STATUS_FAILED,
+            job_status=JOB_FAILED,
+        )
+        real = create_module.get_own_capture
+
+        async def read_then_lose_the_race(*args: Any, **kwargs: Any) -> Capture:
+            found = await real(*args, **kwargs)
+            # Another retry wins between this read and the locked re-check.
+            await db_session.execute(
+                update(Capture)
+                .where(Capture.id == capture.id)
+                .values(status=STATUS_PENDING)
+            )
+            await db_session.commit()
+            return found
+
+        monkeypatch.setattr(create_module, "get_own_capture", read_then_lose_the_race)
+        events_before = (await _counts(db_session))["limit_events"]
+
+        response = await client.post(
+            f"{_base(legacy)}/{capture.id}/retry", headers=_h(member)
+        )
+
+        assert response.status_code == 409
+        assert (await _counts(db_session))["limit_events"] == events_before
+
 
 class TestAtomicCreate:
     async def test_a_failure_after_the_job_is_queued_rolls_back_both(

@@ -676,6 +676,51 @@ class TestWithdrawal:
         assert [a.media_id for a in sources] == [media[0].id, media[2].id]
         assert (await _get(sessions, Capture, capture.id)).story_id == story.id
 
+    async def test_every_page_withdrawn_before_the_draft_removes_the_capture(
+        self,
+        sessions: Sessions,
+        reader: FakeReader,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        author, _, capture, media, job = await _scene(sessions)
+
+        async def withdraw_all_then_tidy(texts: list[str]) -> TidyResult:
+            async with sessions() as db:
+                for item in media:
+                    await delete_media(db, author.id, item.id)
+            return await page_tidy(texts)
+
+        monkeypatch.setattr(page_read, "page_tidy", withdraw_all_then_tidy)
+
+        await _claim_and_run(sessions, job.id)
+
+        # Nothing is left to read or write, so no capture is left "working".
+        assert (await _get(sessions, Job, job.id)).status == STATUS_SUCCEEDED
+        assert await _count(sessions, Capture) == 0
+        assert await _count(sessions, Story) == 0
+
+    async def test_one_page_withdrawn_while_tidying_fails_the_capture(
+        self,
+        sessions: Sessions,
+        reader: FakeReader,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        author, _, capture, media, job = await _scene(sessions)
+
+        async def withdraw_one_then_tidy(texts: list[str]) -> TidyResult:
+            async with sessions() as db:
+                await delete_media(db, author.id, media[1].id)
+            return await page_tidy(texts)
+
+        monkeypatch.setattr(page_read, "page_tidy", withdraw_one_then_tidy)
+
+        await _claim_and_run(sessions, job.id)
+
+        # The member can try again or write it themselves.
+        assert (await _get(sessions, Job, job.id)).status == JOB_FAILED
+        assert (await _get(sessions, Capture, capture.id)).status == STATUS_FAILED
+        assert await _count(sessions, Story) == 0
+
     async def test_capture_deleted_before_the_draft_commits_makes_no_story(
         self,
         sessions: Sessions,

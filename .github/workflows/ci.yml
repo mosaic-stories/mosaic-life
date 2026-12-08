@@ -108,7 +108,7 @@ jobs:
       - name: Check bundle size
         run: |
           SIZE=$(du -sb dist/ | cut -f1)
-          MAX_SIZE=$((13 * 1024 * 1024 / 4))  # 3.25 MiB to allow short-term headroom
+          MAX_SIZE=$((7 * 1024 * 1024 / 2))  # 3.5 MiB; main was at 3.25 MiB, page-to-story adds ~24 KB
           echo "Bundle size: $SIZE bytes"
           echo "Max allowed: $MAX_SIZE bytes"
           if [ $SIZE -gt $MAX_SIZE ]; then
