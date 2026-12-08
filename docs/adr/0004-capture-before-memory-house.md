@@ -1,6 +1,6 @@
 # ADR 0004: Capture before the Memory House; jobs in PostgreSQL
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-06
 Deciders: Core Team
 Consulted: [Capture, Tellers and Circles](../design/2026-12-capture-and-circles/design.md), [Phase 1 plan](../design/2026-12-capture-and-circles/phase-1-plan.md), `openspec/changes/page-to-story/` (proposal, design D2 and D11), [ADR 0003](0003-postgres-knowledge-store.md), [ADR 0002](0002-lean-ecs-runtime-with-eks-return-path.md)

@@ -8,7 +8,7 @@ Each group below lands as one PR of under 400 LOC and carries its own tests. Gro
 Depends on: approval of this change. Parallel with: 2, 6.
 
 - [x] 1.1 [sonnet] Write `docs/adr/0004-capture-before-memory-house.md` (design D11). It records the new order after the question engine and the jobs worker running inside core-api, with the separate-service alternative. Add a dated note to ADR 0003's "Follow-on Changes" pointing to it. Check that every relative link resolves (`grep -o '](\.[^)]*)'` and open each path)
-- [ ] 1.2 [owner] Review and accept ADR 0004
+- [x] 1.2 [owner] Review and accept ADR 0004
 
 ## 2. Jobs table, registry and enqueue (PR 2)
 Depends on: approval of this change. Parallel with: 1, 6.
@@ -195,7 +195,7 @@ Depends on: 9. Parallel with: 11, 13.
 
   Nothing is uploaded before "Read these pages". Verify with component tests for ordering, the upload sequence and no request before the button
 - [x] 10.3 [sonnet] Add the progress page at `/legacy/:legacyId/capture/:captureId`, with copy per state, "Write it myself" on `waiting` and `failed`, and "Try again" on `failed`, replacing the route with the draft's edit page on `ready`. Add the quiet legacy-page line from `useOpenCaptures` above the Stories section. Turn "Add Story" in `ProfileHeader.tsx` into a two-item menu (advocate and above only). Verify with component tests for each state and control, the line's presence and absence, and the menu for advocate and admirer. Then run `just validate-frontend`
-- [ ] 10.4 [owner] Review the capture copy (picker, progress, waiting, failed, try again, legacy page line) against the product's warm register before merge
+- [x] 10.4 [owner] Review the capture copy (picker, progress, waiting, failed, try again, legacy page line) against the product's warm register before merge
 
 ## 11. Web: sources panel and derived text (PR 11)
 Depends on: 9; `story-attachments`' story detail attachments. Parallel with: 10, 13.
