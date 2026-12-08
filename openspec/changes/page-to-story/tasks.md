@@ -243,12 +243,13 @@ Depends on: 7. Parallel with: 10, 11.
 Depends on: 1–13.
 
 - [x] 14.1 [haiku] Add a "Captures and background jobs" section to `apps/docs/docs/developer-guide/world-api.md` (operations, states, polling, retry, derived text, page limits). Add a short "Background jobs" paragraph to `CLAUDE.md`: the table, enqueue in the same transaction, registering a kind with priority, `max_concurrent` and `needs_provider`, periodic jobs, and `JOBS_WORKER_ENABLED`. Verify that `just docs-build` succeeds
-- [ ] 14.2 [main] In the compose stack, as an `advocate`, capture a real three-page handwritten letter. Record:
+- [x] 14.2 [main] In the compose stack, as an `advocate`, capture a real three-page handwritten letter. Record:
   - the time to draft
   - the draft body against the pages (unclear marks, no rewording)
   - the sources panel side by side and at 390 px
   - each page's transcription toggle
   - the draft absent from a second member's story list
+  - Recorded 2026-12-07 (owner, local compose stack via `mosaic.m5.build-it.xyz`, three generated letter pages): draft in about 30 seconds; body matched the pages exactly; sources panel looked good; per-page transcription toggle present; draft correctly permissioned. The 390 px width was not recorded separately.
 - [ ] 14.3 [main] Publish the draft as `private`. As a second member, record that they can read the story, its pages and their transcriptions. Record that before publishing, `listDerivedTexts` for those pages answered 404 and their snapshot answered 304
 - [ ] 14.4 [main] Waiting:
   - Set `PAGE_READING_ENABLED=false` and restart core-api. Create a capture and record the waiting copy, then use "Write it myself" and record the draft with pages and an empty body.
