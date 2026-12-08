@@ -165,6 +165,14 @@ class Settings(BaseModel):
         os.getenv("CHANGE_SUMMARY_TIMEOUT_SECONDS", "10")
     )
 
+    # Page reading (page-to-story). Off parks ``page.read`` jobs as waiting
+    # (the ``llm_images`` provider check) until it is turned on again.
+    page_reading_enabled: bool = _as_bool(os.getenv("PAGE_READING_ENABLED"), True)
+    # A model alias from bedrock_models.yaml (or the provider's model id).
+    page_reading_model_id: str = os.getenv("PAGE_READING_MODEL_ID", "claude-sonnet-5-5")
+    # Longest image edge sent to the model.
+    page_reading_max_edge_px: int = int(os.getenv("PAGE_READING_MAX_EDGE_PX", "1568"))
+
     # Internal API token for CronJob endpoints (cleanup, etc.)
     internal_api_token: str | None = os.getenv("INTERNAL_API_TOKEN")
 
@@ -177,6 +185,15 @@ class Settings(BaseModel):
     # governs whether AI context reads the result.
     knowledge_extraction_enabled: bool = _as_bool(
         os.getenv("KNOWLEDGE_EXTRACTION_ENABLED"), True
+    )
+
+    # In-process job worker (app/jobs). The worker runs claim loops in the
+    # core-api process; turn it off to leave queued jobs untouched.
+    jobs_worker_enabled: bool = _as_bool(os.getenv("JOBS_WORKER_ENABLED"), True)
+    jobs_worker_concurrency: int = int(os.getenv("JOBS_WORKER_CONCURRENCY", "2"))
+    # How long shutdown waits for running handlers before releasing their jobs.
+    jobs_shutdown_grace_seconds: float = float(
+        os.getenv("JOBS_SHUTDOWN_GRACE_SECONDS", "20")
     )
 
     # World API event stream (GET /api/world/v1/legacies/{id}/events). The flag

@@ -80,6 +80,90 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/world/v1/legacies/{legacy_id}/captures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the caller's captures (experimental)
+         * @description **Experimental.** The caller's own captures in this legacy, newest first, at most 20. With `open=true`, only those that have not become a draft (every status but `ready`). Other members' captures are never listed.
+         */
+        get: operations["listCaptures"];
+        put?: never;
+        /**
+         * Capture written pages as a story (experimental)
+         * @description **Experimental.** Creates a capture of kind `page` from one to ten page images, in the order given, and queues their reading. Answers 202 with the capture, which starts `pending`; poll `getCapture` until it is `ready` and read `story_id`. Each page must be a confirmed JPEG, PNG or WebP image the caller uploaded through `createMediaUpload` for this legacy and has not shared with anyone (not in a gallery, not in another's story): otherwise 422 and nothing is created. `question_id` must be one of the caller's open questions in this legacy (422 otherwise); the draft then begins with it as a quote. `teller` takes the choice a story takes and is checked here; when the draft is made a choice the rules refuse leaves the draft without a teller. Requires role `advocate` or above (403). Limited to 20 captures an hour and 60 a day per member (429 with `Retry-After`); the limit is checked before anything is written.
+         */
+        post: operations["createCapture"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/captures/{capture_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one capture (experimental)
+         * @description **Experimental.** The caller's own capture and where it has got to. Another member's capture, and one that does not exist, both answer 404. It carries no error text: `failed` is the whole story, and `can_write_myself` and `can_retry` say what the member may do next.
+         */
+        get: operations["getCapture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/captures/{capture_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write it myself: make a draft from the pages (experimental)
+         * @description **Experimental.** Turns a `waiting` or `failed` capture into an author-only draft with the pages attached as its source and an empty body (or only the question quote), and stops the reading. Returns the capture, now `ready`, with `story_id`. Any other state answers 409 and changes nothing. Requires role `advocate` or above (403). 404 for a capture that is not the caller's.
+         */
+        post: operations["draftCapture"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/captures/{capture_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try reading a failed capture again (experimental)
+         * @description **Experimental.** Starts a fresh reading of a `failed` capture with its own attempts; text already read is kept, so only the unread pages are read again. Returns the capture, now `pending`. Counts against the capture limit (429 with `Retry-After`). Any state but `failed` answers 409 and changes nothing. Requires role `advocate` or above (403). 404 for a capture that is not the caller's.
+         */
+        post: operations["retryCapture"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/confirm": {
         parameters: {
             query?: never;
@@ -212,6 +296,26 @@ export type paths = {
          * @description **Experimental.** Redirects (307) to a fresh signed address for the file, valid for at most five minutes. Follow it at once and do not keep it. The caller's right to read the item is checked on every request, including each range request. 404 for an item the caller may not read, and for one that is neither in this legacy's gallery nor attached to a story of this legacy that the caller can read. The response is `Cache-Control: private, no-store`.
          */
         get: operations["getMediaContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/derived-texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a media item's derived text (experimental)
+         * @description **Experimental.** Every text a machine made from one media item (a page's `transcription`, an audio `transcript`, a photo's `description`), oldest first, with its language, timed segments when it has them, model, requester and time. An item with none answers an empty list. Readable exactly when the item is: 404 for an item the caller may not read (such as a page attached only to another member's draft), for one outside this legacy, and for one that does not exist, all alike. The response is `Cache-Control: private, no-store`.
+         */
+        get: operations["listDerivedTexts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -632,6 +736,40 @@ export type components = {
             user_id: string;
         };
         /**
+         * MemberTellerChoice
+         * @description A non-pending member of one of the story's legacies.
+         */
+        MemberTellerChoice: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "member";
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /**
+         * NewTellerChoice
+         * @description A new person without an account, created by the author.
+         */
+        NewTellerChoice: {
+            /**
+             * Confirmation
+             * @enum {string}
+             */
+            confirmation: "knows" | "deceased";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "new";
+            /** Name */
+            name: string;
+        };
+        /**
          * NodeListResponse
          * @description A page of entities.
          */
@@ -705,6 +843,27 @@ export type components = {
             page: number;
         };
         /**
+         * PersonTellerChoice
+         * @description An existing person the author can see in one of the story's legacies.
+         */
+        PersonTellerChoice: {
+            /**
+             * Confirmation
+             * @description Required when the person has no account
+             */
+            confirmation?: ("knows" | "deceased") | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "person";
+            /**
+             * Person Id
+             * Format: uuid
+             */
+            person_id: string;
+        };
+        /**
          * SpanRange
          * @description A span of a recording or video, in milliseconds.
          */
@@ -713,6 +872,27 @@ export type components = {
             end_ms: number;
             /** Start Ms */
             start_ms: number;
+        };
+        /**
+         * SubjectTellerChoice
+         * @description The subject of one of the story's legacies.
+         */
+        SubjectTellerChoice: {
+            /**
+             * Confirmation
+             * @description Required when the subject has no account
+             */
+            confirmation?: ("knows" | "deceased") | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "subject";
+            /**
+             * Legacy Id
+             * Format: uuid
+             */
+            legacy_id: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -852,6 +1032,116 @@ export type components = {
             via_legacy_id?: string | null;
         };
         /**
+         * WorldCapture
+         * @description A member's capture and where it has got to. It carries no error text.
+         */
+        WorldCapture: {
+            /**
+             * Can Retry
+             * @description The member may try reading again (`retryCapture`): the capture is `failed`.
+             */
+            can_retry: boolean;
+            /**
+             * Can Write Myself
+             * @description The member may turn the pages into a draft by hand (`draftCapture`): the capture is `waiting` or `failed`.
+             */
+            can_write_myself: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "page";
+            /** Pages */
+            pages: components["schemas"]["WorldCapturePage"][];
+            /**
+             * Question Id
+             * @description The question this capture answers, if any.
+             */
+            question_id: string | null;
+            /**
+             * Status
+             * @description `pending` until a worker picks it up, `working`, `waiting` while reading is unavailable, `ready` once the draft exists and `failed` when the page could not be read.
+             * @enum {string}
+             */
+            status: "pending" | "working" | "waiting" | "ready" | "failed";
+            /**
+             * Story Id
+             * @description The draft this capture made, once `ready`.
+             */
+            story_id: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Waiting Reason
+             * @description Why a `waiting` capture waits: `no_provider` means reading is not available right now. Null otherwise.
+             */
+            waiting_reason: "no_provider" | null;
+        };
+        /**
+         * WorldCaptureCreate
+         * @description Body of ``createCapture``.
+         *
+         *     Fields a later change adds (other kinds' media rules) are ignored, not
+         *     rejected, so a client written against a newer contract still works.
+         */
+        WorldCaptureCreate: {
+            /**
+             * Kind
+             * @description `page`: photographed pages of writing.
+             * @constant
+             */
+            kind: "page";
+            /**
+             * Media Ids
+             * @description One to ten confirmed, private page images the caller uploaded to this legacy, in reading order. Each may appear once.
+             */
+            media_ids: string[];
+            /**
+             * Question Id
+             * @description One of the caller's open questions in this legacy. The draft begins with it as a quote and records it as answered.
+             */
+            question_id?: string | null;
+            /**
+             * Teller
+             * @description Who told the story: the same choice a story takes. Checked here and applied when the draft is made. Omit or send null for the author.
+             */
+            teller?: (components["schemas"]["SubjectTellerChoice"] | components["schemas"]["MemberTellerChoice"] | components["schemas"]["PersonTellerChoice"] | components["schemas"]["NewTellerChoice"]) | null;
+        };
+        /**
+         * WorldCaptureList
+         * @description The caller's captures in one legacy, newest first.
+         */
+        WorldCaptureList: {
+            /** Captures */
+            captures: components["schemas"]["WorldCapture"][];
+        };
+        /** WorldCapturePage */
+        WorldCapturePage: {
+            /**
+             * Media Id
+             * Format: uuid
+             */
+            media_id: string;
+            /**
+             * Position
+             * @description 0-based reading order.
+             */
+            position: number;
+        };
+        /**
          * WorldClaim
          * @description One fact about an entity. Either an edge (`object_node_id`) or a value.
          */
@@ -917,6 +1207,52 @@ export type components = {
             kind: "extraction" | "member" | "app";
             /** Model Id */
             model_id?: string | null;
+        };
+        /**
+         * WorldDerivedText
+         * @description One machine-made text of a media item the caller can read.
+         */
+        WorldDerivedText: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @description `transcription` (a written page), `transcript` (audio) or `description` (a photo).
+             * @enum {string}
+             */
+            kind: "transcription" | "transcript" | "description";
+            /**
+             * Language
+             * @description Language of the text, when known.
+             */
+            language?: string | null;
+            /**
+             * Model
+             * @description The model that produced the text.
+             */
+            model: string;
+            /**
+             * Requested By User Id
+             * @description The member whose action produced the text; resolves in `users`. Null when there was none or their account was deleted.
+             */
+            requested_by_user_id?: string | null;
+            /**
+             * Segments
+             * @description Timed segments (`[{start_ms, end_ms, speaker, text}]`) for audio transcripts; null otherwise.
+             */
+            segments?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Text */
+            text: string;
         };
         /** WorldEvidence */
         WorldEvidence: {
@@ -1935,6 +2271,292 @@ export interface operations {
             };
         };
     };
+    listCaptures: {
+        parameters: {
+            query?: {
+                /** @description Only captures that are not `ready`. */
+                open?: boolean;
+            };
+            header?: never;
+            path: {
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldCaptureList"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createCapture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorldCaptureCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldCapture"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A page is not the caller's confirmed, private image uploaded to this legacy, is already shared, there are not one to ten distinct pages, or the question is not open. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Over the `capture` limit (20 an hour, 60 a day). Nothing is created. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit's window has passed. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getCapture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                capture_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldCapture"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such capture of the caller's in this legacy */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draftCapture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                capture_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldCapture"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such capture of the caller's in this legacy */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The capture is not `waiting` or `failed` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retryCapture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                capture_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldCapture"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member, or a role below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such capture of the caller's in this legacy */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The capture is not `failed` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Over the `capture` limit (20 an hour, 60 a day). Nothing is created. */
+            429: {
+                headers: {
+                    /** @description Seconds until the limit's window has passed. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     confirmClaim: {
         parameters: {
             query?: never;
@@ -2306,6 +2928,59 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such media in this legacy, or not readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listDerivedTexts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldDerivedText"][];
+                };
             };
             /** @description Not signed in */
             401: {

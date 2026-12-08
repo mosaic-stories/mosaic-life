@@ -74,10 +74,16 @@ vi.mock('@/components/seo', () => ({
 }));
 
 vi.mock('./ProfileHeader', () => ({
-  default: (props: { canAddStory?: boolean; canRequestAccess?: boolean; canManageLegacy?: boolean }) => (
+  default: (props: {
+    canAddStory?: boolean;
+    canCapture?: boolean;
+    canRequestAccess?: boolean;
+    canManageLegacy?: boolean;
+  }) => (
     <div
       data-testid="profile-header"
       data-can-add-story={String(props.canAddStory)}
+      data-can-capture={String(props.canCapture)}
       data-can-request-access={String(props.canRequestAccess)}
       data-can-manage-legacy={String(props.canManageLegacy)}
     />
@@ -102,6 +108,10 @@ vi.mock('./StoriesSection', () => ({
   default: (props: { canAddStory?: boolean }) => (
     <div data-testid="stories-section" data-can-add-story={String(props.canAddStory)} />
   ),
+}));
+
+vi.mock('@/features/capture/components/OpenCapturesLine', () => ({
+  default: () => <div data-testid="open-captures-line" />,
 }));
 
 vi.mock('./MediaSection', () => ({
@@ -305,5 +315,28 @@ describe('LegacyProfile', () => {
     expect(mocks.memberProfileHook).toHaveBeenCalledWith('legacy-1', {
       enabled: false,
     });
+  });
+  it('shows the open captures line and the capture entry to an advocate', () => {
+    mocks.legacy = {
+      ...mocks.legacy,
+      members: [{ email: 'test@example.com', role: 'advocate' }],
+    };
+
+    render(<LegacyProfile legacyId="legacy-1" />);
+
+    expect(screen.getByTestId('open-captures-line')).toBeInTheDocument();
+    expect(screen.getByTestId('profile-header')).toHaveAttribute('data-can-capture', 'true');
+  });
+
+  it('shows neither the line nor the capture entry to an admirer', () => {
+    mocks.legacy = {
+      ...mocks.legacy,
+      members: [{ email: 'test@example.com', role: 'admirer' }],
+    };
+
+    render(<LegacyProfile legacyId="legacy-1" />);
+
+    expect(screen.queryByTestId('open-captures-line')).not.toBeInTheDocument();
+    expect(screen.getByTestId('profile-header')).toHaveAttribute('data-can-capture', 'false');
   });
 });

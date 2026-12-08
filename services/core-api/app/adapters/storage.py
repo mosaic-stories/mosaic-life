@@ -53,6 +53,25 @@ def verify_local_download_url(
     return _now() < expires
 
 
+class StorageReadError(Exception):
+    """A stored object could not be read."""
+
+
+class ObjectNotFoundError(StorageReadError):
+    """The object does not exist."""
+
+
+class ObjectTooLargeError(StorageReadError):
+    """The object is larger than the caller's ``max_bytes``."""
+
+    def __init__(self, path: str, max_bytes: int, size: int | None = None):
+        detail = f"{size} bytes" if size is not None else "more than the limit"
+        super().__init__(f"Object {path!r} is {detail}; the limit is {max_bytes} bytes")
+        self.path = path
+        self.max_bytes = max_bytes
+        self.size = size
+
+
 class StorageAdapter(ABC):
     """Abstract base class for storage adapters."""
 
@@ -81,6 +100,19 @@ class StorageAdapter(ABC):
 
         Returns:
             File size in bytes, or None if the file does not exist.
+        """
+        pass
+
+    @abstractmethod
+    def read_bytes(self, path: str, max_bytes: int) -> bytes:
+        """Read the whole object at ``path`` into memory.
+
+        The read is synchronous; async callers run it in a thread.
+
+        Raises:
+            ObjectNotFoundError: If the object does not exist.
+            ObjectTooLargeError: If the object is larger than ``max_bytes``.
+                Nothing past the limit is read.
         """
         pass
 
@@ -138,6 +170,21 @@ class LocalStorageAdapter(StorageAdapter):
         if not full_path.exists() or not full_path.is_file():
             return None
         return full_path.stat().st_size
+
+    def read_bytes(self, path: str, max_bytes: int) -> bytes:
+        """Read a local file, refusing one larger than ``max_bytes``."""
+        base = self.base_path.resolve()
+        full_path = (base / path).resolve()
+        if not full_path.is_relative_to(base) or not full_path.is_file():
+            raise ObjectNotFoundError(f"Object {path!r} does not exist")
+        size = full_path.stat().st_size
+        if size > max_bytes:
+            raise ObjectTooLargeError(path, max_bytes, size)
+        with full_path.open("rb") as f:
+            data = f.read(max_bytes + 1)
+        if len(data) > max_bytes:  # grew while reading
+            raise ObjectTooLargeError(path, max_bytes)
+        return data
 
     def delete_file(self, path: str) -> None:
         """Delete file from local storage."""
@@ -242,6 +289,26 @@ class S3StorageAdapter(StorageAdapter):
             return int(response["ContentLength"])
         except ClientError:
             return None
+
+    def read_bytes(self, path: str, max_bytes: int) -> bytes:
+        """Read an S3 object, refusing one larger than ``max_bytes``."""
+        try:
+            response = self._ops_client.get_object(Bucket=self.bucket, Key=path)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
+                raise ObjectNotFoundError(f"Object {path!r} does not exist") from e
+            raise
+        body = response["Body"]
+        try:
+            size = int(response.get("ContentLength", 0))
+            if size > max_bytes:
+                raise ObjectTooLargeError(path, max_bytes, size)
+            data = bytes(body.read(max_bytes + 1))
+            if len(data) > max_bytes:
+                raise ObjectTooLargeError(path, max_bytes)
+            return data
+        finally:
+            body.close()
 
     def delete_file(self, path: str) -> None:
         """Delete file from S3."""

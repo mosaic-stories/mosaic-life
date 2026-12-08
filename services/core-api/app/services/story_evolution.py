@@ -20,6 +20,7 @@ from app.models.story import Story
 from app.models.story_evolution import StoryEvolutionSession
 from app.models.story_version import StoryVersion
 from app.services import capture_rules, story_audience
+from app.services.ai_usage import usage_scope
 from app.services.knowledge import remove_story_knowledge
 from app.services.story_access import require_story_write_access
 from app.services.teller import notify_named_tellers, remove_unused_person
@@ -364,13 +365,19 @@ async def generate_opening_message(
         # Generate the opening message (collect streamed chunks)
         try:
             chunks: list[str] = []
-            async for chunk in llm_provider.stream_generate(
-                messages=[{"role": "user", "content": _OPENING_INSTRUCTION}],
-                system_prompt=system_prompt,
-                model_id=persona.model_id,
-                max_tokens=persona.max_tokens,
+            async with usage_scope(
+                session.created_by,
+                primary.legacy_id if primary else None,
+                "story.evolution",
+                model=persona.model_id,
             ):
-                chunks.append(chunk)
+                async for chunk in llm_provider.stream_generate(
+                    messages=[{"role": "user", "content": _OPENING_INSTRUCTION}],
+                    system_prompt=system_prompt,
+                    model_id=persona.model_id,
+                    max_tokens=persona.max_tokens,
+                ):
+                    chunks.append(chunk)
 
             opening_text = "".join(chunks).strip()
             if not opening_text:

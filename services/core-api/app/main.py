@@ -16,6 +16,12 @@ from prometheus_client import (
 
 from .config import get_settings
 from .logging import configure_logging
+from .jobs.sweeper import sweep_once
+from .jobs.worker import JobWorker
+
+# Job kinds register when their module is imported; ``python -m app.jobs``
+# imports this module, so both processes claim the same kinds.
+from .services.capture import page_read as _page_read  # noqa: F401  (page.read)
 from .observability.tracing import configure_tracing
 from .services.media_storage_cleanup import run_storage_cleanup_worker
 from .health import router as health_router
@@ -45,6 +51,8 @@ from .routes.world_snapshot import router as world_snapshot_router
 from .routes.world_questions import router as world_questions_router
 from .routes.world_waiting import router as world_waiting_router
 from .routes.world_media import router as world_media_router
+from .routes.world_captures import router as world_captures_router
+from .routes.world_derived_texts import router as world_derived_texts_router
 from .routes.world_people import router as world_people_router
 from .routes.story_context import router as story_context_router
 from .routes.story_response import router as story_response_router
@@ -81,9 +89,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logging.getLogger(__name__).info("core-api.start", extra={"env": settings.env})
     cleanup_stop = asyncio.Event()
     cleanup_task = asyncio.create_task(run_storage_cleanup_worker(cleanup_stop))
+    job_worker: JobWorker | None = None
     try:
+        if settings.jobs_worker_enabled:
+            job_worker = JobWorker(
+                concurrency=settings.jobs_worker_concurrency,
+                grace_seconds=settings.jobs_shutdown_grace_seconds,
+                sweep=sweep_once,
+            )
+            await job_worker.start()
         yield
     finally:
+        if job_worker is not None:
+            try:
+                await job_worker.stop()
+            except Exception:
+                logger.exception("jobs.worker_stop_failed")
         cleanup_stop.set()
         cleanup_task.cancel()
         try:
@@ -212,6 +233,8 @@ app.include_router(world_events_router)
 app.include_router(world_waiting_router)
 app.include_router(world_questions_router)
 app.include_router(world_media_router)
+app.include_router(world_captures_router)
+app.include_router(world_derived_texts_router)
 app.include_router(world_people_router)
 app.include_router(story_context_router)
 app.include_router(story_response_router)

@@ -15,7 +15,8 @@ Status codes: 403 for a non-author, 404 for another author's draft, a missing
 attachment, or a story outside the route's legacy (``load_story_in_legacy``),
 422 for malformed input,
 unowned or unconfirmed media, a story already holding the maximum, and a
-``source`` that would be placed publicly (``capture_rules``).
+``source`` or capture-originated file that would be placed publicly
+(``capture_rules``).
 """
 
 from __future__ import annotations
@@ -127,7 +128,8 @@ async def attach(
         )
     if media.confirmed_at is None:
         raise HTTPException(status_code=422, detail="The upload has not been confirmed")
-    if role == SOURCE_ROLE:
+    if role == SOURCE_ROLE or media.from_capture:
+        # A capture-originated file stays capture material in any role.
         await ensure_source_attach_allowed(db, story, media.id)
 
     with tracer.start_as_current_span("story.attachment.attach") as span:

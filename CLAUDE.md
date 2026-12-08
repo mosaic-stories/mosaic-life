@@ -235,6 +235,18 @@ Apps read the knowledge layer through `/api/world/v1` (snapshot, incremental syn
 - `WORLD_EVENTS_ENABLED` turns the SSE endpoint on (503 when off). It is `true` in `infra/config/runtime-env/` for staging and prod; set it to `"false"` to stop streams without a code change.
 - The contract is `contracts/world-v1.openapi.json` and the client types are `apps/web/src/sdk/world/schema.d.ts`. After changing a World route, run `just world-openapi` then `just world-sdk`; CI (`world-contract`) fails on drift. Only `apps/web/src/sdk/world/` may name a `/api/world` path.
 
+### Background jobs
+
+Queued work lives in the `jobs` table in PostgreSQL. A loop in core-api (`app/jobs/`) claims rows with `FOR UPDATE SKIP LOCKED`; there is no broker. Rules to keep:
+
+- **Enqueue in the same transaction.** `enqueue(db, kind, payload, user_id=…)` adds the job to the caller's session and never commits. Call it next to the change that needs the work, so the job exists only if the change does.
+- **Register a kind** with `@job_kind(name, payload_model=…, priority=…, max_concurrent=…, needs_provider=…, on_waiting=…, on_failed=…)`. Lower `priority` runs first; `max_concurrent` caps the kind across all tasks. A periodic kind uses `@periodic_job(name, every=…)`.
+- **Handlers are `async def handler(ctx, payload)`.** They must be idempotent, since a job can run again after a lost lease, and call `ctx.heartbeat()` between steps.
+- **Provider kinds declare `needs_provider`** (a check registered with `register_provider_check`), so they enter `waiting` instead of failing when the provider is unavailable. Kinds without it never wait.
+- **Import the kind module from `app/main.py`.** The worker claims only kinds registered in its own process.
+- `JOBS_WORKER_ENABLED` turns the in-process worker off. It defaults to `true`, is `true` in compose and staging, and is `false` in prod until reviewed.
+- `python -m app.jobs` runs the worker alone, in its own process, with the same kinds.
+
 ### Documentation Development
 
 ```bash

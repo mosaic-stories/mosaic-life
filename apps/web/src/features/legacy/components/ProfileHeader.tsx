@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Globe, Lock, Users, ChevronRight, Share2, MoreVertical, Plus, Pencil, Trash2 } from 'lucide-react';
+import { Globe, Lock, Users, ChevronRight, Share2, MoreVertical, Plus, Pencil, Trash2, PenLine, FileText } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -18,6 +18,8 @@ export interface ProfileHeaderProps {
   legacyId: string;
   isAuthenticated: boolean;
   canAddStory?: boolean;
+  /** Advocate and above: may also add a letter or page (capture). */
+  canCapture?: boolean;
   canRequestAccess?: boolean;
   canManageLegacy?: boolean;
   onAddStory: () => void;
@@ -30,9 +32,10 @@ export interface ProfileHeaderProps {
 export default function ProfileHeader({
   legacy,
   dates,
-  legacyId: _legacyId,
+  legacyId,
   isAuthenticated,
   canAddStory = true,
+  canCapture = false,
   canRequestAccess = false,
   canManageLegacy = false,
   onAddStory,
@@ -132,6 +135,28 @@ export default function ProfileHeader({
                 >
                   <span>Request Access</span>
                 </Button>
+              ) : canAddStory && canCapture ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      size="sm"
+                      className="bg-white text-theme-primary-dark hover:bg-white/90 shadow-md"
+                    >
+                      <Plus className="size-4 mr-1.5" />
+                      <span className="hidden sm:inline">Add Story</span>
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={onAddStory}>
+                      <PenLine className="size-4" /> Write a story
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild>
+                      <Link to={`/legacy/${legacyId}/capture/page`}>
+                        <FileText className="size-4" /> Add a letter or page
+                      </Link>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               ) : canAddStory ? (
                 <Button
                   size="sm"

@@ -7,7 +7,19 @@ on every write path:
 * making a captured story public (story create, story update, Evolve accept);
 * attaching a capture source to a story that is already public;
 * using a capture source as legacy artwork, which public legacies serve to
-  anyone, and attaching current legacy artwork as a source.
+  anyone, and attaching current legacy artwork as a source;
+* adding a capture source to a legacy's gallery, which shares it with that
+  legacy's members outside the story's previewed, named-legacy sharing flow
+  (capture intake likewise refuses media already shared outside the uploader).
+
+Capture provenance is persisted (``page-to-story`` design D9): capture intake
+marks the accepted pages ``Media.from_capture`` (``mark_capture_sources``) and
+the draft step marks the story ``Story.from_capture`` in its own transaction,
+for automated and "write it myself" drafts alike. Nothing clears either mark,
+so detaching the sources, deleting the capture, deleting a page or restoring
+an old version of the story leaves the policy in force. A ``source``
+attachment, or any attachment of a marked file, also counts, so a story that
+carries capture material in any role cannot go public while it does.
 
 Every refusal answers 422 before anything is written, so the prior audience is
 unchanged and nothing is noted in the World change log. Ordinary stories (no
@@ -20,14 +32,16 @@ what counts as a capture.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from uuid import UUID
 
 from fastapi import HTTPException
 from opentelemetry import trace
-from sqlalchemy import exists, inspect, or_, select
+from sqlalchemy import exists, inspect, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.legacy import Legacy
+from ..models.media import Media
 from ..models.story import Story
 from ..models.story_attachment import StoryAttachment
 
@@ -38,20 +52,37 @@ CAPTURE_NOT_PUBLIC = "A captured story can't be made public"
 SOURCE_ON_PUBLIC_STORY = "A capture source can't be attached to a public story"
 SOURCE_AS_ARTWORK = "A capture source can't be used as legacy artwork"
 ARTWORK_AS_SOURCE = "Legacy artwork can't be attached as a capture source"
+SOURCE_IN_GALLERY = "A capture source can't be added to a legacy's gallery"
 
 SOURCE_ROLE = "source"
+
+
+async def mark_capture_sources(db: AsyncSession, media_ids: Collection[UUID]) -> None:
+    """Mark *media_ids* as capture-originated, in the caller's transaction.
+
+    Capture intake calls it when it accepts the pages, and the draft step calls
+    it again for the pages it attaches. The mark is never cleared. It is not a
+    field ``WorldMedia`` carries, so it notes no World change. Does not commit.
+    """
+    if not media_ids:
+        return
+    await db.execute(
+        update(Media)
+        .where(Media.id.in_(list(media_ids)), Media.from_capture.is_(False))
+        .values(from_capture=True)
+        .execution_options(synchronize_session="fetch")
+    )
 
 
 async def is_captured_story(db: AsyncSession, story: Story) -> bool:
     """Whether *story* is a capture, so the public-placement rule applies.
 
-    Today: the story has at least one ``source`` attachment.
-
-    TODO(page-to-story): C persists capture provenance on the story at draft
-    creation and keeps it after the source is detached. Also return True when
-    that provenance is set, so detaching the source no longer lifts the rule.
-    Check it before the lookup below, which a story not yet stored skips.
+    True when the story carries persisted capture provenance (kept after its
+    sources are detached and its capture is deleted), or when it currently has
+    a ``source`` attachment or any attachment of a capture-originated file.
     """
+    if story.from_capture:
+        return True
     if not inspect(story).has_identity:
         return False
     return bool(
@@ -59,7 +90,11 @@ async def is_captured_story(db: AsyncSession, story: Story) -> bool:
             select(
                 exists().where(
                     StoryAttachment.story_id == story.id,
-                    StoryAttachment.role == SOURCE_ROLE,
+                    Media.id == StoryAttachment.media_id,
+                    or_(
+                        StoryAttachment.role == SOURCE_ROLE,
+                        Media.from_capture.is_(True),
+                    ),
                 )
             )
         )
@@ -67,16 +102,20 @@ async def is_captured_story(db: AsyncSession, story: Story) -> bool:
 
 
 async def is_capture_source(db: AsyncSession, media_id: UUID) -> bool:
-    """Whether the media item is a capture source on any story.
+    """Whether the media item is a capture source.
 
-    TODO(page-to-story): also count C's persisted capture provenance.
+    True when it carries persisted capture provenance (kept after detachment
+    and capture deletion), or when it is attached as a ``source`` anywhere.
     """
     return bool(
         await db.scalar(
             select(
-                exists().where(
-                    StoryAttachment.media_id == media_id,
-                    StoryAttachment.role == SOURCE_ROLE,
+                or_(
+                    exists().where(Media.id == media_id, Media.from_capture.is_(True)),
+                    exists().where(
+                        StoryAttachment.media_id == media_id,
+                        StoryAttachment.role == SOURCE_ROLE,
+                    ),
                 )
             )
         )
@@ -130,11 +169,12 @@ async def _is_legacy_artwork(db: AsyncSession, media_id: UUID) -> bool:
 async def ensure_source_attach_allowed(
     db: AsyncSession, story: Story, media_id: UUID
 ) -> None:
-    """422 when attaching *media_id* as a ``source`` would place it publicly.
+    """422 when attaching *media_id* as capture material would place it publicly.
 
-    Refused on a public story, and for media that is any legacy's artwork
-    (artwork on a public legacy is served to anyone, and a legacy can become
-    public later).
+    Called for a ``source`` attachment and for any attachment of a
+    capture-originated file. Refused on a public story, and for media that is
+    any legacy's artwork (artwork on a public legacy is served to anyone, and a
+    legacy can become public later).
     """
     if story.visibility == "public":
         raise _refuse(
@@ -157,3 +197,13 @@ async def ensure_artwork_allowed(db: AsyncSession, media_id: UUID) -> None:
     """
     if await is_capture_source(db, media_id):
         raise _refuse(SOURCE_AS_ARTWORK, surface="artwork", media_id=media_id)
+
+
+async def ensure_gallery_allowed(db: AsyncSession, media_id: UUID) -> None:
+    """422 when a capture source would be added to a legacy's gallery.
+
+    A gallery shares the item with every member of its legacy, outside the
+    story's previewed sharing flow, so it is refused for any legacy.
+    """
+    if await is_capture_source(db, media_id):
+        raise _refuse(SOURCE_IN_GALLERY, surface="gallery", media_id=media_id)

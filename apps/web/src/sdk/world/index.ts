@@ -77,6 +77,18 @@ export {
   type WorldMediaUploadRequest,
 } from './attachments';
 export {
+  createCapture,
+  draftCapture,
+  getCapture,
+  listCaptures,
+  listDerivedTexts,
+  retryCapture,
+  type WorldCapture,
+  type WorldCaptureCreate,
+  type WorldCaptureList,
+  type WorldDerivedText,
+} from './captures';
+export {
   getStoryAudience,
   type StoryAudienceOptions,
   type WorldAudienceDerivedText,

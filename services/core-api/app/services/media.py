@@ -8,13 +8,15 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import exists, select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..adapters.storage import get_storage_adapter
 from ..config import get_settings
 from ..models.associations import MediaLegacy, MediaPerson, MediaTag, StoryLegacy
+from ..models.capture import CaptureMedia
+from ..models.derived_text import DerivedText
 from ..models.legacy import Legacy, LegacyMember
 from ..models.media import Media
 from ..models.person import Person
@@ -39,7 +41,7 @@ from .media_access import (
     require_media_owner,
     require_media_read,
 )
-from .capture_rules import ensure_artwork_allowed
+from .capture_rules import ensure_artwork_allowed, ensure_gallery_allowed
 from .legacy import ROLE_LEVELS
 from .media_storage_cleanup import attempt_storage_cleanup, enqueue_storage_cleanup
 from .story_access import ACTIVE_ROLES
@@ -739,6 +741,10 @@ async def delete_media(
     # recorded in the same transaction and attempted after commit, so a storage
     # failure leaves it pending for retry instead of failing the delete (D8).
     await enqueue_storage_cleanup(db, [storage_path])
+    # Its derived text leaves with it, and any capture loses the page
+    # (page-to-story D5, D7). Explicit, so SQLite matches PostgreSQL's cascade.
+    await db.execute(delete(DerivedText).where(DerivedText.media_id == media_id))
+    await db.execute(delete(CaptureMedia).where(CaptureMedia.media_id == media_id))
     await db.delete(media)
     _note_media(db, "media.removed", media_id, legacy_ids)
     # Each tag may have been its person's last use (design D6).
@@ -934,7 +940,8 @@ async def add_media_legacy_association(
 
     Raises:
         HTTPException: 404 if not readable, 403 if not the owner or not a
-            member of the legacy
+            member of the legacy, 422 if it is a capture source (a gallery
+            shares it outside the capture's named-legacy sharing flow)
     """
     media = await require_media_owner(
         db,
@@ -949,6 +956,7 @@ async def add_media_legacy_association(
             status_code=403,
             detail="Must be a legacy member to associate media",
         )
+    await ensure_gallery_allowed(db, media_id)
 
     existing_assoc = next(
         (

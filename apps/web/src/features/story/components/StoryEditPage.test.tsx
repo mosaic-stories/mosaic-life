@@ -683,6 +683,113 @@ describe('StoryEditPage', () => {
     });
   });
 
+  describe('source pages', () => {
+    const ATTACHMENTS = mswPath(worldPaths.storyAttachments);
+    const originalMatchMedia = window.matchMedia;
+    const originalWidth = window.innerWidth;
+
+    const pageOne = worldAttachmentWithMediaFixture({
+      position: 0,
+      role: 'source',
+      media: worldMediaFixture({ id: 'page-1' }),
+    });
+    const pageTwo = worldAttachmentWithMediaFixture({
+      position: 1,
+      role: 'source',
+      media: worldMediaFixture({ id: 'page-2' }),
+    });
+    const photo = worldAttachmentWithMediaFixture({
+      position: 2,
+      media: worldMediaFixture({ id: 'photo-1', filename: 'porch.jpg' }),
+    });
+
+    function setWidth(width: number) {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn(() => ({
+          matches: width < 768,
+          media: '',
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      );
+    }
+
+    function serve(list: WorldAttachmentWithMedia[]) {
+      server.use(http.get(ATTACHMENTS, () => HttpResponse.json({ attachments: list })));
+    }
+
+    beforeEach(() => {
+      storyQueryResult = { data: mockExistingStory, isLoading: false };
+    });
+
+    afterEach(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+      window.matchMedia = originalMatchMedia;
+    });
+
+    it('shows the pages in order beside the text on a wide screen', async () => {
+      setWidth(1280);
+      serve([pageTwo, pageOne, photo]);
+      renderEditPage({ storyId: 'story-1' });
+
+      const layout = await screen.findByTestId('sources-layout');
+      const pages = within(layout).getAllByTestId('source-item');
+      expect(pages).toHaveLength(2);
+      expect(within(pages[0]!).getByRole('img', { name: 'Page 1' })).toHaveAttribute(
+        'src',
+        pageOne.media.content_path,
+      );
+      expect(within(layout).getAllByRole('button', { name: 'Read the transcription' })).toHaveLength(2);
+      // The title stays above; the editor is the other half of the split.
+      expect(layout).not.toContainElement(screen.getByLabelText(/story title/i));
+      expect(layout.querySelector('[contenteditable]')).not.toBeNull();
+      expect(screen.queryByRole('button', { name: 'Show the pages' })).not.toBeInTheDocument();
+    });
+
+    it('folds the pages above the text behind "Show the pages" on a phone', async () => {
+      const user = userEvent.setup();
+      setWidth(390);
+      serve([pageOne, pageTwo]);
+      renderEditPage({ storyId: 'story-1' });
+
+      const toggle = await screen.findByRole('button', { name: 'Show the pages' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByTestId('sources-layout')).not.toBeInTheDocument();
+      expect(screen.queryAllByTestId('source-item')).toHaveLength(0);
+
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(await screen.findAllByTestId('source-item')).toHaveLength(2);
+    });
+
+    it('is exactly the plain page for a story with no sources', async () => {
+      setWidth(1280);
+      serve([photo]);
+      const matchMedia = window.matchMedia as unknown as ReturnType<typeof vi.fn>;
+      renderEditPage({ storyId: 'story-1' });
+
+      await screen.findByTestId('attachment-list');
+      expect(screen.queryByTestId('sources-layout')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('source-item')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show the pages' })).not.toBeInTheDocument();
+      expect(screen.getByRole('main').className).toMatch(/\bmax-w-3xl\b/);
+      // The page never asks for the screen width when there is nothing to lay out.
+      expect(matchMedia).not.toHaveBeenCalled();
+    });
+
+    it('keeps the plain page for a new story that has no id yet', () => {
+      renderEditPage();
+      expect(screen.queryByTestId('sources-layout')).not.toBeInTheDocument();
+      expect(screen.getByRole('main').className).toMatch(/\bmax-w-3xl\b/);
+    });
+  });
+
   describe('who can see this', () => {
     const AUDIENCE = mswPath(worldPaths.storyAudience);
     const personalDraft: MockStory = {

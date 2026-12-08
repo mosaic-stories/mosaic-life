@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from app.adapters.ai import GenerateMessage, ImagePart, TextPart
 from app.adapters.bedrock import (
     BedrockAdapter,
     BedrockError,
@@ -868,3 +869,259 @@ class TestModelCatalogSync:
         assert all(
             not mid.startswith("bedrock/") for mid in _load_model_catalog().values()
         )
+
+
+class TestBedrockGenerate:
+    """Tests for the non-streaming, image-capable ``generate`` call."""
+
+    @pytest.fixture
+    def adapter(self) -> BedrockAdapter:
+        return BedrockAdapter(region="us-east-1")
+
+    @staticmethod
+    def _stub_client(adapter: BedrockAdapter, converse: Any) -> Any:
+        """Patch the adapter's client so ``converse`` is the given stub."""
+        client = AsyncMock()
+        client.converse = converse
+        context = AsyncMock()
+        context.__aenter__ = AsyncMock(return_value=client)
+        context.__aexit__ = AsyncMock(return_value=None)
+        return patch.object(adapter, "_get_client", return_value=context)
+
+    @staticmethod
+    def _response(text: str = "Dear Anna", **extra: Any) -> dict[str, Any]:
+        return {
+            "output": {"message": {"role": "assistant", "content": [{"text": text}]}},
+            "usage": {"inputTokens": 120, "outputTokens": 7, "totalTokens": 127},
+            "stopReason": "end_turn",
+            **extra,
+        }
+
+    def test_supports_images(self, adapter: BedrockAdapter) -> None:
+        assert adapter.supports_images is True
+
+    @pytest.mark.asyncio
+    async def test_generate_text_only(self, adapter: BedrockAdapter) -> None:
+        captured: dict[str, Any] = {}
+
+        async def converse(**kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return self._response("Hello there")
+
+        with self._stub_client(adapter, converse):
+            result = await adapter.generate(
+                messages=[GenerateMessage("user", [TextPart("Hi")])],
+                system_prompt="Be brief.",
+                model_id="claude-sonnet-5-5",
+                max_tokens=256,
+            )
+
+        assert result.text == "Hello there"
+        assert result.provider == "bedrock"
+        assert captured["messages"] == [{"role": "user", "content": [{"text": "Hi"}]}]
+        assert captured["system"] == [{"text": "Be brief."}]
+        assert captured["inferenceConfig"] == {"maxTokens": 256}
+        assert "guardrailConfig" not in captured
+
+    @pytest.mark.asyncio
+    async def test_generate_resolves_alias(self, adapter: BedrockAdapter) -> None:
+        captured: dict[str, Any] = {}
+
+        async def converse(**kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return self._response()
+
+        with self._stub_client(adapter, converse):
+            result = await adapter.generate(
+                [GenerateMessage("user", [TextPart("Hi")])],
+                "sys",
+                "claude-sonnet-5-5",
+            )
+
+        expected = _load_model_catalog()["claude-sonnet-5-5"]
+        assert captured["modelId"] == expected
+        assert result.model == expected
+
+    @pytest.mark.asyncio
+    async def test_generate_text_and_two_images(self, adapter: BedrockAdapter) -> None:
+        captured: dict[str, Any] = {}
+
+        async def converse(**kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return self._response()
+
+        page_one, page_two = b"\xff\xd8page-one", b"\x89PNGpage-two"
+        with self._stub_client(adapter, converse):
+            await adapter.generate(
+                [
+                    GenerateMessage(
+                        "user",
+                        [
+                            TextPart("Transcribe these pages."),
+                            ImagePart(page_one, "image/jpeg"),
+                            ImagePart(page_two, "image/png"),
+                        ],
+                    )
+                ],
+                "sys",
+                "claude-sonnet-5-5",
+            )
+
+        content = captured["messages"][0]["content"]
+        assert content == [
+            {"text": "Transcribe these pages."},
+            {"image": {"format": "jpeg", "source": {"bytes": page_one}}},
+            {"image": {"format": "png", "source": {"bytes": page_two}}},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_generate_maps_usage_and_stop_reason(
+        self, adapter: BedrockAdapter
+    ) -> None:
+        async def converse(**kwargs: Any) -> dict[str, Any]:
+            return self._response()
+
+        with self._stub_client(adapter, converse):
+            result = await adapter.generate(
+                [GenerateMessage("user", [TextPart("Hi")])], "sys", "claude-sonnet-5-5"
+            )
+
+        assert result.usage.input_tokens == 120
+        assert result.usage.output_tokens == 7
+        assert result.stop_reason == "end_turn"
+
+    @pytest.mark.asyncio
+    async def test_generate_missing_usage_is_none(
+        self, adapter: BedrockAdapter
+    ) -> None:
+        async def converse(**kwargs: Any) -> dict[str, Any]:
+            response = self._response()
+            del response["usage"]
+            return response
+
+        with self._stub_client(adapter, converse):
+            result = await adapter.generate(
+                [GenerateMessage("user", [TextPart("Hi")])], "sys", "claude-sonnet-5-5"
+            )
+
+        assert result.usage.input_tokens is None
+        assert result.usage.output_tokens is None
+
+    @pytest.mark.asyncio
+    async def test_generate_joins_text_blocks(self, adapter: BedrockAdapter) -> None:
+        async def converse(**kwargs: Any) -> dict[str, Any]:
+            response = self._response()
+            response["output"]["message"]["content"] = [{"text": "a"}, {"text": "b"}]
+            return response
+
+        with self._stub_client(adapter, converse):
+            result = await adapter.generate(
+                [GenerateMessage("user", [TextPart("Hi")])], "sys", "claude-sonnet-5-5"
+            )
+
+        assert result.text == "ab"
+
+    @pytest.mark.asyncio
+    async def test_generate_throttling_is_retryable(
+        self, adapter: BedrockAdapter
+    ) -> None:
+        from botocore.exceptions import ClientError
+
+        converse = AsyncMock(
+            side_effect=ClientError(
+                {"Error": {"Code": "ThrottlingException", "Message": "slow down"}},
+                "Converse",
+            )
+        )
+
+        with self._stub_client(adapter, converse):
+            with pytest.raises(BedrockError) as exc_info:
+                await adapter.generate(
+                    [GenerateMessage("user", [TextPart("Hi")])],
+                    "sys",
+                    "claude-sonnet-5-5",
+                )
+
+        assert exc_info.value.retryable is True
+        assert exc_info.value.code == "rate_limit"
+        assert exc_info.value.provider == "bedrock"
+        assert exc_info.value.operation == "generate"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("error_code", "code", "retryable"),
+        [
+            ("ModelTimeoutException", "provider_unavailable", True),
+            ("ServiceUnavailableException", "provider_unavailable", True),
+            ("AccessDeniedException", "auth_error", False),
+            ("ValidationException", "invalid_request", False),
+        ],
+    )
+    async def test_generate_error_mapping_matches_streaming(
+        self, adapter: BedrockAdapter, error_code: str, code: str, retryable: bool
+    ) -> None:
+        from botocore.exceptions import ClientError
+
+        converse = AsyncMock(
+            side_effect=ClientError({"Error": {"Code": error_code}}, "Converse")
+        )
+
+        with self._stub_client(adapter, converse):
+            with pytest.raises(BedrockError) as exc_info:
+                await adapter.generate(
+                    [GenerateMessage("user", [TextPart("Hi")])],
+                    "sys",
+                    "claude-sonnet-5-5",
+                )
+
+        assert exc_info.value.code == code
+        assert exc_info.value.retryable is retryable
+
+    @pytest.mark.asyncio
+    async def test_generate_unsupported_image_type_is_not_retryable(
+        self, adapter: BedrockAdapter
+    ) -> None:
+        converse = AsyncMock()
+
+        with self._stub_client(adapter, converse):
+            with pytest.raises(BedrockError) as exc_info:
+                await adapter.generate(
+                    [GenerateMessage("user", [ImagePart(b"x", "image/tiff")])],
+                    "sys",
+                    "claude-sonnet-5-5",
+                )
+
+        assert exc_info.value.retryable is False
+        assert exc_info.value.code == "invalid_request"
+        converse.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_generate_emits_span_with_shared_attributes(
+        self, adapter: BedrockAdapter
+    ) -> None:
+        span = Mock()
+        span_cm = Mock()
+        span_cm.__enter__ = Mock(return_value=span)
+        span_cm.__exit__ = Mock(return_value=None)
+
+        async def converse(**kwargs: Any) -> dict[str, Any]:
+            return self._response()
+
+        with (
+            self._stub_client(adapter, converse),
+            patch(
+                "app.adapters.bedrock.tracer.start_as_current_span",
+                return_value=span_cm,
+            ) as start_span,
+        ):
+            await adapter.generate(
+                [GenerateMessage("user", [TextPart("Hi")])], "sys", "claude-sonnet-5-5"
+            )
+
+        start_span.assert_called_once_with("ai.generate")
+        attrs = {c.args[0]: c.args[1] for c in span.set_attribute.call_args_list}
+        assert attrs[AI_PROVIDER] == "bedrock"
+        assert attrs[AI_OPERATION] == "generate"
+        assert attrs[AI_MODEL_ALIAS] == "claude-sonnet-5-5"
+        assert attrs[AI_MODEL_ID] == _load_model_catalog()["claude-sonnet-5-5"]
+        assert attrs[AI_MODEL] == attrs[AI_MODEL_ID]
