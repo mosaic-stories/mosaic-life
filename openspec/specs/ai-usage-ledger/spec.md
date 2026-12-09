@@ -1,7 +1,7 @@
 # ai-usage-ledger Specification
 
 ## Purpose
-TBD - created by archiving change page-to-story. Update Purpose after archive.
+The usage ledger records model calls and derivations with their actor, scope, provider/model, and reported units, and travels with member and legacy deletion/export.
 ## Requirements
 ### Requirement: Every derivation and model call is recorded
 Each model call and each derivation SHALL write one usage record naming the member who triggered it, the legacy when there is one, the operation, the provider and model, the units used (input and output tokens, seconds of audio, images) and whose key paid. Units a provider does not report SHALL be left empty, never estimated.

@@ -1,7 +1,7 @@
 # background-jobs Specification
 
 ## Purpose
-TBD - created by archiving change page-to-story. Update Purpose after archive.
+Durable database-backed jobs provide transactional enqueueing, leasing, retries, provider waiting, priorities, periodic work, retention, and observability across core-api tasks.
 ## Requirements
 ### Requirement: Background work is recorded with the change that asks for it
 Work that runs after a request returns, and that a member is waiting on, SHALL be recorded in the database in the same transaction as the change that asks for it. If that change fails and is rolled back, no work SHALL remain queued for it.

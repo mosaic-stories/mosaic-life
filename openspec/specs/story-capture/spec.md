@@ -1,7 +1,7 @@
 # story-capture Specification
 
 ## Purpose
-TBD - created by archiving change page-to-story. Update Purpose after archive.
+Members can privately turn confirmed page images into author-only draft stories through durable background reading, with source pages, fallback authoring, provenance, and World API access.
 ## Requirements
 ### Requirement: A contributor can capture written pages
 A member who may add stories to a legacy (`advocate` and above) SHALL be able to create a capture of kind `page` from one to ten confirmed, private page images whose stored upload origin is the route legacy, in the order they give. Other members, and requests naming media the caller did not upload, that are not images, or that are not confirmed, SHALL be refused and SHALL create nothing.

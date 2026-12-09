@@ -20,7 +20,7 @@ The system SHALL limit how often an authenticated user may call an endpoint that
 
 #### Scenario: Capture limit
 - **WHEN** a member creates more captures than the capture threshold allows within its window
-- **THEN** the request is rejected with `429 Too Many Requests` and `Retry-After`, and no capture, upload or job is created by it
+- **THEN** the request is rejected with `429 Too Many Requests` and `Retry-After`, and no capture or job is created by it; any previously uploaded pages remain private and unshared
 
 ### Requirement: Per-user concurrency limiting on in-flight LLM operations
 The system SHALL limit the number of LLM operations a single authenticated user may have in flight at the same time, across the same endpoint set as the frequency limit. Requests beyond the concurrency limit are rejected rather than queued.

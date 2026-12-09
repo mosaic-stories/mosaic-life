@@ -1,7 +1,7 @@
 # derived-text Specification
 
 ## Purpose
-TBD - created by archiving change page-to-story. Update Purpose after archive.
+Derived text stores model-produced transcriptions, transcripts, and descriptions beside media with source-aligned access, provenance, export, and deletion rules.
 ## Requirements
 ### Requirement: Derived text is kept beside its source
 Text a machine makes from a source SHALL be stored as its own record attached to that source, with its kind, its language, the provider and model that produced it, and when. The kinds SHALL be `transcription` (a written page), `transcript` (audio) and `description` (a photo). A source SHALL have at most one current derived text of each kind.
