@@ -1,0 +1,213 @@
+#!/usr/bin/env -S uv run --script
+"""Run the pilot only against an owned disposable Compose project."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+from urllib.request import urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+API = ROOT / "services/core-api"
+WEB = ROOT / "apps/web"
+REPORT = ROOT / "scripts/scenario_report.py"
+WORKER = "tests/services/test_capture_page_read.py::TestReading::test_three_pages_become_one_draft"
+
+
+def run(*args, cwd=ROOT, output=False, **env):
+    result = subprocess.run(
+        args,
+        cwd=cwd,
+        env={**os.environ, **env},
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE if output else None,
+    )
+    return result.stdout.strip() if output else None
+
+
+def check_stack(model, project):
+    for resource in ("networks", "volumes"):
+        for item in model[resource].values():
+            if item.get("external") or not item["name"].startswith(project + "_"):
+                raise RuntimeError(f"Shared {resource} are unsafe")
+    for service in model["services"].values():
+        if any(port["host_ip"] != "127.0.0.1" for port in service.get("ports", [])):
+            raise RuntimeError("Non-loopback publish")
+        if any(".aws" in v["source"] for v in service.get("volumes", [])):
+            raise RuntimeError("Host credentials mounted")
+    env = model["services"]["core-api"]["environment"]
+    if env.get("LITELLM_BASE_URL") != "http://vision:8000" or env.get("STORAGE_BACKEND") != "local":
+        raise RuntimeError("Expected local storage and the internal vision fake")
+
+
+def backend(compose, base, folder, full):
+    compose(
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-U",
+        "postgres",
+        "-d",
+        "capture_tests",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "CREATE EXTENSION vector; SELECT current_database(), vector_dims('[1]'::vector);",
+    )
+    ids = ["tests/test_capture_journeys.py"]
+    if full:
+        ids = run(sys.executable, REPORT, "--pytest-ids", output=True).splitlines()
+        if not ids:
+            raise RuntimeError("No mapped API tests")
+    run(
+        "uv",
+        "run",
+        "pytest",
+        "-q",
+        "--tb=short",
+        f"--junitxml={folder}/pytest.xml",
+        WORKER,
+        *ids,
+        cwd=API,
+        TEST_DATABASE_URL=f"postgresql+asyncpg://{base}/capture_tests",
+    )
+
+
+def browser(compose, address, config, base, folder):
+    compose("exec", "-T", "postgres", "createdb", "-U", "postgres", "capture_app")
+    compose("up", "-d", "web")
+    url = "http://" + address("web", 5173)
+    config["CAPTURE_URL"] = url
+    compose("build", "core-api")
+    compose("up", "-d", "--wait", "--wait-timeout", "150", "core-api", "vision")
+    for _ in range(90):
+        try:
+            with urlopen(url + "/healthz", timeout=2) as response:
+                if response.status == 200:
+                    break
+        except OSError:
+            pass
+        time.sleep(1)
+    else:
+        raise RuntimeError("Web proxy did not become ready")
+    run(
+        "uv",
+        "run",
+        "python",
+        ROOT / "tests/capture/seed.py",
+        cwd=API,
+        CAPTURE_DIR=folder,
+        PYTHONPATH=str(API),
+        ENV="test",
+        SESSION_SECRET_KEY=config["CAPTURE_SECRET"],
+        SESSION_COOKIE_MAX_AGE="900",
+        INTERNAL_API_TOKEN=config["CAPTURE_INTERNAL"],
+        DB_URL=f"postgresql+asyncpg://{base}/capture_app",
+    )
+    run(
+        "npm",
+        "run",
+        "test:e2e",
+        "--",
+        "--config",
+        "playwright.compose.config.ts",
+        cwd=WEB,
+        CAPTURE_DIR=folder,
+        CAPTURE_URL=url,
+        CAPTURE_RESULTS=folder + "/playwright.json",
+    )
+
+
+def execute(suite, folder):
+    project = "capture-" + secrets.token_hex(8)
+    config = {f"CAPTURE_{k}": secrets.token_hex(32) for k in ("PASSWORD", "SECRET", "INTERNAL")}
+    config["CAPTURE_URL"] = "http://127.0.0.1"
+
+    def compose(*args, output=False):
+        return run(
+            "docker",
+            "compose",
+            "-f",
+            "infra/compose/docker-compose.yml",
+            "-f",
+            "infra/compose/capture.yml",
+            "-p",
+            project,
+            "--env-file",
+            "/dev/null",
+            *args,
+            output=output,
+            **config,
+        )
+
+    def address(service, port):
+        endpoint = compose("port", service, str(port), output=True)
+        host, _, number = endpoint.partition(":")
+        if host != "127.0.0.1" or not number.isdecimal():
+            raise RuntimeError(f"Unexpected published address for {service}")
+        return endpoint
+
+    check_stack(json.loads(compose("config", "--format", "json", output=True)), project)
+    try:
+        compose("up", "-d", "--wait", "--wait-timeout", "90", "postgres")
+        base = f"postgres:{config['CAPTURE_PASSWORD']}@{address('postgres', 5432)}"
+        if suite != "browser":
+            backend(compose, base, folder, suite == "all")
+        if suite == "all":
+            run(
+                "npm",
+                "run",
+                "test",
+                "--",
+                "src/features/capture/components/CaptureProgressPage.test.tsx",
+                "src/features/capture/components/OpenCapturesLine.test.tsx",
+                "--reporter=json",
+                f"--outputFile={folder}/vitest.json",
+                cwd=WEB,
+            )
+        if suite != "backend":
+            browser(compose, address, config, base, folder)
+    finally:
+        compose("down", "-v", "--rmi", "local", "--timeout", "5")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("suite", choices=["backend", "browser", "all"], nargs="?", default="all")
+    suite = parser.parse_args().suite
+    if "TEST_DATABASE_URL" in os.environ or "DB_URL" in os.environ:
+        parser.error("Refusing an external database. Unset TEST_DATABASE_URL and DB_URL.")
+    with TemporaryDirectory() as folder:
+        path = Path(folder)
+        (path / "revision").write_text(run("git", "rev-parse", "HEAD", output=True))
+        try:
+            execute(suite, folder)
+        finally:
+            if suite == "all":
+                result = subprocess.run(
+                    [sys.executable, REPORT, folder], text=True, stdout=subprocess.PIPE
+                )
+                print(result.stdout)
+                if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+                    with open(summary, "a") as f:
+                        f.write(result.stdout)
+                if (path / "report.json").exists():
+                    target = ROOT / "test-results/capture/report.json"
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes((path / "report.json").read_bytes())
+                if result.returncode and sys.exception() is None:
+                    raise SystemExit(result.returncode)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

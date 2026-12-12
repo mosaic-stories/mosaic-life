@@ -38,6 +38,30 @@ jobs:
         working-directory: apps/web
         run: pnpm exec playwright install --with-deps chromium
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.13.6"
+
+      # Independent of the advisory preview checks. A failed startup, test or
+      # required scenario link must fail this job on both PR target branches.
+      - name: Verify capture scenarios
+        run: |
+          uv sync --project services/core-api --locked --all-extras
+          scripts/check-capture
+          uv run --project services/core-api pytest -q tests/capture scripts/test_scenario_report.py
+
+      - name: Upload sanitized capture evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-scenarios
+          path: test-results/capture/report.json
+          if-no-files-found: error
+
       - name: Build frontend
         working-directory: apps/web
         run: pnpm run build
