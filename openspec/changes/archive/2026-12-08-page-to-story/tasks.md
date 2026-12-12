@@ -265,4 +265,4 @@ Depends on: 1–13.
 - [ ] 14.7 [main] Staging: run 14.2 with a real letter, then record the `page.read` ledger tokens per page with the estimated cost of the letter, `core_api_job_duration_seconds` and the task's CPU during the reading
 - [ ] 14.8 [owner] Approve turning the worker on in production after reviewing 14.7
 - [ ] 14.9 [haiku] Set `JOBS_WORKER_ENABLED: "true"` in `infra/config/runtime-env/prod.yaml`. Verify that `npx cdk synth --quiet` succeeds
-- [ ] 14.10 [main] Archive the change with `/opsx:archive` after the last PR merges
+- [x] 14.10 [main] Archive the change with `/opsx:archive` after the last PR merges

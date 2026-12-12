@@ -3,35 +3,29 @@
 ## Purpose
 
 The plain Edit surface for a story: create/edit routes, create-on-first-input semantics, debounced autosave, visibility control, working-title derivation, and render-time placeholder display for empty drafts. This is the writing surface of the story lifecycle — see `story-reading` for the read-only surface and `evolve-workspace` for the AI workspace.
-
 ## Requirements
-
 ### Requirement: Plain edit surface
-The system SHALL provide a plain editing page at `/legacy/:legacyId/story/:storyId/edit` (existing stories) and `/legacy/:legacyId/story/new` (new stories) containing only: a title field, the story body editor, a visibility control, a "Told by" control, the story's attached photos with an "Add photos" control, an autosave indicator, and one unobtrusive entry point to the AI workspace. It SHALL NOT show resizable panels, a tool rail, AI panels, or session controls. The "Told by" control SHALL read "Told by you" until the author names someone. It SHALL offer the legacy's subject, its members and the people without accounts the author may name, plus "Someone else…" to name a new person with the required confirmation. It SHALL save with the story's other fields.
+The system SHALL provide a plain editing page at `/legacy/:legacyId/story/:storyId/edit` (existing stories) and `/legacy/:legacyId/story/new` (new stories) containing only: a title field, the story body editor, a visibility control, an autosave indicator, one unobtrusive entry point to the AI workspace, and, when the story has source attachments, a sources panel showing them. It SHALL NOT show a tool rail, AI panels, or session controls. The sources panel SHALL sit beside the editor on wide screens, resizable, and above the editor folded on narrow screens, and SHALL show each source page with a way to read its derived text.
 
 #### Scenario: Author opens the edit page
 - **WHEN** an author navigates to a story's edit page
-- **THEN** they see title, body, visibility, "Told by", attached photos with "Add photos", and a save indicator — and nothing from the Evolve workspace
+- **THEN** they see title, body, visibility, and a save indicator — and nothing from the Evolve workspace
 
 #### Scenario: Mobile editing
 - **WHEN** the edit page is viewed at 390px width
 - **THEN** it renders as a single column with no horizontal scroll
 
-#### Scenario: Adding and removing photos
-- **WHEN** the author adds two photos with "Add photos" and then removes one
-- **THEN** the remaining photo shows among the story's attached photos, the removed one does not, and neither was added to a legacy's gallery
+#### Scenario: Story captured from a letter
+- **WHEN** an author opens the edit page of a story whose sources are two photographed pages, on a wide screen
+- **THEN** the pages are shown beside the text in order, and the author can read each page's transcription
 
-#### Scenario: A photo fails to upload
-- **WHEN** a photo's upload fails
-- **THEN** the edit page says so quietly beside that photo, offers a retry, and the story's text and other photos are unaffected
+#### Scenario: Captured story on a phone
+- **WHEN** the same story is opened at 390px width
+- **THEN** the pages are folded above the editor behind a "Show the pages" control, and there is no horizontal scroll
 
-#### Scenario: Author names the subject as teller
-- **WHEN** the author chooses the legacy's subject in "Told by"
-- **THEN** the control shows the subject's name and the teller is saved with the next autosave
-
-#### Scenario: Author names someone new
-- **WHEN** the author chooses "Someone else…", types "Rose Walsh" and confirms she knows her words are kept here
-- **THEN** the teller is saved as Rose Walsh, and without the confirmation it cannot be saved
+#### Scenario: Story with no sources
+- **WHEN** an author opens the edit page of a story with no source attachments
+- **THEN** no sources panel is shown
 
 ### Requirement: Create affordances lead to the edit page without writes
 Every story-create affordance (legacy profile "Add Story", dashboard quick action, story-hub legacy picker, question cards on Overview and on the legacy page, draft CTAs) SHALL navigate to the edit page in at most one click and SHALL NOT cause any API write on navigation. Question cards SHALL open the edit page seeded with their question as a quote in the body.
@@ -114,3 +108,15 @@ A newly captured story and source SHALL begin author-only. Sharing SHALL offer n
 #### Scenario: An ordinary story goes public
 - **WHEN** the author of a story with no capture source makes it public
 - **THEN** the story becomes public as before
+
+### Requirement: Drafts made from a capture are created by the server
+A draft made from a capture SHALL be created by the server when the capture is read, or when its member chooses to write it themselves, and not by input on the edit page. This is the one exception to creating a story on first input. Such a draft SHALL open on the normal edit page and save like any other draft.
+
+#### Scenario: Opening a captured draft
+- **WHEN** a member follows their capture to its draft
+- **THEN** the edit page opens on the existing draft, and no second story is created by typing
+
+#### Scenario: Abandoning a captured draft
+- **WHEN** a member opens a captured draft and leaves without typing
+- **THEN** the draft remains in their drafts with its pages
+

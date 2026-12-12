@@ -2,10 +2,9 @@
 
 ## Purpose
 Every LLM-invoking endpoint triggers an expensive Bedrock/LiteLLM completion with no per-user throttle, letting a single logged-in (or compromised/automated) user drive unbounded model spend and starve server worker connections by opening unlimited conversations or concurrent streams. This capability enforces per-user request-frequency and concurrency limits — independently per endpoint group — across chat, story rewrite, context extraction, and story evolution, rejecting excess requests with `429 Too Many Requests` and a `Retry-After` header so clients can back off.
-
 ## Requirements
 ### Requirement: Per-user request-frequency limiting on LLM-invoking endpoints
-The system SHALL limit how often an authenticated user may call an endpoint that invokes an LLM, scoped per user (not per IP, not global), across the following endpoints: sending a chat message, seeding a conversation's opening message, requesting a story rewrite, triggering story context extraction, and generating or revising a story-evolution draft. Limits are evaluated independently per endpoint group (e.g. a user hitting the story-rewrite limit is not blocked from sending chat messages).
+The system SHALL limit how often an authenticated user may call an endpoint that invokes an LLM, scoped per user (not per IP, not global), across the following endpoints: sending a chat message, seeding a conversation's opening message, requesting a story rewrite, triggering story context extraction, generating or revising a story-evolution draft, and creating a capture (which queues model work). Limits are evaluated independently per endpoint group (e.g. a user hitting the story-rewrite limit is not blocked from sending chat messages).
 
 #### Scenario: User stays under the frequency limit
 - **WHEN** an authenticated user calls an LLM-invoking endpoint fewer times than the configured threshold within the configured time window
@@ -18,6 +17,10 @@ The system SHALL limit how often an authenticated user may call an endpoint that
 #### Scenario: Frequency limit is scoped per user
 - **WHEN** two different authenticated users each call the same LLM-invoking endpoint below their own individual thresholds
 - **THEN** neither user's requests are rejected because of the other user's activity
+
+#### Scenario: Capture limit
+- **WHEN** a member creates more captures than the capture threshold allows within its window
+- **THEN** the request is rejected with `429 Too Many Requests` and `Retry-After`, and no capture or job is created by it; any previously uploaded pages remain private and unshared
 
 ### Requirement: Per-user concurrency limiting on in-flight LLM operations
 The system SHALL limit the number of LLM operations a single authenticated user may have in flight at the same time, across the same endpoint set as the frequency limit. Requests beyond the concurrency limit are rejected rather than queued.
