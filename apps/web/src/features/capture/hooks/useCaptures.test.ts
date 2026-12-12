@@ -14,6 +14,7 @@ import {
   useDraftCapture,
   useOpenCaptures,
   useRetryCapture,
+  useStoryCapture,
 } from './useCaptures';
 
 const LEGACY = 'l1';
@@ -61,6 +62,40 @@ describe('useOpenCaptures', () => {
     server.use(http.get(CAPTURES, () => (asked++, HttpResponse.json({ captures: [] }))));
     const { wrapper } = setup();
     renderHook(() => useOpenCaptures(LEGACY, { enabled: false }), { wrapper });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(asked).toBe(0);
+  });
+});
+
+describe('useStoryCapture', () => {
+  it('asks for the capture that made the story and returns the first one', async () => {
+    let search = '';
+    server.use(
+      http.get(CAPTURES, ({ request }) => {
+        search = new URL(request.url).search;
+        return HttpResponse.json({ captures: [captureFixture({ story_id: DRAFT_ID })] });
+      }),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useStoryCapture(LEGACY, DRAFT_ID), { wrapper });
+    await waitFor(() => expect(result.current.data?.id).toBe(CAPTURE_ID));
+    expect(search).toBe(`?story_id=${DRAFT_ID}`);
+    expect(captureKeys.forStory(LEGACY, DRAFT_ID).slice(0, 2)).toEqual(captureKeys.legacy(LEGACY));
+  });
+
+  it('returns null when no capture made the story', async () => {
+    server.use(http.get(CAPTURES, () => HttpResponse.json({ captures: [] })));
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useStoryCapture(LEGACY, DRAFT_ID), { wrapper });
+    await waitFor(() => expect(result.current.data).toBeNull());
+  });
+
+  it('makes no request without a story id or when disabled', async () => {
+    let asked = 0;
+    server.use(http.get(CAPTURES, () => (asked++, HttpResponse.json({ captures: [] }))));
+    const { wrapper } = setup();
+    renderHook(() => useStoryCapture(LEGACY, undefined), { wrapper });
+    renderHook(() => useStoryCapture(LEGACY, DRAFT_ID, { enabled: false }), { wrapper });
     await new Promise((r) => setTimeout(r, 30));
     expect(asked).toBe(0);
   });

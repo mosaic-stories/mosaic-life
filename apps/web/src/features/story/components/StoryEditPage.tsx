@@ -19,6 +19,7 @@ import {
   useStoryAudience,
 } from '@/features/attachments';
 import { SourcesLayout } from '@/features/capture/components/SourcesLayout';
+import { TranscribeAgain } from '@/features/capture/components/TranscribeAgain';
 import { sourcePages } from '@/features/capture/sourcePages';
 import type { WorldStoryAudience } from '@/sdk/world';
 import { ApiError } from '@/lib/api/client';
@@ -503,6 +504,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   // Source pages (a story made from a capture) show beside the text. The query
   // is the same one the photo strip reads, so it costs no extra request.
   const sources = sourcePages(useStoryAttachments(legacyId, activeStoryId).data?.attachments);
+  const recordingSource = sources.find((source) => source.media.content_type.startsWith('audio/'));
   useEffect(() => {
     if (!audience) return;
     setCaptured(audience.captured);
@@ -662,7 +664,19 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
           error={tellerError}
         />
 
-        <SourcesLayout legacyId={legacyId} sources={sources}>
+        <SourcesLayout
+          legacyId={legacyId}
+          sources={sources}
+          emptyAction={
+            recordingSource && storyId ? (
+              <TranscribeAgain
+                legacyId={legacyId}
+                storyId={storyId}
+                mediaId={recordingSource.media.id}
+              />
+            ) : undefined
+          }
+        >
           <StoryEditor
             content={content}
             onChange={(markdown) => handleChange({ content: markdown })}

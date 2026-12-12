@@ -783,6 +783,79 @@ describe('StoryEditPage', () => {
       expect(matchMedia).not.toHaveBeenCalled();
     });
 
+    describe('a recording with no transcript', () => {
+      const audio = worldAttachmentWithMediaFixture({
+        position: 0,
+        role: 'source',
+        media: worldMediaFixture({ id: 'audio-1', content_type: 'audio/webm' }),
+      });
+      const CAPTURES = mswPath(worldPaths.captures);
+      const DERIVED = mswPath(worldPaths.derivedTexts);
+      const retryable = {
+        id: '33333333-3333-4333-8333-333333333333',
+        kind: 'recording',
+        status: 'ready',
+        can_retry: true,
+        can_write_myself: false,
+        question_id: null,
+        story_id: 'story-1',
+        waiting_reason: null,
+        pages: [],
+        transcript: { status: 'failed', reason: 'We couldn’t write down the recording. You can try again.' },
+        created_at: '2026-12-12T10:00:00Z',
+        updated_at: '2026-12-12T10:00:00Z',
+      };
+
+      it('offers "Transcribe again" beside the recording on the edit screen', async () => {
+        setWidth(1280);
+        serve([audio]);
+        server.use(
+          http.get(DERIVED, () => HttpResponse.json([])),
+          http.get(CAPTURES, () => HttpResponse.json({ captures: [retryable] })),
+        );
+        renderEditPage({ storyId: 'story-1' });
+
+        const layout = await screen.findByTestId('sources-layout');
+        expect(
+          await within(layout).findByRole('button', { name: 'Transcribe again' }),
+        ).toBeInTheDocument();
+        expect(within(layout).getByLabelText('Listen to the recording')).toBeInTheDocument();
+      });
+
+      it('does not offer it when the recording has a transcript', async () => {
+        setWidth(1280);
+        serve([audio]);
+        let captured = 0;
+        server.use(
+          http.get(DERIVED, () =>
+            HttpResponse.json([
+              {
+                id: 'd-1',
+                kind: 'transcript',
+                language: 'en',
+                text: 'Our kitchen',
+                segments: [{ start_ms: 0, end_ms: 1000, text: 'Our kitchen' }],
+                model: 'm',
+                requested_by_user_id: null,
+                created_at: '2026-12-12T10:00:00Z',
+              },
+            ]),
+          ),
+          http.get(CAPTURES, () => {
+            captured += 1;
+            return HttpResponse.json({ captures: [retryable] });
+          }),
+        );
+        renderEditPage({ storyId: 'story-1' });
+
+        expect(await screen.findByRole('button', { name: 'Our kitchen' })).toBeInTheDocument();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(screen.queryByRole('button', { name: 'Transcribe again' })).not.toBeInTheDocument();
+        // Nothing mounts the lookup, so no request is made for it.
+        expect(captured).toBe(0);
+      });
+    });
+
     it('keeps the plain page for a new story that has no id yet', () => {
       renderEditPage();
       expect(screen.queryByTestId('sources-layout')).not.toBeInTheDocument();

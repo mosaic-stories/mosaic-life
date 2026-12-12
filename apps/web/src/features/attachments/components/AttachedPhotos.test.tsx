@@ -169,6 +169,29 @@ describe('AttachedPhotos', () => {
     });
   });
 
+  it('never offers to transcribe a recording again on the reading page', async () => {
+    let capturesAsked = 0;
+    server.use(
+      http.get(mswPath(worldPaths.derivedTexts), () => HttpResponse.json([])),
+      http.get(mswPath(worldPaths.captures), () => {
+        capturesAsked += 1;
+        return HttpResponse.json({ captures: [] });
+      }),
+    );
+    respondWith([
+      worldAttachmentWithMediaFixture({
+        position: 0,
+        role: 'source',
+        media: worldMediaFixture({ id: 'm-audio', content_type: 'audio/webm' }),
+      }),
+    ]);
+    renderRow();
+    await screen.findByLabelText('Listen to the recording');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole('button', { name: 'Transcribe again' })).not.toBeInTheDocument();
+    expect(capturesAsked).toBe(0);
+  });
+
   it('renders nothing for an empty list', async () => {
     respondWith([]);
     const { container } = renderRow();

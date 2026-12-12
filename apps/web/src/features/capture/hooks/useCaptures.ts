@@ -30,6 +30,9 @@ export const captureKeys = {
   open: (legacyId: string) => [...captureKeys.legacy(legacyId), 'open'] as const,
   detail: (legacyId: string, captureId: string) =>
     [...captureKeys.legacy(legacyId), 'detail', captureId] as const,
+  /** The capture that made one story. */
+  forStory: (legacyId: string, storyId: string) =>
+    [...captureKeys.legacy(legacyId), 'story', storyId] as const,
 };
 
 /** How often a capture that is not yet `ready` is read again while the tab is in view. */
@@ -79,6 +82,31 @@ export function useOpenCaptures(legacyId: string, options: { enabled?: boolean }
     queryFn: ({ signal }) => listCaptures(worldClient, legacyId, { open: true, signal }),
     enabled: enabled && Boolean(legacyId),
     refetchOnWindowFocus: true,
+  });
+}
+
+/**
+ * The member's own capture that made a story, or null when there is none (the
+ * story was not made from one of their captures). Makes no request until there
+ * is a story id.
+ */
+export function useStoryCapture(
+  legacyId: string,
+  storyId: string | undefined,
+  options: { enabled?: boolean } = {},
+) {
+  const { enabled = true } = options;
+  return useQuery<WorldCapture | null>({
+    queryKey: captureKeys.forStory(legacyId, storyId ?? ''),
+    queryFn: async ({ signal }) => {
+      const list = await listCaptures(worldClient, legacyId, {
+        storyId: storyId ?? '',
+        signal,
+      });
+      return list.captures[0] ?? null;
+    },
+    enabled: enabled && Boolean(legacyId && storyId),
+    retry: (count, error) => !isSettledError(error) && count < 2,
   });
 }
 

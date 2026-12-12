@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { z } from 'zod';
 import { useDerivedTexts } from '@/features/capture/hooks/useDerivedTexts';
 
@@ -11,7 +11,14 @@ const lines = z.array(
   }),
 );
 
-export function AudioWithTranscript({ legacyId, mediaId }: { legacyId: string; mediaId: string }) {
+export interface AudioWithTranscriptProps {
+  legacyId: string;
+  mediaId: string;
+  /** Shown only while there is no transcript to show (the edit screen offers "Transcribe again" here). */
+  emptyAction?: ReactNode;
+}
+
+export function AudioWithTranscript({ legacyId, mediaId, emptyAction }: AudioWithTranscriptProps) {
   const audio = useRef<HTMLAudioElement>(null);
   const [position, setPosition] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -21,6 +28,9 @@ export function AudioWithTranscript({ legacyId, mediaId }: { legacyId: string; m
   const query = useDerivedTexts(legacyId, mediaId);
   const transcript = query.data?.find((entry) => entry.kind === 'transcript');
   const parsed = lines.safeParse(transcript?.segments);
+  const hasLines = parsed.success && parsed.data.length > 0;
+  const showEmptyAction =
+    Boolean(emptyAction) && !hasLines && !transcript?.text && !query.isPending && !query.isError;
 
   return (
     <section aria-label="Recording" className="space-y-3">
@@ -63,7 +73,7 @@ export function AudioWithTranscript({ legacyId, mediaId }: { legacyId: string; m
           Try loading the transcript again
         </button>
       )}
-      {parsed.success && parsed.data.length ? (
+      {hasLines && parsed.success ? (
         <ol className="max-h-80 space-y-1 overflow-auto">
           {parsed.data.map((line, i) => (
             <li key={i}>
@@ -88,6 +98,7 @@ export function AudioWithTranscript({ legacyId, mediaId }: { legacyId: string; m
       ) : (
         transcript && <p>{transcript.text}</p>
       )}
+      {showEmptyAction && emptyAction}
     </section>
   );
 }

@@ -9,8 +9,8 @@ Depends on: proposal open question 1 answered (B assumed).
 
 Depends on: 1.
 
-- [ ] 2.1 [sonnet] Add `useStoryCapture(legacyId, storyId)` in `features/capture/hooks/useCaptures.ts` (new key under `captureKeys`, enabled only for a story with an audio source) and the `TranscribeAgain` component in `features/capture/components/` per design Decision 2: nothing unless the capture is a recording with `can_retry`; button; pending message; poll until `made` or `failed`; refresh derived texts and story attachments on `made`; reason and button again on `failed`; limit wording on 429. Tests with Vitest and React Testing Library for each state. Validate: `just validate-frontend`.
-- [ ] 2.2 [sonnet] Add the optional `emptyAction` prop to `AudioWithTranscript`, pass it through `SourcesPanel`, supply `TranscribeAgain` from `StoryEditPage`, and leave the reading page unchanged. Tests: shown on the edit screen with no transcript, hidden with a transcript, hidden on the reading page. Validate: `just validate-frontend`.
+- [x] 2.1 [sonnet] Add `useStoryCapture(legacyId, storyId)` in `features/capture/hooks/useCaptures.ts` (new key under `captureKeys`, enabled only for a story with an audio source) and the `TranscribeAgain` component in `features/capture/components/` per design Decision 2: nothing unless the capture is a recording with `can_retry`; button; pending message; poll until `made` or `failed`; refresh derived texts and story attachments on `made`; reason and button again on `failed`; limit wording on 429. Tests with Vitest and React Testing Library for each state. Validate: `just validate-frontend`.
+- [x] 2.2 [sonnet] Add the optional `emptyAction` prop to `AudioWithTranscript`, pass it through `SourcesPanel`, supply `TranscribeAgain` from `StoryEditPage`, and leave the reading page unchanged. Tests: shown on the edit screen with no transcript, hidden with a transcript, hidden on the reading page. Validate: `just validate-frontend`.
 
 ## 3. Verify
 

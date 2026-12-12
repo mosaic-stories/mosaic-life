@@ -17,10 +17,12 @@ import { SourcesPanel } from './SourcesPanel';
 export interface SourcesLayoutProps {
   legacyId: string;
   sources: WorldAttachmentWithMedia[];
+  /** Offered under a recording that has no transcript. Omit on the reading page. */
+  emptyAction?: ReactNode;
   children: ReactNode;
 }
 
-function FoldedSources({ legacyId, sources }: Omit<SourcesLayoutProps, 'children'>) {
+function FoldedSources({ legacyId, sources, emptyAction }: Omit<SourcesLayoutProps, 'children'>) {
   const [open, setOpen] = useState(false);
   const regionId = useId();
   return (
@@ -39,19 +41,19 @@ function FoldedSources({ legacyId, sources }: Omit<SourcesLayoutProps, 'children
         {sources.some(s => s.media.content_type.startsWith('audio/')) ? 'Show the recording' : 'Show the pages'}
       </button>
       <div id={regionId} hidden={!open} className="min-w-0">
-        {open && <SourcesPanel legacyId={legacyId} sources={sources} />}
+        {open && <SourcesPanel legacyId={legacyId} sources={sources} emptyAction={emptyAction} />}
       </div>
     </div>
   );
 }
 
-function WithSources({ legacyId, sources, children }: SourcesLayoutProps) {
+function WithSources({ legacyId, sources, emptyAction, children }: SourcesLayoutProps) {
   const isMobile = useIsMobile();
 
   if (isMobile) {
     return (
       <div className="min-w-0 space-y-4">
-        <FoldedSources legacyId={legacyId} sources={sources} />
+        <FoldedSources legacyId={legacyId} sources={sources} emptyAction={emptyAction} />
         {children}
       </div>
     );
@@ -65,7 +67,7 @@ function WithSources({ legacyId, sources, children }: SourcesLayoutProps) {
     >
       <ResizablePanel defaultSize={40} minSize={25} maxSize={60}>
         <div className="max-h-[80vh] overflow-y-auto pr-4">
-          <SourcesPanel legacyId={legacyId} sources={sources} />
+          <SourcesPanel legacyId={legacyId} sources={sources} emptyAction={emptyAction} />
         </div>
       </ResizablePanel>
       <ResizableHandle withHandle />
@@ -76,10 +78,10 @@ function WithSources({ legacyId, sources, children }: SourcesLayoutProps) {
   );
 }
 
-export function SourcesLayout({ legacyId, sources, children }: SourcesLayoutProps) {
+export function SourcesLayout({ legacyId, sources, emptyAction, children }: SourcesLayoutProps) {
   if (sources.length === 0) return <>{children}</>;
   return (
-    <WithSources legacyId={legacyId} sources={sources}>
+    <WithSources legacyId={legacyId} sources={sources} emptyAction={emptyAction}>
       {children}
     </WithSources>
   );
