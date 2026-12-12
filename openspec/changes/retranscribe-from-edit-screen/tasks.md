@@ -1,0 +1,20 @@
+## 1. Find a story's capture (backend, contract)
+
+Depends on: proposal open question 1 answered (B assumed).
+
+- [ ] 1.1 [sonnet] Add an optional `story_id` filter to `list_own_captures` and the `listCaptures` route (`services/core-api/app/services/capture/create.py`, `app/routes/world_captures.py`), including the route description and a span attribute. Add backend tests: the filter returns the one capture, an older capture beyond the newest 20, nothing for another member's story, and `open=true` combined with it. Validate: `just validate-backend`, `uv run pytest tests -k capture`.
+- [ ] 1.2 [haiku] Regenerate the contract and SDK types (`just world-openapi`, `just world-sdk`) and extend the `listCaptures` wrapper in `apps/web/src/sdk/world/captures.ts` with a `storyId` option. Validate: `just validate-frontend`, the `world-contract` check has no drift.
+
+## 2. The action on the edit screen (web)
+
+Depends on: 1.
+
+- [ ] 2.1 [sonnet] Add `useStoryCapture(legacyId, storyId)` in `features/capture/hooks/useCaptures.ts` (new key under `captureKeys`, enabled only for a story with an audio source) and the `TranscribeAgain` component in `features/capture/components/` per design Decision 2: nothing unless the capture is a recording with `can_retry`; button; pending message; poll until `made` or `failed`; refresh derived texts and story attachments on `made`; reason and button again on `failed`; limit wording on 429. Tests with Vitest and React Testing Library for each state. Validate: `just validate-frontend`.
+- [ ] 2.2 [sonnet] Add the optional `emptyAction` prop to `AudioWithTranscript`, pass it through `SourcesPanel`, supply `TranscribeAgain` from `StoryEditPage`, and leave the reading page unchanged. Tests: shown on the edit screen with no transcript, hidden with a transcript, hidden on the reading page. Validate: `just validate-frontend`.
+
+## 3. Verify
+
+Depends on: 1, 2.
+
+- [ ] 3.1 [main] Drive the flow in the running compose stack: make a recording draft with transcription forced to fail, open the draft, press "Transcribe again", watch the transcript appear without a reload, and check that a body filled by the job shows in the editor (add an explicit story refetch if it does not). Also check the reading page, a second member and a draft with a transcript show no action. Record what was observed in this file. Validate: `just validate-all`.
+- [ ] 3.2 [owner] After deploy to staging, repeat on `stage.mosaiclife.me` with the draft from the 2026-12-12 recording and check the staging `core-api` logs for `capture.retried` and no `capture.transcribe.failed`.
