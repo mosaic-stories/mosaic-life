@@ -5,7 +5,9 @@
       "playwright:desktop::capture-letter.spec.ts::capture a three-page letter",
       "playwright:phone::capture-letter.spec.ts::capture a three-page letter"
     ],
-    "Private upload has an origin and no gallery entry": "Historical gap: origin refusal and acceptance are tested on different uploads.",
+    "Private upload has an origin and no gallery entry": [
+      "pytest:tests/test_world_captures_routes.py::TestRefusedCreates::test_confirmed_private_upload_is_refused_in_other_legacy_then_accepted_in_origin"
+    ],
     "Admirer tries to capture": [
       "pytest:tests/test_world_captures_routes.py::TestAccess::test_admirer_is_403_and_nothing_is_written"
     ],
@@ -37,7 +39,10 @@
     "Captured draft loses its attachment": [
       "pytest:tests/test_capture_provenance.py::TestAfterDetachment::test_public_write_is_refused_after_the_sources_are_detached"
     ],
-    "Page text looks like formatting": "Historical gap: escaping is tested, but the rendered draft is not checked for live links or images."
+    "Page text looks like formatting": [
+      "pytest:tests/services/test_capture_draft.py::TestMakeDraft::test_page_text_looking_like_links_or_images_is_escaped_in_draft",
+      "vitest:src/features/editor/components/StoryEditor.test.tsx::StoryEditor renders escaped link and image syntax from a captured draft as plain text"
+    ]
   },
   "Nothing is lost when reading is unavailable or fails": {
     "Write it myself while waiting": [
@@ -57,7 +62,9 @@
     ]
   },
   "A failed capture can be tried again": {
-    "Trying again after a failure": "Historical gap: retry and interruption tests do not cover a failed read after one page followed by a complete retry.",
+    "Trying again after a failure": [
+      "pytest:tests/test_capture_journeys.py::test_retry_after_partial_failure_reads_unread_pages_into_one_draft"
+    ],
     "Trying again while reading": [
       "pytest:tests/test_world_captures_routes.py::TestRetryCapture::test_from_any_other_state_is_409_and_counts_nothing[working-running]"
     ]
@@ -74,7 +81,9 @@
     ]
   },
   "Capture is part of the World API": {
-    "A client that is not a browser": "Historical gap: current upload tests put bytes outside the World API."
+    "A client that is not a browser": [
+      "pytest:tests/test_capture_journeys.py::test_non_browser_client_captures_using_only_world_routes"
+    ]
   },
   "Captures follow the member's data": {
     "Draft deleted": [

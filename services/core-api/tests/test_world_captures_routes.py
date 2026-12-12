@@ -394,6 +394,62 @@ class TestRefusedCreates:
         assert response.status_code == 202, response.text
         assert await _count(db_session, MediaLegacy) == 0
 
+    async def test_confirmed_private_upload_is_refused_in_other_legacy_then_accepted_in_origin(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy_a, legacy_b = (
+            kg_world.member,
+            kg_world.legacy,
+            kg_world.other_legacy,
+        )
+        db_session.add(
+            LegacyMember(legacy_id=legacy_b.id, user_id=member.id, role="advocate")
+        )
+        await db_session.commit()
+
+        payload = b"\x89PNG\r\n\x1a\npage"
+        started = await client.post(
+            f"/api/world/v1/legacies/{legacy_a.id}/media/uploads",
+            json={
+                "filename": "page.png",
+                "content_type": "image/png",
+                "size_bytes": len(payload),
+            },
+            headers=_h(member),
+        )
+        assert started.status_code == 201, started.text
+        upload = started.json()
+        media_id = upload["media_id"]
+        put = await client.put(
+            upload["upload_url"],
+            content=payload,
+            headers={**_h(member), **upload["upload_headers"]},
+        )
+        assert put.status_code == 200
+        confirmed = await client.post(
+            f"/api/world/v1/legacies/{legacy_a.id}/media/{media_id}/confirm",
+            headers=_h(member),
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.json()["in_gallery"] is False
+
+        refused = await _create(client, member, legacy_b, [media_id])
+        await self._expect_nothing(db_session, refused)
+
+        accepted = await _create(client, member, legacy_a, [media_id])
+        assert accepted.status_code == 202, accepted.text
+        assert [p["media_id"] for p in accepted.json()["pages"]] == [media_id]
+
+        assert await _count(db_session, MediaLegacy) == 0
+        for target in (legacy_a, legacy_b):
+            gallery = await client.get(
+                "/api/media/",
+                params={"legacy_id": str(target.id)},
+                headers=_h(member),
+            )
+            assert gallery.status_code == 200
+            assert media_id not in {item["id"] for item in gallery.json()}
+
     async def test_a_page_with_another_legacys_origin_is_refused(
         self, client: AsyncClient, db_session: AsyncSession, kg_world: World
     ) -> None:

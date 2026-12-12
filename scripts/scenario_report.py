@@ -151,6 +151,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="?")
     parser.add_argument("--pytest-ids", action="store_true")
+    parser.add_argument("--vitest-files", action="store_true")
     args = parser.parse_args(argv)
     links = read_links(MAPPING)
     if args.pytest_ids:
@@ -161,6 +162,15 @@ def main(argv=None):
             if t.startswith("pytest:")
         }
         print(*sorted(ids), sep="\n")
+        return 0
+    if args.vitest_files:
+        files = {
+            t.removeprefix("vitest:").split("::", 1)[0]
+            for group in links.values()
+            for t in group
+            if t.startswith("vitest:")
+        }
+        print(*sorted(files), sep="\n")
         return 0
     if not args.directory:
         parser.error("results directory required")

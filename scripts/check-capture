@@ -161,17 +161,20 @@ def execute(suite, folder):
         if suite != "browser":
             backend(compose, base, folder, suite == "all")
         if suite == "all":
-            run(
-                "npm",
-                "run",
-                "test",
-                "--",
-                "src/features/capture/components/CaptureProgressPage.test.tsx",
-                "src/features/capture/components/OpenCapturesLine.test.tsx",
-                "--reporter=json",
-                f"--outputFile={folder}/vitest.json",
-                cwd=WEB,
-            )
+            vitest_files = run(
+                sys.executable, REPORT, "--vitest-files", output=True
+            ).splitlines()
+            if vitest_files:
+                run(
+                    "npm",
+                    "run",
+                    "test",
+                    "--",
+                    *vitest_files,
+                    "--reporter=json",
+                    f"--outputFile={folder}/vitest.json",
+                    cwd=WEB,
+                )
         if suite != "backend":
             browser(compose, address, config, base, folder)
     finally:

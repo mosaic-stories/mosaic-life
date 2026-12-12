@@ -226,6 +226,26 @@ class TestMakeDraft:
         assert story.content == "First page"
         assert len(await _sources(db_session, story)) == 2
 
+    async def test_page_text_looking_like_links_or_images_is_escaped_in_draft(
+        self, db_session: AsyncSession
+    ) -> None:
+        author, legacy = await _scene(db_session)
+        raw_page = (
+            "Read [our letter](https://x.example), [note][ref],\n"
+            "![portrait](https://x.example/p.png) and <https://x.example>.\n\n"
+            "[ref]: https://x.example/ref"
+        )
+        capture, _, _ = await _capture(db_session, author, legacy, [raw_page])
+
+        story = await make_draft(db_session, capture, tidy=page_tidy)
+
+        assert story.content == (
+            r"Read [our letter]\(https://x.example), [note][ref], "
+            r"!\[portrait]\(https://x.example/p.png) and \<https://x.example>."
+            "\n\n"
+            r"[ref]\: https://x.example/ref"
+        )
+
     async def test_a_second_call_returns_the_same_draft(
         self, db_session: AsyncSession, index_calls: AsyncMock
     ) -> None:

@@ -83,14 +83,23 @@ def test_cli_regressions(tmp_path, monkeypatch, capsys):
     spec = tmp_path / "spec.md"
     spec.write_text("### Requirement: Owner\n#### Scenario: Export")
     mapping = tmp_path / "mapping.json"
-    mapping.write_text('{"Owner":{"Export":["pytest:tests/test_a.py::test_export"]}}')
+    mapping.write_text(
+        '{"Owner":{"Export":["pytest:tests/test_a.py::test_export",'
+        '"vitest:src/a.test.tsx::Owner exports"]}}'
+    )
     monkeypatch.setattr(sr, "SPEC", spec)
     monkeypatch.setattr(sr, "MAPPING", mapping)
     assert sr.main(["--pytest-ids"]) == 0
     assert capsys.readouterr().out.strip() == "tests/test_a.py::test_export"
+    assert sr.main(["--vitest-files"]) == 0
+    assert capsys.readouterr().out.strip() == "src/a.test.tsx"
     xml = tmp_path / "pytest.xml"
     case = '<testcase classname="tests.test_a" name="test_export"/>'
     xml.write_text(case)
+    (tmp_path / "vitest.json").write_text(
+        '{"testResults":[{"name":"/work/apps/web/src/a.test.tsx","assertionResults":'
+        '[{"fullName":"Owner exports","status":"passed"}]}]}'
+    )
     assert sr.main([str(tmp_path)]) == 0
     xml.write_text(case.replace("test_export", "renamed"))
     assert sr.main([str(tmp_path)]) == 1
