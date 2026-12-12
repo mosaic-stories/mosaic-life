@@ -1,0 +1,65 @@
+# Test override only. scripts/check-capture provides a unique project and secrets.
+networks: !override
+  mosaic: {}
+  edge: {}
+
+services:
+  docs: !reset null
+  postgres:
+    env_file: !override []
+    environment:
+      POSTGRES_DB: capture_tests
+      POSTGRES_PASSWORD: ${CAPTURE_PASSWORD:?}
+    ports: !override ["127.0.0.1::5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "capture_tests"]
+      interval: 2s
+      retries: 20
+    restart: "no"
+
+  web:
+    env_file: !override []
+    networks: !override [mosaic]
+    labels: !override {}
+    ports: !override ["127.0.0.1::5173"]
+    restart: "no"
+
+  core-api:
+    env_file: !override []
+    networks: !override [mosaic]
+    labels: !override {}
+    ports: !override []
+    volumes: !override [media-data:/app/media]
+    environment:
+      ENV: test
+      APP_URL: ${CAPTURE_URL:-http://127.0.0.1}
+      SESSION_SECRET_KEY: ${CAPTURE_SECRET:?}
+      SESSION_COOKIE_MAX_AGE: "900"
+      INTERNAL_API_TOKEN: ${CAPTURE_INTERNAL:?}
+      DB_URL: postgresql+psycopg://postgres:${CAPTURE_PASSWORD}@postgres:5432/capture_app
+      STORAGE_BACKEND: local
+      AWS_EC2_METADATA_DISABLED: "true"
+      AI_LLM_PROVIDER: litellm
+      AI_EMBEDDING_PROVIDER: litellm
+      LITELLM_BASE_URL: http://vision:8000
+      LITELLM_API_KEY: ${CAPTURE_INTERNAL:?}
+      JOBS_WORKER_ENABLED: "true"
+      PAGE_READING_ENABLED: "true"
+      PAGE_READING_MODEL_ID: test-vision
+      PAGE_READING_MAX_EDGE_PX: "1568"
+    restart: "no"
+    healthcheck:
+      interval: 2s
+      retries: 30
+
+  vision:
+    image: ${COMPOSE_PROJECT_NAME}-core-api
+    pull_policy: never
+    networks: [mosaic]
+    volumes: ["../../tests/capture:/fixtures:ro"]
+    working_dir: /fixtures
+    command: ["uv", "run", "--no-project", "uvicorn", "vision:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/openapi.json"]
+      interval: 2s
+      retries: 20
