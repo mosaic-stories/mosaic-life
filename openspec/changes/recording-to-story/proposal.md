@@ -1,3 +1,7 @@
+## Status
+
+Implemented and verified on staging. The owner signed off on the manual tasks on 2026-12-12. The [edit-screen retry follow-up](../archive/2026-12-12-retranscribe-from-edit-screen/proposal.md) is implemented and archived. Archive this change after the release PR from `develop` to `main` merges.
+
 ## Why
 
 Many people tell a story more easily than they write one, and a recording of a grandparent's voice is often the thing a family most wants to keep. Today the engine takes only typed text and images under 10 MB. [Capture, Tellers and Circles](../../../docs/design/2026-12-capture-and-circles/design.md) makes capture Phase 1, and this change is its fourth row: a recording made in the browser, or an audio file recorded elsewhere, becomes a story draft, and the audio is kept beside it with its transcript. The [Phase 1 planning frame](../../../docs/design/2026-12-capture-and-circles/phase-1-plan.md) fixes the shared names this change builds on.
@@ -70,7 +74,7 @@ Many people tell a story more easily than they write one, and a recording of a g
 
 ## Owner decisions
 
-On 2026-12-12 the owner approved the recommended choices 1A, 2A, 3A, 4A, 5B, 6A, 7A and 8A. Consent wording review and hosted rollout remain separate gates in tasks.md.
+On 2026-12-12 the owner approved the recommended choices 1A, 2A, 3A, 4A, 5B, 6A, 7A and 8A. The owner also approved version 1 of the consent and recording copy. See [the verification record](tasks.md#staging-sign-off) for rollout status.
 
 1. **Transcription provider** (design D1). (a) An adapter with `none` as default: Amazon Transcribe hosted (the synchronous API up to an hour, batch above) and a Whisper-compatible endpoint for self-hosting. (b) Mistral Voxtral on Bedrock, already in our model catalog. (c) Amazon Transcribe only. Recommendation: **(a)**. Voxtral is reported to refuse audio on Bedrock since October 2026, is marked Legacy with end of life in March 2027, and takes about 2 MB of audio per request.
 2. **Recording consent** (design D5). (a) A required confirmation by the recorder, stored with the source, with two bases: `knows` or `deceased`. It doubles as the teller confirmation when the recorded person is named as teller. (b) A line of copy. (c) Nothing. Recommendation: **(a)**, with the wording reviewed by the owner.

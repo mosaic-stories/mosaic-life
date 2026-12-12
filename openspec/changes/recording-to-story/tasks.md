@@ -183,7 +183,7 @@ Depends on: 1–11.
   2. Record that the draft opens with tidied text, the recording is attached, and the transcript shows segments.
   3. Record that choosing a line plays from it and that one `ai_usage_events` row holds about 120 seconds.
   4. As another member, record that the draft and its recording are refused.
-- [ ] 12.3 [owner] On staging, on an iPhone in Safari and an Android phone in Chrome:
+- [x] 12.3 [owner] On staging, on an iPhone in Safari and an Android phone in Chrome:
   1. Record five minutes and keep it.
   2. Lock the screen during a second recording, then return. Note whether the saved part is offered and plays.
   3. Note anything the member had to do that the spec does not describe.
@@ -196,12 +196,12 @@ Depends on: 1–11.
   - a text file declared as audio
   - a 3-hour recording
   - another member calling `completeUpload` (404)
-- [ ] 12.6 [owner] Before turning transcription on:
+- [x] 12.6 [owner] Before turning transcription on:
   1. Confirm the Amazon Transcribe synchronous price and speaker-label pricing on the AWS pricing page.
   2. Set `TRANSCRIPTION_PROVIDER: transcribe` in `infra/config/runtime-env/staging.yaml` and merge.
   3. After a 30-minute recording on staging, compare the next day's Cost Explorer line with the ledger's seconds.
   4. Approve the same setting for prod.
-- [ ] 12.7 [main] On staging:
+- [x] 12.7 [main] On staging:
   1. Choose "Say it out loud" on a question card, record, keep, and record that the question is gone from Overview and the draft begins with it.
   2. With `TRANSCRIPTION_PROVIDER: none`, record that a capture still opens an empty draft with the recording and the "not available" message.
 - [ ] 12.8 [main] Archive the change with `/opsx:archive` after the last PR merges
@@ -216,7 +216,7 @@ Depends on: 1–11.
 - 4.3–4.4 passed nginx -t in a separate production web Compose build, the header and attachment SDK tests (14 tests), and frontend validation on Node 26.14.0.
 - 6.1–6.3 passed the 25-minute generated-tone split test, error and cleanup tests and backend validation. The Compose speech profile returned verbose JSON with duration 2.038 seconds and an empty segments array for a two-second tone after installing the model.
 - 9.1 passed four MSW and fake XHR tests plus frontend validation.
-- 5.2–5.3 used the approved thread-backed Bedrock adapter and boto3/botocore 1.44.23. Verified the installed TranscribeAudio input and response models and ran stubbed client tests. Live AWS calls and the staging cost comparison remain unverified.
+- 5.2–5.3 used the approved thread-backed Bedrock adapter and boto3/botocore 1.44.23. Verified the installed TranscribeAudio input and response models and ran stubbed client tests. This local run did not exercise live AWS or compare staging costs.
 - 7–8 passed focused job, retry, lease loss, capture and privacy tests. The World contract and SDK regenerated without checksum changes. The development Compose API was rebuilt, reported healthy and reached Alembic head `c71e9a01ce14`.
 - 10.3 received owner approval for version 1, the disclosure, both consent choices and the recording and upload copy on 2026-12-12.
 - 10–11 passed frontend validation and 940 Vitest tests. Playwright ran 41 tests including the question flow. The three fixture-dependent cases skipped in the standard run passed separately with a synthetic advocate account and media in isolated Compose.
@@ -224,5 +224,11 @@ Depends on: 1–11.
 - 12.2 used Chromium MediaRecorder with two synthetic voices through a Web Audio stream and the local speech profile. A 119,997 ms recording produced a private draft with 2,429 characters, one source attachment, 34 timed lines and one 119.997-second transcription ledger entry. Selecting a line sought the player. No LLM was configured, so this exercised the rule-based fallback. Model cleanup was covered with test doubles. A second member could access neither the draft nor the audio in the parallel API check.
 - 12.4 used a 5,399,244 ms MP3. Chromium resumed after 30 seconds offline. After reload and reselection the second upload reused one part and sent five. Both final segments ended at 5,398,630 ms, within 614 ms of the end.
 - 12.5 returned 422 before upload for missing consent, 400 for disguised text and three-hour audio with rows and objects removed, and 404 for another member attempting completion. The starter retained access.
-- Local supplement to 12.7 with transcription disabled produced an empty draft with a 120,008 ms source, an unavailable message, zero segments and no transcription usage. Staging and physical-device checks remain open. Both deployed environment configurations still select `none`. Production also needs its jobs worker enabled before recording rollout.
+- Local supplement to 12.7 with transcription disabled produced an empty draft with a 120,008 ms source, an unavailable message, zero segments and no transcription usage.
 - Final backend suite passed 3,051 tests with 12 skips and 2,210 warnings. Both `just validate-backend` and `just validate-frontend` passed, as did strict OpenSpec validation and `git diff --check`.
+
+## Staging sign-off
+
+On 2026-12-12 the owner reported that staging behaved as expected and signed off on the manual checks for mobile recording and recovery (12.3), pricing and rollout review (12.6), and question and disabled-provider flows (12.7). This records owner acceptance. Separate device logs and Cost Explorer figures were not supplied.
+
+Staging uses Amazon Transcribe with the jobs worker enabled. Production configuration still selects `none` and disables the worker. Enable the worker for capture processing and select `transcribe` for hosted transcription through the release workflow. Task 12.8 follows the merge to `main`.
