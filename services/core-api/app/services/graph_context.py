@@ -39,6 +39,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.graph_context")
 
+# Upper bound on the graph traversal phase. Module-level so tests that share a
+# single in-memory SQLite connection can raise it: a timeout cancels the query
+# mid-flight and takes that connection down with it.
+GRAPH_TRAVERSAL_TIMEOUT_S = 0.3
+
 _FALLBACK_ENTITIES: dict[str, list[str]] = {
     "people": [],
     "places": [],
@@ -233,7 +238,7 @@ class GraphContextService:
                             str(legacy_id),
                             traversal_config,
                         ),
-                        timeout=0.3,  # 300 ms graph traversal timeout
+                        timeout=GRAPH_TRAVERSAL_TIMEOUT_S,
                     )
 
                     # 3. Access filter graph results
