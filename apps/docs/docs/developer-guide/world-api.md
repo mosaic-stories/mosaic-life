@@ -282,10 +282,10 @@ A captured story (one with an attachment in the `source` role) can never be made
 
 ### Upload, confirm and attach
 
-Upload is three steps. The file goes straight from the client to storage, not through core-api.
+Upload takes three steps. In S3 deployments the file goes directly to storage. Local storage uses the application's authenticated media route.
 
 1. **Create the upload.** `createMediaUpload` records a pending item owned by the caller and returns where to send the file. The legacy is recorded as the upload's origin, and only that legacy can confirm it.
-2. **PUT the file.** Send the bytes to `upload_url` with exactly the `upload_headers` returned. Send no session cookie or other credentials: the presigned URL is the authorization, and it stops working at `expires_at`.
+2. **PUT the file.** Send the bytes to `upload_url` with exactly the `upload_headers` returned. Only relative `/media/` paths use the same-origin session. Omit credentials for presigned URLs, which authorize the upload until `expires_at`.
 3. **Confirm.** `confirmMediaUpload` checks that the stored file has the declared size and is within the maximum. A file that fails is removed and the request answers 400. A confirmed item is listed to its owner and can be attached. An unconfirmed item is visible only to its owner.
 
 Then attach it to a story the caller wrote in this legacy with `attachMedia`. `role` is `source` or `illustration`. `position` is 0-based and defaults to the end of the story's list. `range` is either a span of milliseconds (`{"start_ms": 0, "end_ms": 12000}`) or one page (`{"page": 3}`). A story holds at most 50 attachments. Attaching the same item again updates its role, position or range.
@@ -312,14 +312,14 @@ HTTP/1.1 201 Created
 }
 ```
 
-PUT the file. The headers are the ones returned, and the request carries no credentials:
+PUT the file using the returned headers.
 
 ```javascript
 await fetch(upload.upload_url, {
   method: "PUT",
   headers: upload.upload_headers,
   body: file,
-  credentials: "omit",
+  credentials: upload.upload_url.startsWith("/media/") ? "same-origin" : "omit",
 });
 ```
 

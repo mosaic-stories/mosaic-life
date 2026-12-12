@@ -60,9 +60,8 @@ export async function createMediaUpload(
 }
 
 /**
- * PUT the file to the presigned address from `createMediaUpload`, carrying
- * exactly the headers it returned. This is a plain `fetch` to storage, not a
- * World call: no credentials are sent, and the address is used as given.
+ * PUT the file with the headers from `createMediaUpload`. The local media
+ * route requires a session. Presigned storage URLs carry their own authority.
  * Throws `WorldApiError` with the storage status when the PUT is refused.
  */
 export async function putUpload(
@@ -74,7 +73,7 @@ export async function putUpload(
     method: 'PUT',
     body: file,
     headers: upload.upload_headers,
-    credentials: 'omit',
+    credentials: upload.upload_url.startsWith('/media/') ? 'same-origin' : 'omit',
     ...(signal ? { signal } : {}),
   });
   if (!res.ok) throw new WorldApiError(res.status, undefined, res.statusText);

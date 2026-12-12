@@ -68,6 +68,21 @@ describe('createMediaUpload', () => {
 });
 
 describe('putUpload', () => {
+  it.each([
+    ['/media/user/letter.png', 'same-origin'],
+    ['/other/letter.png', 'omit'],
+    ['https://uploads.example.test/media/letter.png?sig=abc', 'omit'],
+    ['//uploads.example.test/media/letter.png', 'omit'],
+  ])('uses the expected credentials mode for %s', async (upload_url, credentials) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+    try {
+      await putUpload(worldMediaUploadFixture({ upload_url }), new Blob(['page']));
+      expect(fetchSpy).toHaveBeenCalledWith(upload_url, expect.objectContaining({ credentials }));
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('PUTs the file to the given URL with the given headers and no credentials', async () => {
     const upload = worldMediaUploadFixture({ upload_headers: { 'Content-Type': 'image/png', 'x-amz-meta': 'a' } });
     const fetchSpy = vi
