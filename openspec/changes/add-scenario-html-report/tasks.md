@@ -1,0 +1,6 @@
+## 1. Offline scenario review (one PR to develop, target under 400 lines)
+Depends on: approval of this proposal and the existing capture pilot on this branch.
+
+- [x] 1.1 [sonnet] Render a self-contained, escaped report from sanitized results. Add `test_shared_check_counted_once` and `test_incomplete_evidence` in scripts/test_scenario_report.py for repeated IDs, timing, gaps, failures, missing and stale results and hostile text. Run `uv run --project services/core-api pytest scripts/test_scenario_report.py`.
+- [x] 1.2 [sonnet] Publish matching files in scripts/check-capture and the existing capture-scenarios artifact, document how to open them, and add `test_failed_run_publishes_current_pair` in tests/capture/test_runner.py. Verify both outputs and exit code on success, failed startup and rendering failure with `uv run --project services/core-api pytest tests/capture scripts/test_scenario_report.py`. Check workflow YAML and the exact upload paths.
+- [ ] 1.3 [main] Add the Playwright check `review offline capture evidence` using the existing Chromium tooling. Drive `scripts/check-capture` against fresh isolated Compose, open the generated file offline at 390 px and desktop, check keyboard expansion, overflow, inert text, absence of remote requests and agreement with JSON. Run `just validate-frontend` if touching web files and record results here.

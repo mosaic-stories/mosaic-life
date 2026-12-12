@@ -63,3 +63,47 @@ def test_startup_failure_cleans_up_and_reports_missing_results(
     assert not json.loads((tmp_path / "test-results/capture/report.json").read_text())[
         "ok"
     ]
+
+
+def test_failed_run_publishes_current_pair(runner, monkeypatch, tmp_path):
+    target = tmp_path / "test-results/capture"
+    target.mkdir(parents=True)
+    for name in ("report.html", "report.json"):
+        (target / name).write_text("previous run")
+    monkeypatch.setitem(runner.__globals__, "run", lambda *a, **kw: "b" * 40)
+
+    def fail(suite, folder):
+        (Path(folder) / "pytest.xml").write_text(
+            '<testsuite><testcase classname="tests.test_capture_journeys" '
+            'name="test_private_capture_publication"><failure>private log</failure>'
+            '</testcase></testsuite>'
+        )
+        raise subprocess.CalledProcessError(7, "pytest")
+
+    monkeypatch.setitem(runner.__globals__, "execute", fail)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        runner()
+    assert error.value.returncode == 7
+    data = json.loads((target / "report.json").read_text())
+    html = (target / "report.html").read_text()
+    assert not data["ok"] and data["counts"]["failed"] > 0
+    assert data["revision"] == "b" * 40 and data["revision"] in html
+    assert ">failed</span>" in html and "private log" not in html
+
+
+def test_render_failure_retains_json_only(runner, monkeypatch, tmp_path):
+    target = tmp_path / "test-results/capture"
+    target.mkdir(parents=True)
+    (target / "report.html").write_text("previous pass")
+    monkeypatch.setitem(runner.__globals__, "run", lambda *a, **kw: "c" * 40)
+    monkeypatch.setitem(runner.__globals__, "execute", lambda *a: None)
+
+    def broken_renderer(cmd, **kwargs):
+        (Path(cmd[-1]) / "report.json").write_text('{"ok":true}')
+        return subprocess.CompletedProcess(cmd, 1, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", broken_renderer)
+    with pytest.raises(SystemExit, match="1"):
+        runner()
+    assert (target / "report.json").is_file()
+    assert not (target / "report.html").exists()

@@ -53,13 +53,16 @@ jobs:
           uv sync --project services/core-api --locked --all-extras
           scripts/check-capture
           uv run --project services/core-api pytest -q tests/capture scripts/test_scenario_report.py
+          cd apps/web && npm run test:e2e -- --config playwright.report.config.ts
 
       - name: Upload sanitized capture evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: capture-scenarios
-          path: test-results/capture/report.json
+          path: |
+            test-results/capture/report.json
+            test-results/capture/report.html
           if-no-files-found: error
 
       - name: Build frontend

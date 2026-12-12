@@ -98,3 +98,30 @@ def test_cli_regressions(tmp_path, monkeypatch, capsys):
     mapping.write_text("{}")
     assert sr.main([str(tmp_path)]) == 1
     assert "missing mapping · Export" in capsys.readouterr().out
+
+
+def test_shared_check_counted_once():
+    test = "playwright:desktop::letter.spec.ts::read"
+    links = {("R", "First"): [test], ("R", "Second"): [test]}
+    results = {test: {"status": "passed", "draft_ms": 3348, "log": "sensitive"}}
+    page = sr.render_html(sr.report(list(links), links, results, "abc"))
+    assert page.count(test) == 2
+    assert page.count("3.348 s") == 1
+    assert "1 / 1</strong>Linked tests passed" in page
+    assert "sensitive" not in page
+
+
+def test_incomplete_evidence():
+    hostile = '</summary><script>alert("x")</script>'
+    links = {(hostile, s): [s] for s in ("failed", "skipped", "unresolved")}
+    links["R", "Historical"] = []
+    headings = [*links, ("R", hostile)]
+    links["Old", hostile] = ["retired"]
+    results = {s: {"status": s} for s in ("failed", "skipped")}
+    page = sr.render_html(sr.report(headings, links, results, "abc"))
+    assert "Checks need attention" in page
+    for status in ("failed", "skipped", "unresolved", "missing mapping", "uncovered"):
+        assert f">{status}</span>" in page
+    assert "Stale mapping" in page and "Unavailable" in page
+    assert "<script" not in page and "&lt;script&gt;" in page
+    assert "default-src 'none'" in page

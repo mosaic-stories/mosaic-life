@@ -7,6 +7,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
+from scenario_html import render_html
+
 ROOT = Path(__file__).resolve().parents[1]
 CAPABILITY = "story-capture"
 MAPPING = ROOT / f"tests/scenarios/{CAPABILITY}.json"
@@ -184,6 +186,9 @@ def main(argv=None):
                 shown.add(test)
                 timing = f" ({details['draft_ms']} ms)" if "draft_ms" in details else ""
                 print(f"  - {details['status']} · `{test}`{timing}")
+    html = args.directory / "report.html"
+    html.unlink(missing_ok=True)
+    html.write_text(render_html(data), encoding="utf-8")
     return 0 if data["ok"] else 1
 
 

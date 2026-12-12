@@ -184,6 +184,12 @@ def main():
     suite = parser.parse_args().suite
     if "TEST_DATABASE_URL" in os.environ or "DB_URL" in os.environ:
         parser.error("Refusing an external database. Unset TEST_DATABASE_URL and DB_URL.")
+    outputs = ROOT / "test-results/capture"
+    reports = ("report.json", "report.html")
+    if suite == "all":
+        outputs.mkdir(parents=True, exist_ok=True)
+        for name in reports:
+            (outputs / name).unlink(missing_ok=True)
     with TemporaryDirectory() as folder:
         path = Path(folder)
         (path / "revision").write_text(run("git", "rev-parse", "HEAD", output=True))
@@ -198,12 +204,16 @@ def main():
                 if summary := os.getenv("GITHUB_STEP_SUMMARY"):
                     with open(summary, "a") as f:
                         f.write(result.stdout)
-                if (path / "report.json").exists():
-                    target = ROOT / "test-results/capture/report.json"
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes((path / "report.json").read_bytes())
-                if result.returncode and sys.exception() is None:
-                    raise SystemExit(result.returncode)
+                missing = []
+                for name in reports:
+                    if (path / name).is_file():
+                        (outputs / name).write_bytes((path / name).read_bytes())
+                    else:
+                        missing.append(name)
+                if missing:
+                    print("Missing capture evidence:", *missing, file=sys.stderr)
+                if (result.returncode or missing) and sys.exception() is None:
+                    raise SystemExit(result.returncode or 1)
 
 
 if __name__ == "__main__":

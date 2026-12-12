@@ -94,6 +94,8 @@ The first inventory covers [story-capture](../../tests/scenarios/story-capture.j
 
 Run `scripts/check-capture` from the repository root. It uses disposable Compose resources and records the draft timing for each viewport. CI fails on failed, skipped or unresolved links and missing or stale mappings. Historical gaps with recorded reasons remain visible until replaced with test IDs. Extend the report one capability at a time as changes touch them.
 
+Open `test-results/capture/report.html` in a browser or extract the **capture-scenarios** artifact from the E2E Tests run. The page works offline. Expand a scenario to see each linked test, and use the adjacent `report.json` for ingestion. The two timings measure submission to editable text with a fake provider. Each full run replaces the local pair, including on test failure. The `backend` and `browser` subsets leave that pair unchanged.
+
 ### 5. PR
 
 - **< 400 LOC**, squash-merge, Conventional Commit title, linked GitHub issue, and a reference to the OpenSpec change ID.
