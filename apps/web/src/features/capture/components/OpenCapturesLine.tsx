@@ -16,10 +16,15 @@ const READING = new Set<WorldCapture['status']>(['pending', 'working']);
 export function describeOpenCaptures(captures: WorldCapture[]): string {
   if (captures.length === 1) {
     const [only] = captures as [WorldCapture];
+    if (only.kind === 'recording') {
+      if (READING.has(only.status)) return 'Your recording is being prepared';
+      return only.status === 'failed' ? "We couldn't prepare your recording" : 'A recording is waiting';
+    }
     if (READING.has(only.status)) return 'A page is being read';
     if (only.status === 'failed') return "A page couldn't be read";
     return 'A page is waiting';
   }
+  if (captures.some(c => c.kind === 'recording')) return captures.length + ' drafts are in progress';
   return captures.every((c) => READING.has(c.status))
     ? `${captures.length} pages are being read`
     : `${captures.length} pages are waiting`;

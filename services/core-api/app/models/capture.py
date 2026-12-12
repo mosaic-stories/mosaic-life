@@ -32,8 +32,8 @@ from ..database import Base
 _Json = JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
 
 KIND_PAGE = "page"
-# ``recording`` is added to this check by the recording-to-story migration.
-CAPTURE_KINDS = (KIND_PAGE,)
+KIND_RECORDING = "recording"
+CAPTURE_KINDS = (KIND_PAGE, KIND_RECORDING)
 
 STATUS_PENDING = "pending"
 STATUS_WORKING = "working"
@@ -86,6 +86,7 @@ class Capture(Base):
         nullable=False,
     )
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    transcript_status: Mapped[str | None] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(
         String(16),
         nullable=False,

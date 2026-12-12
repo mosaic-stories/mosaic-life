@@ -797,3 +797,64 @@ class TestSplitLanguage:
     )
     async def test_split(self, output: str, expected: tuple[str | None, str]) -> None:
         assert split_language(output) == expected
+
+
+async def test_recording_survives_worker_loss_after_transcription(
+    sessions: Sessions,
+) -> None:
+    """The second worker can finish after the first lease expires, without rebilling."""
+    from app.adapters.transcription import Transcript, Segment
+    from app.services.capture import recording
+
+    _, _, capture, media, job = await _scene(sessions, pages=1)
+    async with sessions() as db:
+        await db.execute(
+            update(Capture)
+            .where(Capture.id == capture.id)
+            .values(kind="recording", transcript_status="pending")
+        )
+        await db.execute(
+            update(Media)
+            .where(Media.id == media[0].id)
+            .values(content_type="audio/mpeg", duration_ms=10000, from_capture=True)
+        )
+        await db.execute(
+            update(Job).where(Job.id == job.id).values(kind="audio.transcribe")
+        )
+        await db.commit()
+    claimed = await claim_next(WORKER, session_factory=sessions)
+    assert claimed and claimed.id == job.id
+    assert await claim_next("worker-2", session_factory=sessions) is None
+    ctx = JobContext(
+        job=claimed,
+        kind=get_kind("audio.transcribe"),
+        worker_id=WORKER,
+        session_factory=sessions,
+    )
+    provider = AsyncMock()
+    provider.transcribe.return_value = Transcript(
+        "whisper", "tiny", "en", [Segment(start_ms=0, end_ms=5000, text="Home.")], 10
+    )
+    with (
+        patch.object(recording, "get_provider", return_value=provider),
+        patch.object(recording, "get_provider_registry", side_effect=ValueError),
+    ):
+        with patch.object(recording, "make_draft", side_effect=Killed):
+            with pytest.raises(Killed):
+                await recording.transcribe(ctx, PageReadPayload(capture_id=capture.id))
+        assert await _count(sessions, DerivedText) == 1
+        async with sessions() as db:
+            await db.execute(
+                update(Job)
+                .where(Job.id == job.id)
+                .values(locked_at=datetime.now(UTC) - timedelta(minutes=21))
+            )
+            await db.commit()
+        assert (await sweep_once(sessions)).lease_requeued == 1
+        await _due_now(sessions, job.id)
+        await _claim_and_run(sessions, job.id)
+        provider.transcribe.assert_awaited_once()
+    assert await _count(sessions, AIUsageEvent) == 1
+    assert await _count(sessions, DerivedText) == 1
+    assert await _count(sessions, Story) == 1
+    assert (await _get(sessions, Capture, capture.id)).status == STATUS_READY

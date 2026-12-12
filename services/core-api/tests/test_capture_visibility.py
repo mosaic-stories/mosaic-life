@@ -528,6 +528,7 @@ DERIVED_TEXT_MODULES = frozenset(
     {
         "models/__init__.py",  # registry export
         "models/derived_text.py",  # the model
+        "services/capture/recording.py",  # owner-scoped transcript and draft only
         "services/capture/page_read.py",  # writes transcriptions
         "services/capture/draft.py",  # reads them into the member's draft
         "services/media.py",  # deletes them with their source

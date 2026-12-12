@@ -323,3 +323,20 @@ docker exec -it <postgres-container> psql -U postgres -d core
 - **GitHub Issues:** Report bugs and request features
 - **Documentation:** `/docs` directory for architecture and design decisions
 - **Code Comments:** Check inline documentation in source files
+
+## Recording transcription
+
+Transcription defaults to `none`. To test with the local [Speaches CPU image](https://speaches.ai/installation/), start the optional speech profile and enable the worker in `infra/compose/.env` with `JOBS_WORKER_ENABLED=true`. From the repository root, run
+
+```bash
+TRANSCRIPTION_PROVIDER=whisper docker compose -f infra/compose/docker-compose.yml --profile speech up -d --build core-api speech
+docker compose -f infra/compose/docker-compose.yml exec -T core-api curl -fsS -X POST http://speech:8000/v1/models/Systran/faster-whisper-tiny
+```
+
+Allow the service to start before installing the model. The model download needs network access. Test the verbose response with a generated tone.
+
+```bash
+docker compose -f infra/compose/docker-compose.yml exec -T core-api sh -ec 'ffmpeg -v error -f lavfi -i sine=duration=2 -f mp3 pipe:1 | curl -fsS -F "file=@-;filename=tone.mp3" -F model=Systran/faster-whisper-tiny -F response_format=verbose_json http://speech:8000/v1/audio/transcriptions'
+```
+
+A tone can produce an empty segments array. Set `TRANSCRIPTION_WHISPER_BASE_URL` and `TRANSCRIPTION_WHISPER_MODEL` to use a different endpoint and model. Supply `TRANSCRIPTION_WHISPER_API_KEY` only through a private environment file or secret store.

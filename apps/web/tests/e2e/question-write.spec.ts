@@ -112,7 +112,7 @@ async function mockApp(page: Page): Promise<Writes> {
           kind: 'starter',
           text: QUESTION,
           gap: null,
-          answer_with: ['story', 'conversation'],
+          answer_with: ['story', 'conversation', 'recording'],
         },
       ],
       has_more: false,
@@ -173,4 +173,57 @@ test.describe('Writing about a question', () => {
     await page.waitForTimeout(1800);
     expect(writes.answers).toHaveLength(1);
   });
+});
+
+test('Say it out loud waits for Keep and sends the original question', async ({ page }) => {
+  const writes = await mockApp(page);
+  const uploads: Request[] = [];
+  const captures: Request[] = [];
+  await page.route(globPath(worldPaths.recordingConsent), route => json(route, {
+    version: 1, knows: 'Everyone knows', deceased: 'The person has died',
+    max_audio_seconds: 7200, max_audio_upload_bytes: 524288000, allowed_audio_types: ['audio/webm'],
+  }));
+  await page.route(globPath(worldPaths.mediaUploads), route => {
+    uploads.push(route.request());
+    return json(route, { media_id: 'audio-one', mode: 'parts', part_size: 1024, part_count: 1 }, 201);
+  });
+  await page.route('**/audio-one/upload/parts', route => json(route, { parts: [{ number: 1, url: '/part-one' }] }));
+  await page.route('**/part-one', route => route.fulfill({ status: 200, headers: { ETag: 'ok' } }));
+  await page.route('**/audio-one/upload/complete', route => json(route, { id: 'audio-one' }));
+  await page.route(globPath(worldPaths.captures), route => {
+    if (route.request().method() !== 'POST') return json(route, { captures: [] });
+    captures.push(route.request());
+    return json(route, { id: 'voice', kind: 'recording', status: 'pending' }, 202);
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [] }) } });
+    Object.defineProperty(window, 'MediaRecorder', { value: class {
+      static isTypeSupported() { return true; }
+      state = 'inactive';
+      ondataavailable?: (event: { data: Blob }) => void;
+      onstop?: () => void;
+      start() { this.state = 'recording'; }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['hello']) });
+        this.onstop?.();
+      }
+    } });
+  });
+  await page.goto(`/legacy/${LEGACY_ID}`);
+  await page.getByRole('button', { name: 'Say it out loud' }).click();
+  await expect(page.getByText(QUESTION)).toBeVisible();
+  const start = page.getByRole('button', { name: 'Start recording' });
+  await expect(start).toBeDisabled();
+  await page.getByLabel('Everyone knows').check();
+  await start.click();
+  await page.getByRole('button', { name: 'Stop' }).click();
+  const keep = page.getByRole('button', { name: 'Keep', exact: true });
+  await expect(keep).toBeVisible();
+  expect([...writes.creates, ...writes.answers, ...uploads, ...captures]).toHaveLength(0);
+  await keep.click();
+  await expect.poll(() => captures.length).toBe(1);
+  expect(captures[0].postDataJSON()).toMatchObject({ kind: 'recording', media_id: 'audio-one', question_id: 'q_starter' });
+  expect(uploads[0].postDataJSON().consent).toEqual({ version: 1, basis: 'knows' });
+  expect(writes.answers).toHaveLength(0);
 });

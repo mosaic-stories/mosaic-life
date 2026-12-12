@@ -561,7 +561,7 @@ class TestBedrockAdapterEmbeddings:
         # Mock the Bedrock client
         import json
 
-        mock_body = AsyncMock()
+        mock_body = Mock()
         mock_body.read.return_value = json.dumps({"embedding": [0.1] * 1024}).encode()
 
         mock_response = {"body": mock_body}
@@ -594,7 +594,7 @@ class TestBedrockAdapterEmbeddings:
         async def mock_invoke(*args, **kwargs):
             nonlocal call_count
             call_count += 1
-            mock_body = AsyncMock()
+            mock_body = Mock()
             mock_body.read.return_value = json.dumps(
                 {"embedding": [0.1 * call_count] * 1024}
             ).encode()
@@ -673,7 +673,7 @@ class TestBedrockMetricsRecording:
         """Test that embed_texts records embedding duration metric."""
         import json as json_mod
 
-        mock_body = AsyncMock()
+        mock_body = Mock()
         mock_body.read.return_value = json_mod.dumps(
             {"embedding": [0.1] * 1024}
         ).encode()
@@ -805,7 +805,7 @@ class TestModelResolution:
     @pytest.mark.asyncio
     async def test_embed_texts_uses_titan_bedrock_id_at_1024(self) -> None:
         adapter = BedrockAdapter(region="us-east-1")
-        body = AsyncMock()
+        body = Mock()
         body.read.return_value = json.dumps({"embedding": [0.1] * 1024}).encode()
         mock_client = AsyncMock()
         mock_client.invoke_model = AsyncMock(return_value={"body": body})
@@ -1125,3 +1125,29 @@ class TestBedrockGenerate:
         assert attrs[AI_MODEL_ALIAS] == "claude-sonnet-5-5"
         assert attrs[AI_MODEL_ID] == _load_model_catalog()["claude-sonnet-5-5"]
         assert attrs[AI_MODEL] == attrs[AI_MODEL_ID]
+
+
+@pytest.mark.asyncio
+async def test_boto_stream_reads_off_loop_and_closes() -> None:
+    import threading
+
+    loop_thread = threading.get_ident()
+
+    def events():
+        assert threading.get_ident() != loop_thread
+        yield {"chunk": 1}
+        yield {"chunk": 2}
+
+    with patch("app.adapters.bedrock.boto3.Session") as session:
+        stream = Mock()
+        stream.__iter__ = Mock(return_value=events())
+        client = session.return_value.client.return_value
+        client.converse_stream.return_value = {"stream": stream}
+        async with BedrockAdapter()._get_client() as adapter:
+            response = await adapter.converse_stream()
+            assert [event async for event in response["stream"]] == [
+                {"chunk": 1},
+                {"chunk": 2},
+            ]
+        stream.close.assert_called_once()
+        client.close.assert_called_once()

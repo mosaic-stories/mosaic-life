@@ -12,6 +12,13 @@
 #   Postgres: localhost:25432
 
 services:
+  speech:
+    profiles: [speech]
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    networks: [mosaic]
+    volumes:
+      - speech-models:/home/ubuntu/.cache/huggingface/hub
+
   # Backend API (FastAPI)
   core-api:
     build:
@@ -21,6 +28,10 @@ services:
     # Load environment variables from .env file
     env_file:
       - .env
+    environment:
+      TRANSCRIPTION_PROVIDER: ${TRANSCRIPTION_PROVIDER:-none}
+      TRANSCRIPTION_WHISPER_BASE_URL: ${TRANSCRIPTION_WHISPER_BASE_URL:-http://speech:8000}
+      TRANSCRIPTION_WHISPER_MODEL: ${TRANSCRIPTION_WHISPER_MODEL:-Systran/faster-whisper-tiny}
     networks:
       - mosaic
       - edge
@@ -225,6 +236,7 @@ networks:
     external: true
 
 volumes:
+  speech-models:
   postgres-data:
     driver: local
   web-node-modules:

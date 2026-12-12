@@ -166,6 +166,7 @@ class TestCreateReadAndList:
         assert body["can_write_myself"] is False
         assert body["can_retry"] is False
         assert set(body) == {
+            "transcript",
             "id",
             "kind",
             "status",
@@ -1189,3 +1190,155 @@ class TestRetryCapture:
         assert await _count(db_session, AIRateLimitEvent) == 0
         await db_session.refresh(capture)
         assert capture.status == status and capture.job_id == job.id
+
+
+@pytest.mark.parametrize(
+    "mode", ["none", "made", "failed", "edited", "poll", "deceased", "member"]
+)
+async def test_recording_capture(
+    client: AsyncClient, db_session: AsyncSession, kg_world: World, mode: str
+) -> None:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from app.adapters.transcription import (
+        Segment,
+        Transcript,
+        TranscriptionFailure,
+        PollAgain,
+    )
+    from app.models.ai_usage import AIUsageEvent
+    from app.services.capture import recording
+    from tests.services.test_capture_page_read import _claim_and_run
+
+    sessions = async_sessionmaker(
+        db_session.bind, expire_on_commit=False, autoflush=False
+    )
+    member, legacy = kg_world.member, kg_world.legacy
+    h = _h(member)
+    path = _base(legacy)
+    questions = f"/api/world/v1/legacies/{legacy.id}/questions?limit=20"
+    q = (await client.get(questions, headers=h)).json()["questions"][0]
+    assert "recording" in q["answer_with"]
+    audio = await _upload(db_session, member, legacy, content_type="audio/mpeg")
+    audio.duration_ms = 1800000
+    basis = "deceased" if mode == "deceased" else "knows"
+    audio.consent = {
+        "basis": basis,
+        "confirmed_by": str(member.id),
+        "confirmed_at": "2026-12-01T12:00:00+00:00",
+        "version": 1,
+    }
+    await db_session.commit()
+    teller = (
+        {"kind": "member", "user_id": str(kg_world.owner.id)}
+        if mode == "member"
+        else {"kind": "new", "name": "Rose"}
+    )
+    data = {
+        "kind": "recording",
+        "media_id": str(audio.id),
+        "question_id": q["id"],
+        "teller": teller,
+    }
+    assert (
+        await client.post(path, headers=_h(kg_world.owner), json=data)
+    ).status_code == 422
+    response = await client.post(path, headers=h, json=data)
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["transcript"]["status"] == "pending"
+    cid = UUID(body["id"])
+    capture = await db_session.get(Capture, cid)
+    assert capture and capture.job_id
+    transcript = Transcript(
+        "whisper",
+        "tiny",
+        "en",
+        [Segment(start_ms=0, end_ms=1000, text="My words.")],
+        1800,
+    )
+    provider = AsyncMock()
+    provider.transcribe.return_value = (
+        transcript if mode == "made" else PollAgain("batch") if mode == "poll" else None
+    )
+    if mode in ("failed", "edited"):
+        provider.transcribe.side_effect = TranscriptionFailure()
+    with (
+        patch.object(recording, "get_provider", return_value=provider),
+        patch.object(recording, "get_provider_registry", side_effect=ValueError),
+    ):
+        await _claim_and_run(sessions, capture.job_id)
+        db_session.expire(capture)
+        await db_session.refresh(capture)
+        if mode == "poll":
+            job = await db_session.get(Job, capture.job_id)
+            assert job and job.attempts == 0 and job.reschedules == 1
+            return
+        assert capture.status == "ready"
+        assert capture.story_id
+        story = await db_session.get(Story, capture.story_id)
+        assert (
+            story
+            and story.status == "draft"
+            and story.content.startswith("> " + q["text"])
+        )
+        if mode != "member":
+            assert (
+                story.teller_confirmation == basis
+                and story.teller_confirmed_by == member.id
+            )
+            assert story.teller_confirmed_at and story.teller_confirmed_at.day == 1
+        assert q["id"] not in [
+            question["id"]
+            for question in (await client.get(questions, headers=h)).json()["questions"]
+        ]
+        if mode in ("failed", "edited"):
+            assert capture.transcript_status == "failed"
+            if mode == "edited":
+                story.content = "I wrote this."
+                await db_session.commit()
+            retry = await client.post(f"{path}/{cid}/retry", headers=h)
+            assert retry.status_code in (200, 202), retry.text
+            await db_session.refresh(capture)
+            provider.transcribe.side_effect = None
+            provider.transcribe.return_value = transcript
+            assert capture.job_id
+            await _claim_and_run(sessions, capture.job_id)
+            await db_session.refresh(story)
+            await db_session.refresh(capture)
+            assert story.id == capture.story_id
+            assert (
+                story.content == "I wrote this."
+                if mode == "edited"
+                else story.content.endswith("My words.")
+            )
+        if mode in ("failed", "edited", "made"):
+            assert capture.transcript_status == "made"
+            usage = (
+                await db_session.execute(
+                    select(AIUsageEvent).where(AIUsageEvent.operation == "transcribe")
+                )
+            ).scalar_one()
+            assert (
+                usage.audio_seconds == 1800
+                and usage.user_id == member.id
+                and usage.legacy_id == legacy.id
+            )
+        else:
+            assert capture.transcript_status == "unavailable"
+
+
+async def test_recording_rejects_non_audio_and_missing_consent(
+    client: AsyncClient, db_session: AsyncSession, kg_world: World
+) -> None:
+    member, legacy = kg_world.member, kg_world.legacy
+    media = await _upload(db_session, member, legacy)
+    data = {"kind": "recording", "media_id": str(media.id)}
+    assert (
+        await client.post(_base(legacy), headers=_h(member), json=data)
+    ).status_code == 422
+    media.content_type = "audio/mpeg"
+    media.duration_ms = 800
+    await db_session.commit()
+    assert (
+        await client.post(_base(legacy), headers=_h(member), json=data)
+    ).status_code == 422

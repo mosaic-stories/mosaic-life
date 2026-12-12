@@ -322,3 +322,9 @@ Checked 2026-12-05.
 - Voxtral ~2 MB per request on Bedrock: https://stdapi.ai/api_openai_audio_transcriptions/. **Secondary source.**
 - OpenAI transcription API (25 MB per file; `verbose_json` with segment timestamps): https://developers.openai.com/api/docs/guides/speech-to-text
 - vLLM OpenAI-compatible transcription server (25 MB default, configurable): https://docs.vllm.ai/en/v0.32.0/serving/online_serving/speech_to_text/
+
+## SDK verification on 2026-12-12
+
+Task 5.2 found that the current aioboto3 15.5.0 requires aiobotocore 2.25.1 and botocore below 1.40.62. The highest compatible boto3 (1.40.61) lacks TranscribeAudio. Even aiobotocore 3.10.0 with boto3 1.43.117 lacks it. An isolated boto3 1.44.23 model contains TranscribeAudio with Media.MediaBytes (25 MB) or Media.MediaFileUri (same-region S3, 500 MB), Language or LanguageDetectionMode=IDENTIFY_LANGUAGE, ShowSpeakerLabels and MaxSpeakerLabels. No project dependencies changed. The synchronous IAM action and formats remain unverified.
+
+The owner approved replacing aioboto3 with thread-backed boto3 for Bedrock on 2026-12-12. The updated lock uses boto3/botocore 1.44.23. The installed TranscribeAudio model supports 0.5 s to 1 hour, WAV, MP3, FLAC, M4A, MP4, Ogg, WebM and AMR. ShowSpeakerLabels requires MaxSpeakerLabels. TranscriptResponse contains Metadata.LanguageCode and Results.Items with Content, StartTime, EndTime and SpeakerLabel. The [AWS authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_transcribe.html) lists transcribe:TranscribeAudio. StartTranscriptionJob and TranscribeAudio without a vocabulary need region-conditioned access without a job ARN. Get and Delete are scoped to mosaic-prefixed job ARNs.

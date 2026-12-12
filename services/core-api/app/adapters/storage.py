@@ -4,7 +4,11 @@
 import hashlib
 import hmac
 import logging
+import shutil
+import tempfile
 import time
+from dataclasses import dataclass
+from uuid import UUID
 from abc import ABC, abstractmethod
 from pathlib import Path
 from urllib.parse import urlencode
@@ -72,8 +76,32 @@ class ObjectTooLargeError(StorageReadError):
         self.size = size
 
 
+@dataclass(frozen=True, order=True)
+class UploadPart:
+    number: int
+    size: int
+    etag: str
+
+
 class StorageAdapter(ABC):
     """Abstract base class for storage adapters."""
+
+    @abstractmethod
+    def create_multipart(self, path: str, content_type: str) -> str: ...
+
+    @abstractmethod
+    def sign_part(self, path: str, upload_id: str, number: int) -> str: ...
+
+    @abstractmethod
+    def list_parts(self, path: str, upload_id: str) -> list[UploadPart]: ...
+
+    @abstractmethod
+    def complete_multipart(
+        self, path: str, upload_id: str, parts: list[UploadPart]
+    ) -> None: ...
+
+    @abstractmethod
+    def abort_multipart(self, path: str, upload_id: str) -> None: ...
 
     @abstractmethod
     def generate_upload_url(self, path: str, content_type: str) -> str:
@@ -133,6 +161,72 @@ class LocalStorageAdapter(StorageAdapter):
             settings.download_url_expiry_seconds
         )
         self._secret_key = secret_key or settings.session_secret_key
+
+    def _contained(self, path: str) -> Path:
+        root = self.base_path.resolve()
+        target = root / path
+        if target.resolve() != target or not target.is_relative_to(root):
+            raise ValueError("Invalid media path")
+        return target
+
+    def _parts(self, upload_id: str) -> Path:
+        return self._contained(f".uploads/{UUID(upload_id)}")
+
+    @staticmethod
+    def _part(file: Path) -> UploadPart:
+        with file.open("rb") as stream:
+            digest = hashlib.file_digest(
+                stream, lambda: hashlib.md5(usedforsecurity=False)
+            )
+        return UploadPart(
+            int(file.name), file.stat().st_size, f'"{digest.hexdigest()}"'
+        )
+
+    def write_part(self, upload_id: str, number: int, body: bytes) -> str:
+        directory = self._parts(upload_id)
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+            stream.write(body)
+        Path(stream.name).replace(directory / str(number))
+        return f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"'
+
+    def create_multipart(self, path: str, content_type: str) -> str:
+        upload_id = str(UUID(Path(path).stem))
+        self._parts(upload_id).mkdir(parents=True)
+        return upload_id
+
+    def sign_part(self, path: str, upload_id: str, number: int) -> str:
+        key = f".uploads/{UUID(upload_id)}/{number}"
+        expiry = int(_now()) + get_settings().upload_url_expiry_seconds
+        signature = _local_signature(self._secret_key, f"PUT:{key}", expiry)
+        return f"/media/{key}?expires={expiry}&signature={signature}"
+
+    def list_parts(self, path: str, upload_id: str) -> list[UploadPart]:
+        return sorted(
+            self._part(file)
+            for file in self._parts(upload_id).iterdir()
+            if file.name.isdecimal() and not file.is_symlink() and file.is_file()
+        )
+
+    def complete_multipart(
+        self, path: str, upload_id: str, parts: list[UploadPart]
+    ) -> None:
+        directory = self._parts(upload_id)
+        destination = self._contained(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as output:
+            for part in sorted(parts):
+                file = self._contained(f".uploads/{UUID(upload_id)}/{part.number}")
+                if self._part(file) != part:
+                    raise ValueError("Part changed")
+                with file.open("rb") as stream:
+                    shutil.copyfileobj(stream, output)
+        Path(output.name).replace(destination)
+        self.abort_multipart(path, upload_id)
+
+    def abort_multipart(self, path: str, upload_id: str) -> None:
+        directory = self._parts(upload_id)
+        if directory.exists():
+            shutil.rmtree(directory)
 
     def generate_upload_url(self, path: str, content_type: str) -> str:
         """Generate local upload URL."""
@@ -248,6 +342,59 @@ class S3StorageAdapter(StorageAdapter):
             **creds,
         )
 
+    def create_multipart(self, path: str, content_type: str) -> str:
+        result = self._ops_client.create_multipart_upload(
+            Bucket=self.bucket, Key=path, ContentType=content_type
+        )
+        return str(result["UploadId"])
+
+    def sign_part(self, path: str, upload_id: str, number: int) -> str:
+        return str(
+            self._presigned_client.generate_presigned_url(
+                "upload_part",
+                Params={
+                    "Bucket": self.bucket,
+                    "Key": path,
+                    "UploadId": upload_id,
+                    "PartNumber": number,
+                },
+                ExpiresIn=self.upload_expiry,
+            )
+        )
+
+    def list_parts(self, path: str, upload_id: str) -> list[UploadPart]:
+        pages = self._ops_client.get_paginator("list_parts").paginate(
+            Bucket=self.bucket, Key=path, UploadId=upload_id
+        )
+        return sorted(
+            UploadPart(part["PartNumber"], part["Size"], part["ETag"])
+            for page in pages
+            for part in page.get("Parts", [])
+        )
+
+    def complete_multipart(
+        self, path: str, upload_id: str, parts: list[UploadPart]
+    ) -> None:
+        self._ops_client.complete_multipart_upload(
+            Bucket=self.bucket,
+            Key=path,
+            UploadId=upload_id,
+            MultipartUpload={
+                "Parts": [
+                    {"PartNumber": p.number, "ETag": p.etag} for p in sorted(parts)
+                ]
+            },
+        )
+
+    def abort_multipart(self, path: str, upload_id: str) -> None:
+        try:
+            self._ops_client.abort_multipart_upload(
+                Bucket=self.bucket, Key=path, UploadId=upload_id
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchUpload":
+                raise
+
     def generate_upload_url(self, path: str, content_type: str) -> str:
         """Generate S3 presigned upload URL."""
         url = self._presigned_client.generate_presigned_url(
@@ -336,3 +483,18 @@ def get_storage_adapter() -> StorageAdapter:
             base_path=settings.local_media_path,
             api_url=settings.api_url,
         )
+
+
+def audio_source(storage: StorageAdapter, path: str) -> str:
+    """A server-readable address, never exposed to clients or logged."""
+    if isinstance(storage, LocalStorageAdapter):
+        return str(storage._contained(path))
+    if isinstance(storage, S3StorageAdapter):
+        return str(
+            storage._ops_client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": storage.bucket, "Key": path},
+                ExpiresIn=storage.download_expiry,
+            )
+        )
+    return storage.generate_download_url(path)

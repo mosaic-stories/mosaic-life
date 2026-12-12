@@ -986,7 +986,9 @@ async def get_user_data_export(
     stories_result = await db.execute(select(Story).where(Story.author_id == user_id))
     stories = list(stories_result.scalars().all())
 
-    media_result = await db.execute(select(Media).where(Media.owner_id == user_id))
+    media_result = await db.execute(
+        select(Media).where(Media.owner_id == user_id, Media.confirmed_at.is_not(None))
+    )
     media_items = list(media_result.scalars().all())
 
     support_result = await db.execute(
@@ -1155,6 +1157,8 @@ async def get_user_data_export(
                 "content_type": item.content_type,
                 "size_bytes": item.size_bytes,
                 "storage_path": item.storage_path,
+                "consent": item.consent,
+                "duration_ms": item.duration_ms,
                 "caption": item.caption,
                 "date_taken": item.date_taken,
                 "location": item.location,

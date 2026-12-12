@@ -128,6 +128,8 @@ async def attach(
         )
     if media.confirmed_at is None:
         raise HTTPException(status_code=422, detail="The upload has not been confirmed")
+    if media.consent is not None and (not media.from_capture or role != SOURCE_ROLE):
+        raise HTTPException(422, "Recordings must be attached through a capture.")
     if role == SOURCE_ROLE or media.from_capture:
         # A capture-originated file stays capture material in any role.
         await ensure_source_attach_allowed(db, story, media.id)

@@ -94,8 +94,8 @@ export type paths = {
         get: operations["listCaptures"];
         put?: never;
         /**
-         * Capture written pages as a story (experimental)
-         * @description **Experimental.** Creates a capture of kind `page` from one to ten page images, in the order given, and queues their reading. Answers 202 with the capture, which starts `pending`; poll `getCapture` until it is `ready` and read `story_id`. Each page must be a confirmed JPEG, PNG or WebP image the caller uploaded through `createMediaUpload` for this legacy and has not shared with anyone (not in a gallery, not in another's story): otherwise 422 and nothing is created. `question_id` must be one of the caller's open questions in this legacy (422 otherwise); the draft then begins with it as a quote. `teller` takes the choice a story takes and is checked here; when the draft is made a choice the rules refuse leaves the draft without a teller. Requires role `advocate` or above (403). Limited to 20 captures an hour and 60 a day per member (429 with `Retry-After`); the limit is checked before anything is written.
+         * Capture pages or a recording as a story (experimental)
+         * @description **Experimental.** A `recording` uses one confirmed audio `media_id` and its consent. Create a capture of kind `page` from one to ten page images, in the order given, and queues their reading. Answers 202 with the capture, which starts `pending`; poll `getCapture` until it is `ready` and read `story_id`. Each page must be a confirmed JPEG, PNG or WebP image the caller uploaded through `createMediaUpload` for this legacy and has not shared with anyone (not in a gallery, not in another's story): otherwise 422 and nothing is created. `question_id` must be one of the caller's open questions in this legacy (422 otherwise); the draft then begins with it as a quote. `teller` takes the choice a story takes and is checked here; when the draft is made a choice the rules refuse leaves the draft without a teller. Requires role `advocate` or above (403). Limited to 20 captures an hour and 60 a day per member (429 with `Retry-After`); the limit is checked before anything is written.
          */
         post: operations["createCapture"];
         delete?: never;
@@ -255,7 +255,7 @@ export type paths = {
         put?: never;
         /**
          * Start a media upload (experimental)
-         * @description **Experimental.** Creates a pending media item owned by the caller and returns an address to PUT the file to. PUT the file with exactly `upload_headers`, then call `confirmMediaUpload`. The item is outside every gallery unless `gallery` is true, and nobody but the caller can see it until it is confirmed. The legacy is recorded as the upload's origin, and only this legacy can confirm it. Type and size are checked as `/api/media` checks them (400). Fields not listed in the request are ignored. Requires role `advocate` or above (403).
+         * @description **Experimental.** Creates a pending media item owned by the caller and returns part instructions for audio and large files. Audio requires current consent. Otherwise it returns an address to PUT the file to. PUT the file with exactly `upload_headers`, then call `confirmMediaUpload`. The item is outside every gallery unless `gallery` is true, and nobody but the caller can see it until it is confirmed. The legacy is recorded as the upload's origin, and only this legacy can confirm it. Type and size are checked as `/api/media` checks them (400). Fields not listed in the request are ignored. Requires role `advocate` or above (403).
          */
         post: operations["createMediaUpload"];
         delete?: never;
@@ -318,6 +318,58 @@ export type paths = {
         get: operations["listDerivedTexts"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read received upload parts */
+        get: operations["getUploadProgress"];
+        put?: never;
+        post?: never;
+        /** Abort a multipart upload */
+        delete: operations["abortUpload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete a multipart upload */
+        post: operations["completeUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign upload parts */
+        post: operations["signUploadParts"];
         delete?: never;
         options?: never;
         head?: never;
@@ -437,6 +489,26 @@ export type paths = {
          * @description **Experimental.** Records the caller's reply to one of their open questions; the latest reply replaces an earlier one. `answered` (with the caller's own `story_id` in this legacy, if they wrote one) hides the question from the caller for good; `put_away` hides it for 30 days. Other members' questions and the legacy's knowledge are unchanged and no world change is recorded. Requires role `advocate` or above (403). 404 unless `question_id` is among the caller's open questions, so replies cannot be planted for arbitrary keys. 422 unless `story_id`, when given, is the caller's own story in this legacy.
          */
         put: operations["respondToQuestion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/recording-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read recording consent and limits
+         * @description Return the current wording and limits before recording.
+         */
+        get: operations["getRecordingConsent"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -699,6 +771,21 @@ export type components = {
              */
             model_id?: string | null;
         };
+        /** CompleteParts */
+        CompleteParts: {
+            /** Parts */
+            parts: components["schemas"]["PartTag"][];
+        };
+        /** Consent */
+        Consent: {
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "knows" | "deceased";
+            /** Version */
+            version: number;
+        };
         /**
          * EvidenceStory
          * @description A story the caller can read that supports a claim.
@@ -750,6 +837,28 @@ export type components = {
              * Format: uuid
              */
             user_id: string;
+        };
+        /** MultipartUpload */
+        MultipartUpload: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Media Id
+             * Format: uuid
+             */
+            media_id: string;
+            /**
+             * Mode
+             * @constant
+             */
+            mode: "parts";
+            /** Part Count */
+            part_count: number;
+            /** Part Size */
+            part_size: number;
         };
         /**
          * NewTellerChoice
@@ -842,6 +951,13 @@ export type components = {
             /** Page */
             page: number;
         };
+        /** PartTag */
+        PartTag: {
+            /** Etag */
+            etag: string;
+            /** Number */
+            number: number;
+        };
         /**
          * PersonTellerChoice
          * @description An existing person the author can see in one of the story's legacies.
@@ -862,6 +978,77 @@ export type components = {
              * Format: uuid
              */
             person_id: string;
+        };
+        /** ReceivedPart */
+        ReceivedPart: {
+            /** Etag */
+            etag: string;
+            /** Number */
+            number: number;
+            /** Size */
+            size: number;
+        };
+        /** RecordingCaptureCreate */
+        RecordingCaptureCreate: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "recording";
+            /**
+             * Media Id
+             * Format: uuid
+             */
+            media_id: string;
+            /** Question Id */
+            question_id?: string | null;
+            /** Teller */
+            teller?: (components["schemas"]["SubjectTellerChoice"] | components["schemas"]["MemberTellerChoice"] | components["schemas"]["PersonTellerChoice"] | components["schemas"]["NewTellerChoice"]) | components["schemas"]["RecordingTeller"] | null;
+        };
+        /** RecordingOptions */
+        RecordingOptions: {
+            /** Allowed Audio Types */
+            allowed_audio_types: string[];
+            /** Deceased */
+            deceased: string;
+            /** Knows */
+            knows: string;
+            /** Max Audio Seconds */
+            max_audio_seconds: number;
+            /** Max Audio Upload Bytes */
+            max_audio_upload_bytes: number;
+            /** Version */
+            version: number;
+        };
+        /**
+         * RecordingTeller
+         * @description A new recorded teller takes confirmation from the source.
+         */
+        RecordingTeller: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "new";
+            /** Name */
+            name: string;
+        };
+        /** SignParts */
+        SignParts: {
+            /** Part Numbers */
+            part_numbers: number[];
+        };
+        /** SignedPart */
+        SignedPart: {
+            /** Number */
+            number: number;
+            /** Url */
+            url: string;
+        };
+        /** SignedParts */
+        SignedParts: {
+            /** Parts */
+            parts: components["schemas"]["SignedPart"][];
         };
         /**
          * SpanRange
@@ -893,6 +1080,30 @@ export type components = {
              * Format: uuid
              */
             legacy_id: string;
+        };
+        /** TranscriptState */
+        TranscriptState: {
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "made" | "failed" | "unavailable";
+        };
+        /** UploadProgress */
+        UploadProgress: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Part Count */
+            part_count: number;
+            /** Part Size */
+            part_size: number;
+            /** Received */
+            received: components["schemas"]["ReceivedPart"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -1058,9 +1269,9 @@ export type components = {
             id: string;
             /**
              * Kind
-             * @constant
+             * @enum {string}
              */
-            kind: "page";
+            kind: "page" | "recording";
             /** Pages */
             pages: components["schemas"]["WorldCapturePage"][];
             /**
@@ -1079,6 +1290,7 @@ export type components = {
              * @description The draft this capture made, once `ready`.
              */
             story_id: string | null;
+            transcript?: components["schemas"]["TranscriptState"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -1100,7 +1312,6 @@ export type components = {
         WorldCaptureCreate: {
             /**
              * Kind
-             * @description `page`: photographed pages of writing.
              * @constant
              */
             kind: "page";
@@ -1304,6 +1515,8 @@ export type components = {
             created_at: string;
             /** Date Taken */
             date_taken?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
             /** Era */
             era?: string | null;
             /** Filename */
@@ -1362,10 +1575,10 @@ export type components = {
          * WorldMediaUploadRequest
          * @description Body of ``createMediaUpload``.
          *
-         *     Fields a later change adds (consent, parts) are ignored, not rejected, so a
-         *     client written against a newer contract still works.
+         *     Image uploads ignore recording-specific fields.
          */
         WorldMediaUploadRequest: {
+            consent?: components["schemas"]["Consent"] | null;
             /** Content Type */
             content_type: string;
             /** Filename */
@@ -1464,7 +1677,7 @@ export type components = {
              * Answer With
              * @description The ways the question can be answered.
              */
-            answer_with: ("story" | "conversation")[];
+            answer_with: ("story" | "conversation" | "recording")[];
             /** @description Present for a gap question only. */
             gap?: components["schemas"]["WorldQuestionGap"] | null;
             /**
@@ -2330,7 +2543,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorldCaptureCreate"];
+                "application/json": components["schemas"]["WorldCaptureCreate"] | components["schemas"]["RecordingCaptureCreate"];
             };
         };
         responses: {
@@ -2802,7 +3015,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorldMediaUpload"];
+                    "application/json": components["schemas"]["WorldMediaUpload"] | components["schemas"]["MultipartUpload"];
                 };
             };
             /** @description The type or size is not allowed */
@@ -2997,6 +3210,168 @@ export interface operations {
                 content?: never;
             };
             /** @description No such media in this legacy, or not readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getUploadProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legacy_id: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadProgress"];
+                };
+            };
+            /** @description No such upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    abortUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legacy_id: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    completeUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legacy_id: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteParts"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldMedia"];
+                };
+            };
+            /** @description No such upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    signUploadParts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legacy_id: string;
+                media_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignParts"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedParts"];
+                };
+            };
+            /** @description No such upload */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3330,6 +3705,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getRecordingConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOptions"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

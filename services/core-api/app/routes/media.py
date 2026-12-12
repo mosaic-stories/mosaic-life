@@ -1,6 +1,7 @@
 # services/core-api/app/routes/media.py
 """API routes for media management."""
 
+import asyncio
 import logging
 from pathlib import Path
 from uuid import UUID
@@ -10,7 +11,8 @@ from fastapi.responses import FileResponse, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..adapters.storage import verify_local_download_url
+from ..models.media import Media, MediaUpload
+from ..adapters.storage import LocalStorageAdapter, verify_local_download_url
 from ..auth.middleware import require_auth
 from ..config import get_settings
 from ..database import get_db
@@ -397,10 +399,11 @@ local_router = APIRouter(prefix="/media", tags=["media-local"])
 async def upload_local_file(
     path: str,
     request: Request,
+    db: AsyncSession = Depends(get_db),
 ) -> Response:
     """Accept file upload to local storage (dev only)."""
     try:
-        require_auth(request)
+        session = require_auth(request)
     except HTTPException:
         logger.warning("media.local_upload_denied", extra={"path": path})
         raise
@@ -417,12 +420,68 @@ async def upload_local_file(
     if not full_path.resolve().is_relative_to(base_path.resolve()):
         raise HTTPException(status_code=400, detail="Invalid path")
 
+    relative = full_path.relative_to(base_path.resolve())
+    if str(relative) != path or ".." in relative.parts:
+        raise HTTPException(400, "Invalid path")
+    if relative.parts[:1] == (".uploads",):
+        try:
+            _, upload_id, part = relative.parts
+            media_id = UUID(upload_id)
+            number = int(part)
+            expires = int(request.query_params.get("expires", "0"))
+        except ValueError:
+            raise HTTPException(404, "Not found") from None
+        if not verify_local_download_url(
+            settings.session_secret_key,
+            f"PUT:{path}",
+            expires,
+            request.query_params.get("signature"),
+        ):
+            raise HTTPException(404, "Not found")
+        upload = await db.get(MediaUpload, media_id, with_for_update=True)
+        media = await db.get(Media, media_id)
+        if (
+            not upload
+            or not media
+            or media.owner_id != session.user_id
+            or not 1 <= number <= upload.part_count
+        ):
+            raise HTTPException(404, "Not found")
+        expected = min(
+            upload.part_size, upload.declared_size - (number - 1) * upload.part_size
+        )
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > expected:
+                raise HTTPException(413, "Part exceeds expected size")
+            body.extend(chunk)
+        if len(body) != expected:
+            raise HTTPException(400, "Incomplete part")
+        storage = LocalStorageAdapter(settings.local_media_path, settings.api_url)
+        etag = await asyncio.to_thread(
+            storage.write_part, upload_id, number, bytes(body)
+        )
+        return Response(headers={"ETag": etag})
+    if relative.parts[:1] == ("users",):
+        try:
+            item = await db.get(Media, UUID(relative.stem))
+        except ValueError:
+            raise HTTPException(404, "Not found") from None
+        if (
+            not item
+            or item.owner_id != session.user_id
+            or item.storage_path != path
+            or item.confirmed_at
+            or (await db.get(MediaUpload, item.id)) is not None
+        ):
+            raise HTTPException(404, "Not found")
+
     # Create parent directories
     full_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Write file
-    body = await request.body()
-    full_path.write_bytes(body)
+    image_body = await request.body()
+    full_path.write_bytes(image_body)
 
     logger.info("local.file_uploaded", extra={"path": path})
     return Response(status_code=200)

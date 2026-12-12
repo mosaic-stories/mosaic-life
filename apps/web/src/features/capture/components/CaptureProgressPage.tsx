@@ -2,6 +2,8 @@
 // happening, and offers the two ways out when reading is not going to finish:
 // "Write it myself" and "Try again". When the draft exists the route is
 // replaced with its edit page, so Back does not return to this page.
+import { useQueryClient } from '@tanstack/react-query';
+import { invalidateQuestions } from '@/features/questions/hooks/useQuestions';
 import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
@@ -24,10 +26,14 @@ export default function CaptureProgressPage({ legacyId, captureId }: CaptureProg
   const draft = useDraftCapture(legacyId);
   const retry = useRetryCapture(legacyId);
 
+  const queryClient = useQueryClient();
+  const recording = capture?.kind === 'recording';
+  const reason = capture?.transcript?.reason;
   const storyId = capture?.status === 'ready' ? capture.story_id : null;
   useEffect(() => {
-    if (storyId) navigate(storyEditPath(legacyId, storyId), { replace: true });
-  }, [storyId, legacyId, navigate]);
+    if (storyId && capture?.question_id) void invalidateQuestions(queryClient, legacyId);
+    if (storyId && !reason) navigate(storyEditPath(legacyId, storyId), { replace: true });
+  }, [storyId, legacyId, navigate, reason, queryClient, capture?.question_id]);
 
   const writeMyself = async () => {
     try {
@@ -38,8 +44,7 @@ export default function CaptureProgressPage({ legacyId, captureId }: CaptureProg
     }
   };
 
-  const notFound =
-    error instanceof WorldApiError && (error.status === 404 || error.status === 403);
+  const notFound = error instanceof WorldApiError && (error.status === 404 || error.status === 403);
 
   let body: React.ReactNode;
   if (isLoading) {
@@ -63,6 +68,23 @@ export default function CaptureProgressPage({ legacyId, captureId }: CaptureProg
     body = (
       <p role="status" className="text-neutral-700">
         {"We couldn't check on your pages just now. Please try again in a moment."}
+      </p>
+    );
+  } else if (recording && reason && storyId) {
+    body = (
+      <div className="space-y-4">
+        <p role="status">{reason} Your recording is saved.</p>
+        <Link className="inline-block underline" to={storyEditPath(legacyId, storyId)}>
+          Open your draft
+        </Link>
+      </div>
+    );
+  } else if (recording && !storyId) {
+    body = (
+      <p role="status">
+        {capture.status === 'failed'
+          ? 'We couldn’t prepare your draft. Your recording is saved.'
+          : 'Your draft is being prepared. You can leave this page.'}
       </p>
     );
   } else if (capture.status === 'ready') {
@@ -108,7 +130,9 @@ export default function CaptureProgressPage({ legacyId, captureId }: CaptureProg
         <ArrowLeft className="size-4" aria-hidden="true" />
         Back to the legacy
       </Link>
-      <h1 className="font-serif text-2xl font-semibold text-neutral-900">Your pages</h1>
+      <h1 className="font-serif text-2xl font-semibold text-neutral-900">
+        {recording ? 'Your recording' : 'Your pages'}
+      </h1>
       <div className="mt-4">{body}</div>
 
       {capture && (capture.can_retry || capture.can_write_myself) && (

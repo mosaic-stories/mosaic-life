@@ -309,6 +309,46 @@
         "title": "ClaimSource",
         "type": "object"
       },
+      "CompleteParts": {
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartTag"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "title": "CompleteParts",
+        "type": "object"
+      },
+      "Consent": {
+        "properties": {
+          "basis": {
+            "enum": [
+              "knows",
+              "deceased"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "basis"
+        ],
+        "title": "Consent",
+        "type": "object"
+      },
       "EvidenceStory": {
         "description": "A story the caller can read that supports a claim.",
         "properties": {
@@ -393,6 +433,42 @@
           "user_id"
         ],
         "title": "MemberTellerChoice",
+        "type": "object"
+      },
+      "MultipartUpload": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "media_id": {
+            "format": "uuid",
+            "title": "Media Id",
+            "type": "string"
+          },
+          "mode": {
+            "const": "parts",
+            "title": "Mode",
+            "type": "string"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "part_size": {
+            "title": "Part Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "media_id",
+          "mode",
+          "part_size",
+          "part_count",
+          "expires_at"
+        ],
+        "title": "MultipartUpload",
         "type": "object"
       },
       "NewTellerChoice": {
@@ -564,6 +640,26 @@
         "title": "PageRange",
         "type": "object"
       },
+      "PartTag": {
+        "properties": {
+          "etag": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Etag",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "etag"
+        ],
+        "title": "PartTag",
+        "type": "object"
+      },
       "PersonTellerChoice": {
         "additionalProperties": false,
         "description": "An existing person the author can see in one of the story's legacies.",
@@ -600,6 +696,216 @@
           "person_id"
         ],
         "title": "PersonTellerChoice",
+        "type": "object"
+      },
+      "ReceivedPart": {
+        "properties": {
+          "etag": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Etag",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "etag",
+          "size"
+        ],
+        "title": "ReceivedPart",
+        "type": "object"
+      },
+      "RecordingCaptureCreate": {
+        "properties": {
+          "kind": {
+            "const": "recording",
+            "title": "Kind",
+            "type": "string"
+          },
+          "media_id": {
+            "format": "uuid",
+            "title": "Media Id",
+            "type": "string"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
+          "teller": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "member": "#/components/schemas/MemberTellerChoice",
+                    "new": "#/components/schemas/NewTellerChoice",
+                    "person": "#/components/schemas/PersonTellerChoice",
+                    "subject": "#/components/schemas/SubjectTellerChoice"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SubjectTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MemberTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PersonTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NewTellerChoice"
+                  }
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/RecordingTeller"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teller"
+          }
+        },
+        "required": [
+          "kind",
+          "media_id"
+        ],
+        "title": "RecordingCaptureCreate",
+        "type": "object"
+      },
+      "RecordingOptions": {
+        "properties": {
+          "allowed_audio_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Audio Types",
+            "type": "array"
+          },
+          "deceased": {
+            "title": "Deceased",
+            "type": "string"
+          },
+          "knows": {
+            "title": "Knows",
+            "type": "string"
+          },
+          "max_audio_seconds": {
+            "title": "Max Audio Seconds",
+            "type": "integer"
+          },
+          "max_audio_upload_bytes": {
+            "title": "Max Audio Upload Bytes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "knows",
+          "deceased",
+          "max_audio_seconds",
+          "max_audio_upload_bytes",
+          "allowed_audio_types"
+        ],
+        "title": "RecordingOptions",
+        "type": "object"
+      },
+      "RecordingTeller": {
+        "description": "A new recorded teller takes confirmation from the source.",
+        "properties": {
+          "kind": {
+            "const": "new",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "RecordingTeller",
+        "type": "object"
+      },
+      "SignParts": {
+        "properties": {
+          "part_numbers": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Part Numbers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "part_numbers"
+        ],
+        "title": "SignParts",
+        "type": "object"
+      },
+      "SignedPart": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "url"
+        ],
+        "title": "SignedPart",
+        "type": "object"
+      },
+      "SignedParts": {
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/SignedPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "title": "SignedParts",
         "type": "object"
       },
       "SpanRange": {
@@ -660,6 +966,68 @@
           "legacy_id"
         ],
         "title": "SubjectTellerChoice",
+        "type": "object"
+      },
+      "TranscriptState": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "made",
+              "failed",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TranscriptState",
+        "type": "object"
+      },
+      "UploadProgress": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "part_size": {
+            "title": "Part Size",
+            "type": "integer"
+          },
+          "received": {
+            "items": {
+              "$ref": "#/components/schemas/ReceivedPart"
+            },
+            "title": "Received",
+            "type": "array"
+          }
+        },
+        "required": [
+          "part_size",
+          "part_count",
+          "received",
+          "expires_at"
+        ],
+        "title": "UploadProgress",
         "type": "object"
       },
       "ValidationError": {
@@ -971,7 +1339,10 @@
             "type": "string"
           },
           "kind": {
-            "const": "page",
+            "enum": [
+              "page",
+              "recording"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -1019,6 +1390,16 @@
             "description": "The draft this capture made, once `ready`.",
             "title": "Story Id"
           },
+          "transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscriptState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -1059,7 +1440,6 @@
         "properties": {
           "kind": {
             "const": "page",
-            "description": "`page`: photographed pages of writing.",
             "title": "Kind",
             "type": "string"
           },
@@ -1515,6 +1895,17 @@
             ],
             "title": "Date Taken"
           },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
           "era": {
             "anyOf": [
               {
@@ -1613,8 +2004,18 @@
         "type": "object"
       },
       "WorldMediaUploadRequest": {
-        "description": "Body of ``createMediaUpload``.\n\nFields a later change adds (consent, parts) are ignored, not rejected, so a\nclient written against a newer contract still works.",
+        "description": "Body of ``createMediaUpload``.\n\nImage uploads ignore recording-specific fields.",
         "properties": {
+          "consent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Consent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "content_type": {
             "maxLength": 100,
             "minLength": 1,
@@ -1817,7 +2218,8 @@
             "items": {
               "enum": [
                 "story",
-                "conversation"
+                "conversation",
+                "recording"
               ],
               "type": "string"
             },
@@ -3190,7 +3592,7 @@
         "x-experimental": true
       },
       "post": {
-        "description": "**Experimental.** Creates a capture of kind `page` from one to ten page images, in the order given, and queues their reading. Answers 202 with the capture, which starts `pending`; poll `getCapture` until it is `ready` and read `story_id`. Each page must be a confirmed JPEG, PNG or WebP image the caller uploaded through `createMediaUpload` for this legacy and has not shared with anyone (not in a gallery, not in another's story): otherwise 422 and nothing is created. `question_id` must be one of the caller's open questions in this legacy (422 otherwise); the draft then begins with it as a quote. `teller` takes the choice a story takes and is checked here; when the draft is made a choice the rules refuse leaves the draft without a teller. Requires role `advocate` or above (403). Limited to 20 captures an hour and 60 a day per member (429 with `Retry-After`); the limit is checked before anything is written.",
+        "description": "**Experimental.** A `recording` uses one confirmed audio `media_id` and its consent. Create a capture of kind `page` from one to ten page images, in the order given, and queues their reading. Answers 202 with the capture, which starts `pending`; poll `getCapture` until it is `ready` and read `story_id`. Each page must be a confirmed JPEG, PNG or WebP image the caller uploaded through `createMediaUpload` for this legacy and has not shared with anyone (not in a gallery, not in another's story): otherwise 422 and nothing is created. `question_id` must be one of the caller's open questions in this legacy (422 otherwise); the draft then begins with it as a quote. `teller` takes the choice a story takes and is checked here; when the draft is made a choice the rules refuse leaves the draft without a teller. Requires role `advocate` or above (403). Limited to 20 captures an hour and 60 a day per member (429 with `Retry-After`); the limit is checked before anything is written.",
         "operationId": "createCapture",
         "parameters": [
           {
@@ -3208,7 +3610,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WorldCaptureCreate"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WorldCaptureCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RecordingCaptureCreate"
+                  }
+                ],
+                "title": "Data"
               }
             }
           },
@@ -3246,7 +3656,7 @@
             }
           }
         },
-        "summary": "Capture written pages as a story (experimental)",
+        "summary": "Capture pages or a recording as a story (experimental)",
         "tags": [
           "world-captures",
           "experimental"
@@ -3758,7 +4168,7 @@
     },
     "/api/world/v1/legacies/{legacy_id}/media/uploads": {
       "post": {
-        "description": "**Experimental.** Creates a pending media item owned by the caller and returns an address to PUT the file to. PUT the file with exactly `upload_headers`, then call `confirmMediaUpload`. The item is outside every gallery unless `gallery` is true, and nobody but the caller can see it until it is confirmed. The legacy is recorded as the upload's origin, and only this legacy can confirm it. Type and size are checked as `/api/media` checks them (400). Fields not listed in the request are ignored. Requires role `advocate` or above (403).",
+        "description": "**Experimental.** Creates a pending media item owned by the caller and returns part instructions for audio and large files. Audio requires current consent. Otherwise it returns an address to PUT the file to. PUT the file with exactly `upload_headers`, then call `confirmMediaUpload`. The item is outside every gallery unless `gallery` is true, and nobody but the caller can see it until it is confirmed. The legacy is recorded as the upload's origin, and only this legacy can confirm it. Type and size are checked as `/api/media` checks them (400). Fields not listed in the request are ignored. Requires role `advocate` or above (403).",
         "operationId": "createMediaUpload",
         "parameters": [
           {
@@ -3787,7 +4197,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WorldMediaUpload"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WorldMediaUpload"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MultipartUpload"
+                    }
+                  ],
+                  "title": "Response Createmediaupload"
                 }
               }
             },
@@ -4033,6 +4451,249 @@
         "summary": "List a media item's derived text (experimental)",
         "tags": [
           "world-captures",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload": {
+      "delete": {
+        "operationId": "abortUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such upload"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Abort a multipart upload",
+        "tags": [
+          "world-capture",
+          "experimental"
+        ],
+        "x-experimental": true
+      },
+      "get": {
+        "operationId": "getUploadProgress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such upload"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read received upload parts",
+        "tags": [
+          "world-capture",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload/complete": {
+      "post": {
+        "operationId": "completeUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteParts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldMedia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such upload"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete a multipart upload",
+        "tags": [
+          "world-capture",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload/parts": {
+      "post": {
+        "operationId": "signUploadParts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignParts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedParts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such upload"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sign upload parts",
+        "tags": [
+          "world-capture",
           "experimental"
         ],
         "x-experimental": true
@@ -4552,6 +5213,58 @@
         "summary": "Answer a question or put it away (experimental)",
         "tags": [
           "world-questions",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/recording-consent": {
+      "get": {
+        "description": "Return the current wording and limits before recording.",
+        "operationId": "getRecordingConsent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read recording consent and limits",
+        "tags": [
+          "world-media",
           "experimental"
         ],
         "x-experimental": true

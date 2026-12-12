@@ -24,7 +24,7 @@ from .legacy import Legacy, LegacyMember
 from .legacy_access_request import LegacyAccessRequest
 from .legacy_link import LegacyLink, LegacyLinkShare
 from .memory import ConversationChunk, LegacyFact
-from .media import Media
+from .media import Media, MediaUpload
 from .media_storage_cleanup import MediaStorageCleanup
 from .tag import Tag
 from .notification import Notification
@@ -74,6 +74,7 @@ __all__ = [
     "LegacyLinkShare",
     "LegacyMember",
     "Media",
+    "MediaUpload",
     "MediaLegacy",
     "MediaPerson",
     "MediaStorageCleanup",

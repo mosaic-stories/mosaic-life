@@ -30,6 +30,7 @@ export interface CreateMediaUploadBody {
   sizeBytes: number;
   /** Add the item to this legacy's gallery when confirmed. Default false. */
   gallery?: boolean;
+  consent?: components['schemas']['Consent'];
 }
 
 /**
@@ -43,6 +44,17 @@ export async function createMediaUpload(
   body: CreateMediaUploadBody,
   signal?: AbortSignal,
 ): Promise<WorldMediaUpload> {
+  const result = await startMediaUpload(client, legacyId, body, signal);
+  if (!('upload_url' in result)) throw new Error('This file requires multipart upload');
+  return result;
+}
+
+export async function startMediaUpload(
+  client: WorldClient,
+  legacyId: string,
+  body: CreateMediaUploadBody,
+  signal?: AbortSignal,
+): Promise<WorldMediaUpload | components['schemas']['MultipartUpload']> {
   const res = unwrap(
     await client.POST('/api/world/v1/legacies/{legacy_id}/media/uploads', {
       params: { path: { legacy_id: legacyId } },
@@ -51,6 +63,7 @@ export async function createMediaUpload(
         content_type: body.contentType,
         size_bytes: body.sizeBytes,
         gallery: body.gallery ?? false,
+        ...(body.consent ? { consent: body.consent } : {}),
       },
       ...(signal ? { signal } : {}),
     }),
@@ -165,4 +178,75 @@ export async function detachMedia(
       ...(signal ? { signal } : {}),
     }),
   );
+}
+
+export async function getRecordingConsent(
+  client: WorldClient,
+  legacyId: string,
+  signal?: AbortSignal,
+) {
+  const res = unwrap(await client.GET('/api/world/v1/legacies/{legacy_id}/recording-consent', {
+    params: { path: { legacy_id: legacyId } },
+    ...(signal ? { signal } : {}),
+  }));
+  if (!res.data) throw new Error('World API answered without a body');
+  return res.data;
+}
+
+export async function getUploadProgress(
+  client: WorldClient,
+  legacyId: string,
+  mediaId: string,
+  signal?: AbortSignal,
+) {
+  const res = unwrap(await client.GET('/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload', {
+    params: { path: { legacy_id: legacyId, media_id: mediaId } },
+    ...(signal ? { signal } : {}),
+  }));
+  if (!res.data) throw new Error('World API answered without a body');
+  return res.data;
+}
+
+export async function signUploadParts(
+  client: WorldClient,
+  legacyId: string,
+  mediaId: string,
+  body: components['schemas']['SignParts'],
+  signal?: AbortSignal,
+) {
+  const res = unwrap(await client.POST('/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload/parts', {
+    params: { path: { legacy_id: legacyId, media_id: mediaId } },
+    body,
+    ...(signal ? { signal } : {}),
+  }));
+  if (!res.data) throw new Error('World API answered without a body');
+  return res.data;
+}
+
+export async function completeUpload(
+  client: WorldClient,
+  legacyId: string,
+  mediaId: string,
+  body: components['schemas']['CompleteParts'],
+  signal?: AbortSignal,
+) {
+  const res = unwrap(await client.POST('/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload/complete', {
+    params: { path: { legacy_id: legacyId, media_id: mediaId } },
+    body,
+    ...(signal ? { signal } : {}),
+  }));
+  if (!res.data) throw new Error('World API answered without a body');
+  return res.data;
+}
+
+export async function abortUpload(
+  client: WorldClient,
+  legacyId: string,
+  mediaId: string,
+  signal?: AbortSignal,
+) {
+  unwrap(await client.DELETE('/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload', {
+    params: { path: { legacy_id: legacyId, media_id: mediaId } },
+    ...(signal ? { signal } : {}),
+  }));
 }

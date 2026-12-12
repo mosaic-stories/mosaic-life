@@ -6,7 +6,12 @@ these; the media read rule itself stays in ``media_access``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from pathlib import Path
+import yaml
+from ..schemas.multipart import MultipartUpload, RecordingOptions
+from ..config.settings import normalize_content_type
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -17,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..adapters.storage import get_storage_adapter
 from ..config import get_settings
 from ..models.associations import MediaLegacy, StoryLegacy
-from ..models.media import Media
+from ..models.media import Media, MediaUpload
 from ..models.story import Story
 from ..models.story_attachment import StoryAttachment
 from ..schemas.media import UploadUrlRequest
@@ -38,9 +43,20 @@ logger = logging.getLogger(__name__)
 MEDIA_NOT_FOUND = "Media not found"
 
 
+def recording_options() -> RecordingOptions:
+    settings = get_settings()
+    wording = Path(__file__).parents[1] / "config" / "recording_consent.yaml"
+    return RecordingOptions(
+        **yaml.safe_load(wording.read_text()),
+        max_audio_seconds=settings.max_audio_seconds,
+        max_audio_upload_bytes=settings.max_audio_upload_bytes,
+        allowed_audio_types=settings.allowed_audio_types,
+    )
+
+
 async def create_world_upload(
     db: AsyncSession, access: KnowledgeAccess, data: WorldMediaUploadRequest
-) -> WorldMediaUpload:
+) -> WorldMediaUpload | MultipartUpload:
     """Create the pending media row for a World upload and issue its upload URL.
 
     The row is owned by the caller and records the route legacy as its upload
@@ -49,15 +65,34 @@ async def create_world_upload(
     item joins this legacy's gallery only when ``data.gallery`` is true, and
     only becomes visible there once confirmed.
     """
-    # Validate type and size exactly as /api/media does (400).
-    validate_upload_request(
-        UploadUrlRequest(
-            filename=data.filename,
-            content_type=data.content_type,
-            size_bytes=data.size_bytes,
-            legacies=None,
+    settings = get_settings()
+    mime = normalize_content_type(data.content_type)
+    audio = mime in settings.allowed_audio_types
+    consent = None
+    if audio:
+        if data.gallery:
+            raise HTTPException(422, "Recordings belong to stories.")
+        if data.consent is None or data.consent.version != recording_options().version:
+            raise HTTPException(422, "Please confirm before keeping this recording.")
+        if data.size_bytes > settings.max_audio_upload_bytes:
+            raise HTTPException(
+                400,
+                f"Recordings can be up to {settings.max_audio_upload_bytes / 1024**2:g} MB.",
+            )
+        consent = {
+            **data.consent.model_dump(),
+            "confirmed_by": str(access.user_id),
+            "confirmed_at": datetime.now(UTC).isoformat(),
+        }
+    else:
+        validate_upload_request(
+            UploadUrlRequest(
+                filename=data.filename,
+                content_type=mime,
+                size_bytes=data.size_bytes,
+                legacies=None,
+            )
         )
-    )
 
     media_id = uuid4()
     storage_path = generate_storage_path(
@@ -68,7 +103,8 @@ async def create_world_upload(
         id=media_id,
         owner_id=access.user_id,
         filename=data.filename,
-        content_type=data.content_type,
+        content_type=mime,
+        consent=consent,
         size_bytes=data.size_bytes,
         storage_path=storage_path,
         upload_legacy_id=access.legacy_id,
@@ -84,11 +120,37 @@ async def create_world_upload(
                 position=0,
             )
         )
+    if audio or data.size_bytes > 16 * 1024**2:
+        storage = get_storage_adapter()
+        size = max(8 * 1024**2, (data.size_bytes + 9999) // 10000)
+        count = (data.size_bytes + size - 1) // size
+        expiry = datetime.now(UTC) + timedelta(days=6)
+        uid = await asyncio.to_thread(storage.create_multipart, storage_path, mime)
+        try:
+            db.add(
+                MediaUpload(
+                    media_id=media_id,
+                    upload_id=uid,
+                    part_size=size,
+                    part_count=count,
+                    declared_size=data.size_bytes,
+                    expires_at=expiry,
+                )
+            )
+            await db.commit()
+        except Exception:
+            await asyncio.to_thread(storage.abort_multipart, storage_path, uid)
+            raise
+        return MultipartUpload(
+            mode="parts",
+            media_id=media_id,
+            part_size=size,
+            part_count=count,
+            expires_at=expiry,
+        )
     await db.commit()
 
-    upload_url = get_storage_adapter().generate_upload_url(
-        storage_path, data.content_type
-    )
+    upload_url = get_storage_adapter().generate_upload_url(storage_path, mime)
     logger.info(
         "media.upload_url_generated",
         extra={
@@ -102,7 +164,7 @@ async def create_world_upload(
     return WorldMediaUpload(
         media_id=media_id,
         upload_url=upload_url,
-        upload_headers={"Content-Type": data.content_type},
+        upload_headers={"Content-Type": mime},
         expires_at=datetime.now(UTC)
         + timedelta(seconds=get_settings().upload_url_expiry_seconds),
     )

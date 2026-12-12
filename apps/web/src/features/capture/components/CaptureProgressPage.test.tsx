@@ -98,9 +98,7 @@ describe('CaptureProgressPage', () => {
       http.get(CAPTURE, () =>
         HttpResponse.json(
           captureFixture(
-            status === 'failed'
-              ? { status, can_retry: true, can_write_myself: true }
-              : { status },
+            status === 'failed' ? { status, can_retry: true, can_write_myself: true } : { status },
           ),
         ),
       ),
@@ -127,7 +125,9 @@ describe('CaptureProgressPage', () => {
   });
 
   it('shows a friendly not-found for a 404', async () => {
-    server.use(http.get(CAPTURE, () => HttpResponse.json({ detail: 'Not found' }, { status: 404 })));
+    server.use(
+      http.get(CAPTURE, () => HttpResponse.json({ detail: 'Not found' }, { status: 404 })),
+    );
     renderPage();
     expect(await screen.findByText("We couldn't find these pages.")).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /back to the legacy/i })).toHaveAttribute(
@@ -145,3 +145,34 @@ describe('CaptureProgressPage', () => {
     ).toBeInTheDocument();
   }, 10000);
 });
+
+it('shows the recording preparation message while polling', async () => {
+  answer(captureFixture({ kind: 'recording', status: 'working', pages: [] }));
+  renderPage();
+  expect(
+    await screen.findByText('Your draft is being prepared. You can leave this page.'),
+  ).toBeVisible();
+});
+
+it.each(['failed', 'unavailable'] as const)(
+  'offers the saved draft when transcription is %s',
+  async (status) => {
+    answer(
+      captureFixture({
+        kind: 'recording',
+        status: 'ready',
+        pages: [],
+        story_id: DRAFT_ID,
+        transcript: { status, reason: 'No transcript.' },
+        can_retry: status === 'failed',
+      }),
+    );
+    renderPage();
+    expect(await screen.findByText(/No transcript. Your recording is saved/)).toBeVisible();
+    expect(screen.getByText('Open your draft')).toHaveAttribute(
+      'href',
+      `/legacy/${LEGACY}/story/${DRAFT_ID}/edit`,
+    );
+    expect(Boolean(screen.queryByText('Try again'))).toBe(status === 'failed');
+  },
+);

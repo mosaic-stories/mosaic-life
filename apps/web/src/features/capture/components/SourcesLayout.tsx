@@ -36,7 +36,7 @@ function FoldedSources({ legacyId, sources }: Omit<SourcesLayoutProps, 'children
           aria-hidden="true"
           className={`size-4 transition-transform ${open ? 'rotate-180' : ''}`}
         />
-        Show the pages
+        {sources.some(s => s.media.content_type.startsWith('audio/')) ? 'Show the recording' : 'Show the pages'}
       </button>
       <div id={regionId} hidden={!open} className="min-w-0">
         {open && <SourcesPanel legacyId={legacyId} sources={sources} />}

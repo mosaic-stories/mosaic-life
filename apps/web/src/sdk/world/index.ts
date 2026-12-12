@@ -61,6 +61,12 @@ export {
 } from './subscription';
 export {
   attachMedia,
+  abortUpload,
+  completeUpload,
+  getRecordingConsent,
+  getUploadProgress,
+  signUploadParts,
+  startMediaUpload,
   confirmMediaUpload,
   createMediaUpload,
   detachMedia,

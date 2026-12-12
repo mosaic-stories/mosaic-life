@@ -8,7 +8,7 @@ import type { components } from './schema';
 /** A member's capture and where it has got to. Carries no error text. */
 export type WorldCapture = components['schemas']['WorldCapture'];
 /** Body of `createCapture`. */
-export type WorldCaptureCreate = components['schemas']['WorldCaptureCreate'];
+export type WorldCaptureCreate = components['schemas']['WorldCaptureCreate'] | components['schemas']['RecordingCaptureCreate'];
 /** The caller's captures in one legacy, newest first. */
 export type WorldCaptureList = components['schemas']['WorldCaptureList'];
 /** One machine-made text of a media item the caller can read. */

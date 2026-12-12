@@ -131,6 +131,14 @@ export default function QuestionCard({ legacyId, legacyName }: QuestionCardProps
           <MessageSquare className="h-4 w-4" aria-hidden="true" />
           Talk it through
         </Button>
+        {question.answer_with?.includes('recording') && (
+          <Button variant="outline" size="sm" disabled={busy}
+            onClick={() => navigate(`/legacy/${legacyId}/capture/recording`, {
+              state: { question: { id: question.id, text: question.text } },
+            })}>
+            Say it out loud
+          </Button>
+        )}
       </div>
       <div className="mt-2 flex flex-wrap gap-1">
         {canCycle && (

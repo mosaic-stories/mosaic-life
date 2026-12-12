@@ -44,6 +44,8 @@ from ...models.media import Media
 from ...models.story import Story
 from ...models.story_attachment import StoryAttachment
 from ...schemas.world import (
+    RecordingCaptureCreate,
+    TranscriptState,
     WorldCapture,
     WorldCaptureCreate,
     WorldCapturePage,
@@ -184,7 +186,9 @@ async def _validate_pages(
 
 
 async def create_capture(
-    db: AsyncSession, access: KnowledgeAccess, data: WorldCaptureCreate
+    db: AsyncSession,
+    access: KnowledgeAccess,
+    data: WorldCaptureCreate | RecordingCaptureCreate,
 ) -> WorldCapture:
     """Create a capture and queue its reading in one transaction.
 
@@ -194,14 +198,42 @@ async def create_capture(
     require_contributor(access)
     user_id = access.user_id
     legacy_id = access.legacy_id
-    media_ids = list(data.media_ids)
+    recording = isinstance(data, RecordingCaptureCreate)
+    media_ids = (
+        [data.media_id]
+        if isinstance(data, RecordingCaptureCreate)
+        else list(data.media_ids)
+    )
 
     with tracer.start_as_current_span("capture.create") as span:
         span.set_attribute("capture.kind", data.kind)
         span.set_attribute("page_count", len(media_ids))
         span.set_attribute("legacy_id", str(legacy_id))
 
-        await _validate_pages(db, access, media_ids)
+        consent = None
+        if recording:
+            item = await db.get(Media, media_ids[0], with_for_update=True)
+            if (
+                not item
+                or item.owner_id != user_id
+                or item.upload_legacy_id != legacy_id
+                or not item.confirmed_at
+                or not item.content_type.startswith("audio/")
+                or not item.duration_ms
+                or item.from_capture
+                or await _shared_media_ids(db, media_ids)
+            ):
+                raise HTTPException(422, "This recording is not available.")
+            consent = item.consent
+            if (
+                not consent
+                or consent.get("basis") not in ("knows", "deceased")
+                or consent.get("confirmed_by") != str(user_id)
+                or not consent.get("confirmed_at")
+            ):
+                raise HTTPException(422, "Please confirm the recording first.")
+        else:
+            await _validate_pages(db, access, media_ids)
 
         question_text: str | None = None
         if data.question_id is not None:
@@ -214,7 +246,9 @@ async def create_capture(
             data.teller.model_dump(mode="json") if data.teller is not None else None
         )
 
-        await enforce_capture_limit(db, user_id)
+        if consent and teller_choice and teller_choice["kind"] != "member":
+            teller_choice["confirmation"] = consent["basis"]
+        await enforce_capture_limit(db, user_id, commit=not recording)
 
         capture_id = uuid4()
         try:
@@ -223,6 +257,7 @@ async def create_capture(
                 legacy_id=legacy_id,
                 user_id=user_id,
                 kind=data.kind,
+                transcript_status="pending" if recording else None,
                 status=STATUS_PENDING,
                 teller_choice=teller_choice,
                 question_id=data.question_id,
@@ -237,7 +272,7 @@ async def create_capture(
             await mark_capture_sources(db, media_ids)
             job = await enqueue(
                 db,
-                PAGE_READ_KIND,
+                "audio.transcribe" if capture.kind == "recording" else PAGE_READ_KIND,
                 {"capture_id": capture_id},
                 user_id=user_id,
                 legacy_id=legacy_id,
@@ -352,6 +387,17 @@ async def capture_views(
                 kind=capture.kind,  # type: ignore[arg-type]
                 status=capture.status,  # type: ignore[arg-type]
                 pages=pages[capture.id],
+                transcript=TranscriptState.model_validate(
+                    {
+                        "status": capture.transcript_status,
+                        "reason": {
+                            "failed": "We couldn’t write down the recording. You can try again.",
+                            "unavailable": "Transcription is not available here.",
+                        }.get(capture.transcript_status),
+                    }
+                )
+                if capture.transcript_status
+                else None,
                 story_id=capture.story_id,
                 question_id=capture.question_id,
                 waiting_reason=(
@@ -359,8 +405,9 @@ async def capture_views(
                     if capture.status == STATUS_WAITING and reason == WAIT_NO_PROVIDER
                     else None
                 ),
-                can_write_myself=capture.status in (STATUS_WAITING, STATUS_FAILED),
-                can_retry=capture.status == STATUS_FAILED,
+                can_write_myself=capture.kind == "page"
+                and capture.status in (STATUS_WAITING, STATUS_FAILED),
+                can_retry=_retryable(capture),
                 created_at=capture.created_at,
                 updated_at=capture.updated_at,
             )
@@ -371,6 +418,14 @@ async def capture_views(
 # ---------------------------------------------------------------------------
 # Retry
 # ---------------------------------------------------------------------------
+
+
+def _retryable(capture: Capture) -> bool:
+    return capture.status == STATUS_FAILED or (
+        capture.status == STATUS_READY
+        and capture.transcript_status == "failed"
+        and capture.story_id is not None
+    )
 
 
 async def _locked_failed_capture(db: AsyncSession, capture_id: UUID) -> Capture:
@@ -385,7 +440,7 @@ async def _locked_failed_capture(db: AsyncSession, capture_id: UUID) -> Capture:
     ).scalar_one_or_none()
     if capture is None:
         raise HTTPException(status_code=404, detail=CAPTURE_NOT_FOUND)
-    if capture.status != STATUS_FAILED:
+    if not _retryable(capture):
         raise HTTPException(status_code=409, detail=CAPTURE_NOT_FAILED)
     return capture
 
@@ -406,7 +461,7 @@ async def retry_capture(
         capture = await get_own_capture(db, access, capture_id)
         span.set_attribute("capture.id", str(capture.id))
         span.set_attribute("capture.kind", capture.kind)
-        if capture.status != STATUS_FAILED:
+        if not _retryable(capture):
             raise HTTPException(status_code=409, detail=CAPTURE_NOT_FAILED)
         kind = capture.kind
         user_id = access.user_id
@@ -426,7 +481,7 @@ async def retry_capture(
             attempt = int(earlier or 0) + 1
             job = await enqueue(
                 db,
-                PAGE_READ_KIND,
+                "audio.transcribe" if capture.kind == "recording" else PAGE_READ_KIND,
                 {"capture_id": capture_id},
                 user_id=user_id,
                 legacy_id=legacy_id,
@@ -434,6 +489,8 @@ async def retry_capture(
             )
             capture.job_id = job.id
             capture.status = STATUS_PENDING
+            if capture.kind == "recording":
+                capture.transcript_status = "pending"
             await db.commit()
         except BaseException:
             await db.rollback()

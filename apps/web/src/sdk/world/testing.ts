@@ -15,6 +15,7 @@ export const worldPaths = {
   confirm: '/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/confirm',
   dispute: '/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/dispute',
   withdraw: '/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/withdraw',
+  recordingConsent: '/api/world/v1/legacies/{legacy_id}/recording-consent',
   mediaUploads: '/api/world/v1/legacies/{legacy_id}/media/uploads',
   mediaConfirm: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/confirm',
   mediaContent: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/content',

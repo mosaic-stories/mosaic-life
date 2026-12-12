@@ -23,6 +23,7 @@ from ..adapters.storage import get_storage_adapter
 from ..database import get_db
 from ..models.media import Media
 from ..models.story_attachment import StoryAttachment
+from ..schemas.multipart import MultipartUpload, RecordingOptions
 from ..schemas.world import (
     AttachmentWrite,
     StoryVisibility,
@@ -73,13 +74,13 @@ def _require_contributor(access: KnowledgeAccess) -> None:
 @router.post(
     "/media/uploads",
     operation_id="createMediaUpload",
-    response_model=WorldMediaUpload,
+    response_model=WorldMediaUpload | MultipartUpload,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(private_no_store)],
     summary="Start a media upload (experimental)",
     description=(
         "**Experimental.** Creates a pending media item owned by the caller and "
-        "returns an address to PUT the file to. PUT the file with exactly "
+        "returns part instructions for audio and large files. Audio requires current consent. Otherwise it returns an address to PUT the file to. PUT the file with exactly "
         "`upload_headers`, then call `confirmMediaUpload`. The item is outside "
         "every gallery unless `gallery` is true, and nobody but the caller can "
         "see it until it is confirmed. The legacy is recorded as the upload's "
@@ -97,7 +98,7 @@ async def create_media_upload(
     data: WorldMediaUploadRequest,
     access: KnowledgeAccess = Depends(world_access),
     db: AsyncSession = Depends(get_db),
-) -> WorldMediaUpload:
+) -> WorldMediaUpload | MultipartUpload:
     _require_contributor(access)
     with tracer.start_as_current_span("world.media.upload") as span:
         span.set_attribute("legacy_id", str(access.legacy_id))
@@ -412,3 +413,17 @@ async def detach_media(
         await attachments_service.detach(db, story, media, access.user_id)
         await db.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/recording-consent",
+    operation_id="getRecordingConsent",
+    summary="Read recording consent and limits",
+    openapi_extra=_EXPERIMENTAL,
+)
+async def get_recording_consent(
+    access: KnowledgeAccess = Depends(world_access),
+) -> RecordingOptions:
+    """Return the current wording and limits before recording."""
+    _require_contributor(access)
+    return world_media_service.recording_options()

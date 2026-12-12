@@ -82,7 +82,10 @@ logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.capture")
 
 # The derived text each capture kind drafts from.
-DRAFT_TEXT_KIND: dict[str, str] = {KIND_PAGE: KIND_TRANSCRIPTION}
+DRAFT_TEXT_KIND: dict[str, str] = {
+    KIND_PAGE: KIND_TRANSCRIPTION,
+    "recording": "transcript",
+}
 
 # "Write it myself" is offered only while reading is held up or has failed.
 HAND_DRAFT_STATUSES = (STATUS_WAITING, STATUS_FAILED)
@@ -407,6 +410,17 @@ async def _draft(
                 raise CaptureDraftError(str(exc.detail)) from exc
 
             await _apply_teller(db, story, current)
+            if (
+                current.kind == "recording"
+                and story.teller_confirmation
+                and pages[0].consent
+            ):
+                from datetime import datetime
+
+                story.teller_confirmed_at = datetime.fromisoformat(
+                    str(pages[0].consent["confirmed_at"])
+                )
+                story.teller_confirmed_by = current.user_id
 
             for record in result.usage:
                 record_usage(db, **asdict(record))

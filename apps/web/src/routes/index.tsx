@@ -23,6 +23,7 @@ const LegacyCreation = lazy(() => import('@/features/legacy/components/LegacyCre
 const LegacyEdit = lazy(() => import('@/features/legacy/components/LegacyEdit'));
 const InviteAcceptPage = lazy(() => import('@/features/members/components/InviteAcceptPage'));
 const NotificationHistory = lazy(() => import('@/features/notifications/components/NotificationHistory'));
+const RecordingPage = lazy(() => import('@/features/recording/RecordingPage'));
 const CapturePage = lazy(() => import('@/features/capture/components/CapturePage'));
 const CaptureProgressPage = lazy(() => import('@/features/capture/components/CaptureProgressPage'));
 const StoryEvolution = lazy(() => import('@/features/evolve-workspace/EvolveWorkspace'));
@@ -212,6 +213,10 @@ export const routes: RouteObject[] = [
             <LazyPage><WithStoryProps Component={StoryEvolution} /></LazyPage>
           </ProtectedRoute>
         ),
+      },
+      {
+        path: 'legacy/:legacyId/capture/recording',
+        element: <ProtectedRoute><LazyPage><WithLegacyId Component={RecordingPage} /></LazyPage></ProtectedRoute>,
       },
       {
         path: 'legacy/:legacyId/capture/page',

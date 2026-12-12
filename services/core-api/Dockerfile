@@ -8,6 +8,7 @@ WORKDIR /app
 
 # System deps for building wheels (psycopg, etc.)
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
     build-essential \
     curl \
   && rm -rf /var/lib/apt/lists/*

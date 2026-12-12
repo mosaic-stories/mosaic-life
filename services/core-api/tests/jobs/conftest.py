@@ -12,6 +12,7 @@ from app.jobs import registry
 def isolated_registry() -> Iterator[None]:
     """Each test registers kinds and checks into a registry it leaves as found."""
     state = registry.snapshot()
+    registry.restore(({}, {}))
     try:
         yield
     finally:

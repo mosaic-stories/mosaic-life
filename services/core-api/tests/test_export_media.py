@@ -135,18 +135,32 @@ class TestExportMedia:
             },
         ]
 
-    async def test_unconfirmed_upload_has_no_content_link(
+    async def test_unconfirmed_upload_is_excluded(
         self, db_session: AsyncSession, test_user: User
     ) -> None:
-        pending = await _media(db_session, test_user, "pending.jpg", confirmed=False)
+        await _media(db_session, test_user, "pending.jpg", confirmed=False)
         await db_session.commit()
 
         data = await _export(db_session, test_user.id)
 
-        (row,) = data["media"]
-        assert row["id"] == str(pending.id)
-        assert row["confirmed_at"] is None
-        assert row["content_url"] is None
+        assert data["media"] == []
+
+    async def test_recording_includes_consent(
+        self, db_session: AsyncSession, test_user: User
+    ) -> None:
+        media = await _media(db_session, test_user, "source.mp3")
+        media.content_type = "audio/mpeg"
+        media.duration_ms = 21000
+        media.consent = {
+            "basis": "knows",
+            "version": 1,
+            "confirmed_by": str(test_user.id),
+            "confirmed_at": NOW.isoformat(),
+        }
+        await db_session.commit()
+        data = await _export(db_session, test_user.id)
+        assert data["media"][0]["consent"] == media.consent
+        assert data["media"][0]["duration_ms"] == 21000
 
     async def test_export_without_attachments_has_an_empty_section(
         self, db_session: AsyncSession, test_user: User

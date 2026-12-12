@@ -25,6 +25,8 @@ coreApi:
     BEDROCK_GUARDRAIL_VERSION: "1"
     # Lean overrides
     AI_LLM_PROVIDER: bedrock
+    TRANSCRIPTION_PROVIDER: transcribe
+    # Optional secret reference for Whisper deployments only: TRANSCRIPTION_WHISPER_API_KEY
     AI_EMBEDDING_PROVIDER: bedrock
     GRAPH_AUGMENTATION_ENABLED: "true"
     KNOWLEDGE_EXTRACTION_ENABLED: "true"

@@ -62,7 +62,7 @@ def get_sync_engine() -> Engine:
 
     # Convert psycopg:// to postgresql:// for sync engine
     db_url = settings.db_url.replace("postgresql+psycopg://", "postgresql://")
-    return create_engine(db_url, echo=settings.env == "dev")
+    return create_engine(db_url, echo=settings.env == "dev", hide_parameters=True)
 
 
 # Create async engine for application
@@ -74,7 +74,7 @@ def get_async_engine() -> AsyncEngine:
 
     db_url = normalize_async_db_url(settings.db_url)
 
-    return create_async_engine(db_url, echo=settings.env == "dev")
+    return create_async_engine(db_url, echo=settings.env == "dev", hide_parameters=True)
 
 
 # Session factories

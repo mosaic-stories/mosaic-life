@@ -497,3 +497,21 @@ uv run alembic upgrade head
 - [Architecture Overview](architecture.md) - System architecture
 - [Contributing Guide](contributing.md) - Contribution guidelines
 - [API Reference](../api/overview.md) - API documentation
+
+## Self-hosting recording capture
+
+Install ffmpeg and ffprobe in the API image and enable the jobs worker with `JOBS_WORKER_ENABLED=true`. With local storage, persist the media directory and proxy `/media/` to the API with an upload limit large enough for an 8 MiB part. With S3, allow browser PUTs and expose ETag in bucket CORS. Set a seven-day lifecycle rule to abort unfinished multipart uploads.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `MAX_IMAGE_UPLOAD_BYTES` | 10485760 | Image size limit |
+| `MAX_AUDIO_UPLOAD_BYTES` | 524288000 | Recording size limit |
+| `MAX_AUDIO_SECONDS` | 7200 | Recording duration limit |
+| `TRANSCRIPTION_PROVIDER` | `none` | Keep audio without sending it for transcription. Choose `whisper` or `transcribe` to generate transcripts. |
+| `TRANSCRIPTION_WHISPER_BASE_URL` | `http://speech:8000` | Server root. Use a trusted HTTPS endpoint outside the local Compose network. |
+| `TRANSCRIPTION_WHISPER_MODEL` | `Systran/faster-whisper-tiny` | Installed speech model |
+| `TRANSCRIPTION_WHISPER_API_KEY` | Unset | Optional bearer credential supplied through a secret store |
+
+For local use, run the Compose `speech` profile with `TRANSCRIPTION_PROVIDER=whisper` and install the model on the service. The endpoint must return timed segments for `verbose_json`. Recordings are sent in ten-minute MP3 chunks.
+
+Amazon Transcribe requires S3 storage in the same region. The API uses synchronous recognition for up to an hour and batch jobs for longer recordings. Review provider costs and privacy settings before switching it on. Tidying sends transcript text to the configured language model. The source transcript is preserved separately.

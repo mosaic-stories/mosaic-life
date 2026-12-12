@@ -18,7 +18,7 @@ from ..models.associations import MediaLegacy, MediaPerson, MediaTag, StoryLegac
 from ..models.capture import CaptureMedia
 from ..models.derived_text import DerivedText
 from ..models.legacy import Legacy, LegacyMember
-from ..models.media import Media
+from ..models.media import Media, MediaUpload
 from ..models.person import Person
 from ..models.story_attachment import StoryAttachment
 from ..models.tag import Tag
@@ -375,6 +375,9 @@ async def confirm_upload(
     media = await require_media_owner(
         db, media_id, user_id, surface="confirm", detail="Not authorized"
     )
+
+    if media.consent is not None or (await db.get(MediaUpload, media.id)) is not None:
+        raise HTTPException(400, "Please finish uploading the parts first.")
 
     # A World upload is private to its origin (story-attachments D5): only its
     # uploader, still an advocate or above in the originating legacy, confirms.
@@ -1510,3 +1513,15 @@ async def list_legacy_tags(
     )
     tags = result.scalars().all()
     return [TagResponse(id=t.id, name=t.name) for t in tags]
+
+
+async def confirm_multipart(
+    db: AsyncSession, media: Media, upload: MediaUpload
+) -> None:
+    """Publish a verified upload and remove its pending state atomically."""
+    legacy_ids = await _load_world_legacies(db, media.id)
+    media.confirmed_at = datetime.now(UTC)
+    _note_media(db, "media.created", media.id, legacy_ids)
+    await db.delete(upload)
+    await db.commit()
+    await db.refresh(media)

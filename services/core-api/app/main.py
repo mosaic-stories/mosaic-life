@@ -21,6 +21,8 @@ from .jobs.worker import JobWorker
 
 # Job kinds register when their module is imported; ``python -m app.jobs``
 # imports this module, so both processes claim the same kinds.
+from .services.capture import sweep_media as _sweep_media  # noqa: F401
+from .services.capture import recording as _recording  # noqa: F401
 from .services.capture import page_read as _page_read  # noqa: F401  (page.read)
 from .observability.tracing import configure_tracing
 from .services.media_storage_cleanup import run_storage_cleanup_worker
@@ -50,6 +52,7 @@ from .routes.world_knowledge import router as world_knowledge_router
 from .routes.world_snapshot import router as world_snapshot_router
 from .routes.world_questions import router as world_questions_router
 from .routes.world_waiting import router as world_waiting_router
+from .routes.world_uploads import router as world_uploads_router
 from .routes.world_media import router as world_media_router
 from .routes.world_captures import router as world_captures_router
 from .routes.world_derived_texts import router as world_derived_texts_router
@@ -232,6 +235,7 @@ app.include_router(world_snapshot_router)
 app.include_router(world_events_router)
 app.include_router(world_waiting_router)
 app.include_router(world_questions_router)
+app.include_router(world_uploads_router)
 app.include_router(world_media_router)
 app.include_router(world_captures_router)
 app.include_router(world_derived_texts_router)

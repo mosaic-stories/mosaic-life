@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Globe, Lock, Users, ChevronRight, Share2, MoreVertical, Plus, Pencil, Trash2, PenLine, FileText } from 'lucide-react';
+import { Globe, Lock, Users, ChevronRight, Share2, MoreVertical, Plus, Pencil, Trash2, PenLine, FileText, Mic, Upload } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -154,6 +154,12 @@ export default function ProfileHeader({
                       <Link to={`/legacy/${legacyId}/capture/page`}>
                         <FileText className="size-4" /> Add a letter or page
                       </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild>
+                      <Link to={`/legacy/${legacyId}/capture/recording`}><Mic className="size-4" /> Record a story</Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild>
+                      <Link to={`/legacy/${legacyId}/capture/recording?upload`}><Upload className="size-4" /> Upload a recording</Link>
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>

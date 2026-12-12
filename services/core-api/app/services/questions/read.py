@@ -68,7 +68,9 @@ def _question(q: RankedQuestion) -> WorldQuestion:
             if q.gap is not None
             else None
         ),
-        answer_with=cast("list[Literal['story', 'conversation']]", list(q.answer_with)),
+        answer_with=cast(
+            "list[Literal['story', 'conversation', 'recording']]", list(q.answer_with)
+        ),
     )
 
 

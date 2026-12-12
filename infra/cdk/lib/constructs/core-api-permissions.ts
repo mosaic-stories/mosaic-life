@@ -33,6 +33,17 @@ export function coreApiStatements(props: CoreApiPermissionsProps): iam.PolicySta
 
   const statements: iam.PolicyStatement[] = [
     new iam.PolicyStatement({
+      sid: 'AllowTranscribe',
+      actions: ['transcribe:StartTranscriptionJob', 'transcribe:TranscribeAudio'],
+      resources: ['*'],
+      conditions: { StringEquals: { 'aws:RequestedRegion': region } },
+    }),
+    new iam.PolicyStatement({
+      sid: 'ManageRecordingTranscriptionJobs',
+      actions: ['transcribe:GetTranscriptionJob', 'transcribe:DeleteTranscriptionJob'],
+      resources: [`arn:aws:transcribe:${region}:${account}:transcription-job/mosaic-*`],
+    }),
+    new iam.PolicyStatement({
       sid: 'AllowBedrockInvoke',
       effect: iam.Effect.ALLOW,
       actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],

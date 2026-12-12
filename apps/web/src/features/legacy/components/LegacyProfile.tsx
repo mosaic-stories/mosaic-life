@@ -12,6 +12,7 @@ import { useMemberProfile } from '@/features/members/hooks/useMemberProfile';
 import { SEOHead, getLegacySchema } from '@/components/seo';
 import type { LegacySchemaInput } from '@/components/seo';
 import { useAuth } from '@/contexts/AuthContext';
+import { RecoveryOffer } from '@/features/recording/RecoveryOffer';
 import ProfileHeader from './ProfileHeader';
 import InvitePromptCard from './InvitePromptCard';
 import SectionNav from './SectionNav';
@@ -207,6 +208,7 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
         <InvitePromptCard legacy={legacy} currentUserRole={currentUserRole} />
       )}
 
+      {canCapture && authUser && <RecoveryOffer userId={authUser.id} legacyId={legacyId} />}
       <SectionNav
         activeSection={activeSection}
         onSectionChange={setActiveSection}

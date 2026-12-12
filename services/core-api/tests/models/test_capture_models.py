@@ -209,13 +209,10 @@ class TestCapture:
             await fk_db.commit()
 
     @pytest.mark.asyncio
-    async def test_kind_allows_page_only(
+    async def test_kind_rejects_video(
         self, fk_db: AsyncSession, test_user: User, test_legacy: Legacy
     ) -> None:
-        # ``recording`` is added by recording-to-story's migration, not here.
-        fk_db.add(
-            Capture(legacy_id=test_legacy.id, user_id=test_user.id, kind="recording")
-        )
+        fk_db.add(Capture(legacy_id=test_legacy.id, user_id=test_user.id, kind="video"))
         with pytest.raises(IntegrityError):
             await fk_db.commit()
 

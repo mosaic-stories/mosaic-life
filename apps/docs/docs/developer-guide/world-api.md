@@ -406,7 +406,21 @@ Gallery writes note these changes for each gallery legacy the item is in. Each h
 
 `attachMedia` and `detachMedia` note `story.updated` for the story in each of its legacies, and nothing for the media item. The story's summary carries the new attachments, and the media that left the view drops out of `present`. Noting a media change as well would resend an unchanged gallery photo to members who cannot see the story.
 
-### Events
+### Capturing recordings
+
+A contributor can record in a browser or choose an existing audio file. The following experimental operations use the same legacy prefix and session as page captures.
+
+1. Read `getRecordingConsent` at `GET /recording-consent` before requesting microphone access. Display the current choices and limits. A member must choose `knows` or `deceased`. Store local audio only after confirmation. Upload only when the member keeps it.
+2. Call `createMediaUpload` with the filename, MIME type, exact byte count, `gallery: false` and `consent: {"basis":"knows","version":1}` using the returned version and selected basis. Missing or outdated confirmation returns 422. Recording uploads always return `mode: "parts"`, `media_id`, `part_size`, `part_count` and `expires_at`.
+3. Ask `signUploadParts` for up to 20 one-based numbers in `part_numbers`. PUT each slice to the returned address, keeping the response ETag including its quotes. Same-origin local uploads require the session cookie. Never forward credentials to external storage.
+4. After an interruption, use `getUploadProgress` and compare each received part's number and size with the original file. Send only missing or incomplete parts. Obtain new URLs as needed. Use `abortUpload` to discard the parts and pending item. Operations on somebody else's upload return 404.
+5. Send `completeUpload` the ordered `parts` array of `{number, etag}`. The server checks the assembled size, format, audio and video stream counts and measured duration. A rejected object is removed. The response includes `duration_ms`.
+6. Call `createCapture` with `{"kind":"recording","media_id":"<id>"}`. Optionally supply a teller or an open `question_id`. The recording confirmation covers the recorded teller. The server records the answer when it creates the draft if the question is still open.
+7. Poll `getCapture` until ready. Open `story_id` and use `listDerivedTexts` on the source to read the `transcript`. Each segment has `start_ms`, `end_ms`, text and an optional speaker label. Editing the story preserves the transcript.
+
+When transcription is unavailable or fails, the author still receives a private draft with the recording attached. Display the returned transcript reason. Offer `retryCapture` when `can_retry` is true. A retry fills the same draft only if the author has left its body empty or kept just the question quote.
+
+## Events
 
 The media kinds become events on `GET /events` (see [Events](#events)):
 

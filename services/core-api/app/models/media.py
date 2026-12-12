@@ -14,7 +14,7 @@ from sqlalchemy import (
     Text,
     false,
 )
-from sqlalchemy.dialects.postgresql import JSON, UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import JSON, JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
@@ -47,6 +47,11 @@ class Media(Base):
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     storage_path: Mapped[str] = mapped_column(String(500), nullable=False)
+
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    consent: Mapped[dict[str, str | int] | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+    )
 
     favorite_count: Mapped[int] = mapped_column(
         Integer,
@@ -112,3 +117,23 @@ class Media(Base):
 
     def __repr__(self) -> str:
         return f"<Media(id={self.id}, filename={self.filename})>"
+
+
+class MediaUpload(Base):
+    """An unfinished multipart upload. Storage tracks the individual parts."""
+
+    __tablename__ = "media_uploads"
+
+    media_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("media.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    upload_id: Mapped[str] = mapped_column(Text)
+    part_size: Mapped[int] = mapped_column(BigInteger)
+    part_count: Mapped[int] = mapped_column(Integer)
+    declared_size: Mapped[int] = mapped_column(BigInteger)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

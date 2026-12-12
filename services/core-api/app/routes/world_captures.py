@@ -16,7 +16,12 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..schemas.world import WorldCapture, WorldCaptureCreate, WorldCaptureList
+from ..schemas.world import (
+    RecordingCaptureCreate,
+    WorldCapture,
+    WorldCaptureCreate,
+    WorldCaptureList,
+)
 from ..services.capture import create as capture_service
 from ..services.knowledge_read import KnowledgeAccess
 from .no_store import private_no_store
@@ -55,9 +60,9 @@ _RATE_LIMITED: dict[int | str, dict[str, object]] = {
     operation_id="createCapture",
     response_model=WorldCapture,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Capture written pages as a story (experimental)",
+    summary="Capture pages or a recording as a story (experimental)",
     description=(
-        "**Experimental.** Creates a capture of kind `page` from one to ten page "
+        "**Experimental.** A `recording` uses one confirmed audio `media_id` and its consent. Create a capture of kind `page` from one to ten page "
         "images, in the order given, and queues their reading. Answers 202 with the "
         "capture, which starts `pending`; poll `getCapture` until it is `ready` "
         "and read `story_id`. Each page must be a confirmed JPEG, PNG or WebP "
@@ -83,7 +88,7 @@ _RATE_LIMITED: dict[int | str, dict[str, object]] = {
     openapi_extra=_EXPERIMENTAL,
 )
 async def create_capture(
-    data: WorldCaptureCreate,
+    data: WorldCaptureCreate | RecordingCaptureCreate,
     access: KnowledgeAccess = Depends(world_access),
     db: AsyncSession = Depends(get_db),
 ) -> WorldCapture:

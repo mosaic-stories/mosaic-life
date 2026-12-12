@@ -1,6 +1,7 @@
 import os
+from typing import Literal
 from functools import lru_cache
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 # Known-insecure fallback shipped in source; anyone can read it in this public
 # repo, so it must never be the active key outside of local dev.
@@ -11,6 +12,11 @@ def _as_bool(value: str | None, default: bool = False) -> bool:
     if value is None:
         return default
     return value.lower() in {"1", "true", "yes", "on"}
+
+
+def normalize_content_type(value: str) -> str:
+    """Return the MIME type without recorder-specific codec parameters."""
+    return value.partition(";")[0].strip().lower()
 
 
 class Settings(BaseModel):
@@ -114,8 +120,53 @@ class Settings(BaseModel):
     storage_backend: str = os.getenv("STORAGE_BACKEND", "local")
     local_media_path: str = os.getenv("LOCAL_MEDIA_PATH", "/app/media")
 
+    transcription_provider: Literal["none", "whisper", "transcribe"] = Field(
+        default_factory=lambda: os.getenv("TRANSCRIPTION_PROVIDER", "none"),
+        validate_default=True,
+    )
+    transcription_whisper_base_url: str = os.getenv(
+        "TRANSCRIPTION_WHISPER_BASE_URL", "http://speech:8000"
+    )
+    transcription_whisper_model: str = os.getenv(
+        "TRANSCRIPTION_WHISPER_MODEL", "Systran/faster-whisper-tiny"
+    )
+    transcription_whisper_api_key: str | None = Field(
+        default=os.getenv("TRANSCRIPTION_WHISPER_API_KEY"), repr=False
+    )
+
+    @model_validator(mode="after")
+    def _check_transcription(self) -> "Settings":
+        if self.transcription_provider == "transcribe" and self.storage_backend != "s3":
+            raise ValueError("Amazon Transcribe requires S3 storage")
+        return self
+
     # Upload limits
-    max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
+    max_upload_size_bytes: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_IMAGE_UPLOAD_BYTES", "10485760")),
+        gt=0,
+        validate_default=True,
+    )
+    max_audio_upload_bytes: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_AUDIO_UPLOAD_BYTES", "524288000")),
+        gt=0,
+        validate_default=True,
+    )
+    max_audio_seconds: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_AUDIO_SECONDS", "7200")),
+        gt=0,
+        validate_default=True,
+    )
+    allowed_audio_types: tuple[str, ...] = (
+        "audio/webm",
+        "audio/ogg",
+        "audio/mp4",
+        "audio/x-m4a",
+        "audio/aac",
+        "audio/mpeg",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/flac",
+    )
     upload_url_expiry_seconds: int = 300  # 5 minutes
     # Media download URLs: the storage adapter never issues one for longer than
     # MEDIA_DOWNLOAD_URL_TTL_SECONDS (300), whatever this is set to.

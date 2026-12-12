@@ -155,7 +155,7 @@ class TestOrder:
             entry.reason,
         )
         assert "Maple House" in q.text or "{" not in q.text
-        assert q.answer_with == ("story", "conversation")
+        assert q.answer_with == ("story", "conversation", "recording")
         assert str(node) not in q.text and str(node) not in q.id
 
     def test_phrasing_is_deterministic_per_entity_and_varies(self) -> None:

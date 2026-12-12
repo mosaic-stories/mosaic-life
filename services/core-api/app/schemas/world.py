@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
+from .multipart import Consent
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from .knowledge import (
@@ -156,6 +157,7 @@ class WorldMedia(BaseModel):
     content_type: str
     filename: str
     size_bytes: int
+    duration_ms: int | None = None
     caption: str | None = None
     date_taken: str | None = None
     location: str | None = None
@@ -178,6 +180,7 @@ def world_media(media: "Media", legacy_id: UUID, *, in_gallery: bool) -> WorldMe
         content_type=media.content_type,
         filename=media.filename,
         size_bytes=media.size_bytes,
+        duration_ms=media.duration_ms,
         caption=media.caption,
         date_taken=media.date_taken,
         location=media.location,
@@ -425,7 +428,7 @@ class WorldQuestion(BaseModel):
     gap: WorldQuestionGap | None = Field(
         default=None, description="Present for a gap question only."
     )
-    answer_with: list[Literal["story", "conversation"]] = Field(
+    answer_with: list[Literal["story", "conversation", "recording"]] = Field(
         description="The ways the question can be answered."
     )
 
@@ -477,9 +480,19 @@ class WorldQuestionConversation(BaseModel):
 class WorldMediaUploadRequest(BaseModel):
     """Body of ``createMediaUpload``.
 
-    Fields a later change adds (consent, parts) are ignored, not rejected, so a
-    client written against a newer contract still works.
+    Image uploads ignore recording-specific fields.
     """
+
+    consent: Consent | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def image_fields(cls, data: object) -> object:
+        if isinstance(data, dict) and str(
+            data.get("content_type", "")
+        ).lower().strip().startswith("image/"):
+            return {**data, "consent": None}
+        return data
 
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(min_length=1, max_length=100)
@@ -582,7 +595,7 @@ class WorldStoryAudience(BaseModel):
 
 # --- Captures (``page-to-story`` design D7, Contract) ---
 
-CaptureKind = Literal["page"]
+CaptureKind = Literal["page", "recording"]
 CaptureStatus = Literal["pending", "working", "waiting", "ready", "failed"]
 CAPTURE_MAX_PAGES = 10
 
@@ -594,7 +607,7 @@ class WorldCaptureCreate(BaseModel):
     rejected, so a client written against a newer contract still works.
     """
 
-    kind: CaptureKind = Field(description="`page`: photographed pages of writing.")
+    kind: Literal["page"]
     media_ids: list[UUID] = Field(
         min_length=1,
         max_length=CAPTURE_MAX_PAGES,
@@ -622,6 +635,25 @@ class WorldCaptureCreate(BaseModel):
         return self
 
 
+class RecordingTeller(BaseModel):
+    """A new recorded teller takes confirmation from the source."""
+
+    kind: Literal["new"]
+    name: str = Field(min_length=1, max_length=200, pattern=r"\S")
+
+
+class RecordingCaptureCreate(BaseModel):
+    kind: Literal["recording"]
+    media_id: UUID
+    question_id: str | None = Field(None, min_length=1, max_length=32)
+    teller: TellerChoice | RecordingTeller | None = None
+
+
+class TranscriptState(BaseModel):
+    status: Literal["pending", "made", "failed", "unavailable"]
+    reason: str | None = None
+
+
 class WorldCapturePage(BaseModel):
     media_id: UUID
     position: int = Field(description="0-based reading order.")
@@ -637,6 +669,7 @@ class WorldCapture(BaseModel):
         "while reading is unavailable, `ready` once the draft exists and `failed` "
         "when the page could not be read."
     )
+    transcript: TranscriptState | None = None
     pages: list[WorldCapturePage]
     story_id: UUID | None = Field(
         description="The draft this capture made, once `ready`."

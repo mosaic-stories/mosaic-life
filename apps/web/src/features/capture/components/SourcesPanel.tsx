@@ -1,8 +1,5 @@
-// The source pages of a story, in order, each with its image and a way to read
-// its transcription. Each source is a `SourceItem`: a media area (chosen by the
-// kind of media; an image today) above a transcription area. A later change can
-// add an audio player by adding a case to `SourceMedia`, with no change to the
-// panel's layout.
+// Render the original recording or pages alongside the story.
+import { AudioWithTranscript } from '@/features/recording/AudioWithTranscript';
 import type { WorldAttachmentWithMedia } from '@/sdk/world';
 import { TranscriptionToggle } from './TranscriptionToggle';
 
@@ -29,6 +26,9 @@ function SourceMedia({ source, index }: { source: WorldAttachmentWithMedia; inde
 }
 
 export function SourceItem({ legacyId, source, index }: SourceItemProps) {
+  if (source.media.content_type.startsWith('audio/')) {
+    return <li><AudioWithTranscript legacyId={legacyId} mediaId={source.media.id} /></li>;
+  }
   return (
     <li data-testid="source-item" className="min-w-0 space-y-2">
       <div data-slot="source-media">
@@ -50,7 +50,7 @@ export interface SourcesPanelProps {
 export function SourcesPanel({ legacyId, sources }: SourcesPanelProps) {
   if (sources.length === 0) return null;
   return (
-    <section aria-label="Source pages" className="min-w-0">
+    <section aria-label={sources.some(s => s.media.content_type.startsWith('audio/')) ? 'Source recording' : 'Source pages'} className="min-w-0">
       <ol className="space-y-6">
         {sources.map((source, index) => (
           <SourceItem key={source.media.id} legacyId={legacyId} source={source} index={index} />

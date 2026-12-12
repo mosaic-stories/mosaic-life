@@ -1,5 +1,6 @@
 """AWS Bedrock adapter for AI chat."""
 
+import asyncio
 import json
 import logging
 import time
@@ -9,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import aioboto3  # type: ignore[import-untyped]
+import boto3  # type: ignore[import-untyped]
 import yaml
 from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 from opentelemetry import trace
@@ -148,6 +149,37 @@ class BedrockError(AIProviderError):
     """Exception raised for Bedrock API errors."""
 
 
+class _ThreadClient:
+    """Bridge blocking boto3 calls while retaining streaming backpressure."""
+
+    def __init__(self, client: Any):
+        self.client = client
+        self.stream: Any = None
+
+    async def _events(self) -> AsyncGenerator[Any, None]:
+        iterator = iter(self.stream)
+        while (event := await asyncio.to_thread(next, iterator, None)) is not None:
+            yield event
+
+    async def converse_stream(self, **kwargs: Any) -> dict[str, Any]:
+        response = await asyncio.to_thread(self.client.converse_stream, **kwargs)
+        self.stream = response["stream"]
+        return {**response, "stream": self._events()}
+
+    async def converse(self, **kwargs: Any) -> Any:
+        return await asyncio.to_thread(self.client.converse, **kwargs)
+
+    async def invoke_model(self, **kwargs: Any) -> Any:
+        return await asyncio.to_thread(self.client.invoke_model, **kwargs)
+
+    async def close(self) -> None:
+        try:
+            if self.stream is not None:
+                await asyncio.to_thread(self.stream.close)
+        finally:
+            await asyncio.to_thread(self.client.close)
+
+
 class BedrockAdapter:
     """Async adapter for AWS Bedrock streaming API."""
 
@@ -160,16 +192,21 @@ class BedrockAdapter:
             region: AWS region for Bedrock.
         """
         self.region = region
-        self._session = aioboto3.Session()
 
     @asynccontextmanager
     async def _get_client(self) -> AsyncGenerator[Any, None]:
         """Get async Bedrock runtime client."""
-        async with self._session.client(
-            "bedrock-runtime",
-            region_name=self.region,
-        ) as client:
+
+        def connect() -> _ThreadClient:
+            return _ThreadClient(
+                boto3.Session().client("bedrock-runtime", region_name=self.region)
+            )
+
+        client = await asyncio.to_thread(connect)
+        try:
             yield client
+        finally:
+            await client.close()
 
     def _format_messages(self, messages: list[dict[str, str]]) -> list[dict[str, Any]]:
         """Format messages for Bedrock Converse API.
@@ -663,7 +700,7 @@ class BedrockAdapter:
                             ),
                         )
 
-                        body_bytes = await response["body"].read()
+                        body_bytes = await asyncio.to_thread(response["body"].read)
                         result = json.loads(body_bytes)
                         embeddings.append(result["embedding"])
                         token_count = result.get("inputTextTokenCount")

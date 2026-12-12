@@ -95,7 +95,7 @@ class TestBedrockStreamUsage:
         adapter = BedrockAdapter()
 
         async def invoke_model(**_: Any) -> dict[str, Any]:
-            body = AsyncMock()
+            body = Mock()
             body.read.return_value = json.dumps(
                 {"embedding": [0.1, 0.2], "inputTextTokenCount": 4}
             ).encode()

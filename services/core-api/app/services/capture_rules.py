@@ -111,7 +111,10 @@ async def is_capture_source(db: AsyncSession, media_id: UUID) -> bool:
         await db.scalar(
             select(
                 or_(
-                    exists().where(Media.id == media_id, Media.from_capture.is_(True)),
+                    exists().where(
+                        Media.id == media_id,
+                        or_(Media.from_capture.is_(True), Media.consent.is_not(None)),
+                    ),
                     exists().where(
                         StoryAttachment.media_id == media_id,
                         StoryAttachment.role == SOURCE_ROLE,

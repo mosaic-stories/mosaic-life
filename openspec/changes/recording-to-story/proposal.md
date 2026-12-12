@@ -68,9 +68,9 @@ Many people tell a story more easily than they write one, and a recording of a g
 - Enforcing an allowance or member keys (Phase 3).
 - Translating transcripts.
 
-## Open Questions
+## Owner decisions
 
-Each needs an owner decision before apply. Options and a recommendation for each are in design.md.
+On 2026-12-12 the owner approved the recommended choices 1A, 2A, 3A, 4A, 5B, 6A, 7A and 8A. Consent wording review and hosted rollout remain separate gates in tasks.md.
 
 1. **Transcription provider** (design D1). (a) An adapter with `none` as default: Amazon Transcribe hosted (the synchronous API up to an hour, batch above) and a Whisper-compatible endpoint for self-hosting. (b) Mistral Voxtral on Bedrock, already in our model catalog. (c) Amazon Transcribe only. Recommendation: **(a)**. Voxtral is reported to refuse audio on Bedrock since October 2026, is marked Legacy with end of life in March 2027, and takes about 2 MB of audio per request.
 2. **Recording consent** (design D5). (a) A required confirmation by the recorder, stored with the source, with two bases: `knows` or `deceased`. It doubles as the teller confirmation when the recorded person is named as teller. (b) A line of copy. (c) Nothing. Recommendation: **(a)**, with the wording reviewed by the owner.
