@@ -241,6 +241,126 @@ class TestCreateReadAndList:
         ids = [c["id"] for c in listed["captures"]]
         assert ids == [str(c.id) for c in reversed(made)][:20]
 
+    async def test_story_filter_returns_the_capture_that_made_the_story(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        story = await _story(db_session, author=member, legacy=legacy)
+        made = Capture(
+            legacy_id=legacy.id,
+            user_id=member.id,
+            kind="recording",
+            status=STATUS_READY,
+            story_id=story.id,
+        )
+        other = Capture(legacy_id=legacy.id, user_id=member.id, kind="page")
+        db_session.add_all([made, other])
+        await db_session.commit()
+        changes_before = await _count(db_session, WorldChange)
+
+        listed = await client.get(
+            f"{_base(legacy)}?story_id={story.id}", headers=_h(member)
+        )
+
+        assert listed.status_code == 200
+        assert [c["id"] for c in listed.json()["captures"]] == [str(made.id)]
+        assert await _count(db_session, WorldChange) == changes_before
+
+    async def test_story_filter_finds_a_capture_beyond_the_newest_twenty(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        story = await _story(db_session, author=member, legacy=legacy)
+        # The oldest capture made the story; 21 newer ones push it out of the list.
+        oldest = Capture(
+            legacy_id=legacy.id,
+            user_id=member.id,
+            kind="recording",
+            status=STATUS_READY,
+            story_id=story.id,
+            created_at=datetime(2026, 11, 1, 12, 0, 0, tzinfo=UTC),
+        )
+        newer = [
+            Capture(
+                legacy_id=legacy.id,
+                user_id=member.id,
+                kind="page",
+                created_at=datetime(2026, 12, 1, 12, 0, index, tzinfo=UTC),
+            )
+            for index in range(21)
+        ]
+        db_session.add_all([oldest, *newer])
+        await db_session.commit()
+
+        plain = (await client.get(_base(legacy), headers=_h(member))).json()
+        assert str(oldest.id) not in [c["id"] for c in plain["captures"]]
+
+        listed = await client.get(
+            f"{_base(legacy)}?story_id={story.id}", headers=_h(member)
+        )
+
+        assert [c["id"] for c in listed.json()["captures"]] == [str(oldest.id)]
+
+    async def test_story_filter_never_returns_another_members_capture(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        legacy = kg_world.legacy
+        story = await _story(db_session, author=kg_world.member, legacy=legacy)
+        db_session.add(
+            Capture(
+                legacy_id=legacy.id,
+                user_id=kg_world.member.id,
+                kind="recording",
+                status=STATUS_READY,
+                story_id=story.id,
+            )
+        )
+        await db_session.commit()
+
+        theirs = await client.get(
+            f"{_base(legacy)}?story_id={story.id}", headers=_h(kg_world.owner)
+        )
+
+        assert theirs.status_code == 200
+        assert theirs.json()["captures"] == []
+
+    async def test_story_filter_with_open_is_empty_for_a_ready_capture(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        story = await _story(db_session, author=member, legacy=legacy)
+        db_session.add(
+            Capture(
+                legacy_id=legacy.id,
+                user_id=member.id,
+                kind="recording",
+                status=STATUS_READY,
+                story_id=story.id,
+            )
+        )
+        await db_session.commit()
+
+        listed = await client.get(
+            f"{_base(legacy)}?story_id={story.id}&open=true", headers=_h(member)
+        )
+
+        assert listed.status_code == 200
+        assert listed.json()["captures"] == []
+
+    async def test_story_filter_for_an_unknown_story_is_empty(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, legacy = kg_world.member, kg_world.legacy
+        db_session.add(Capture(legacy_id=legacy.id, user_id=member.id, kind="page"))
+        await db_session.commit()
+
+        listed = await client.get(
+            f"{_base(legacy)}?story_id={uuid4()}", headers=_h(member)
+        )
+
+        assert listed.status_code == 200
+        assert listed.json()["captures"] == []
+
     async def test_waiting_shows_its_reason_and_the_choices(
         self, client: AsyncClient, db_session: AsyncSession, kg_world: World
     ) -> None:

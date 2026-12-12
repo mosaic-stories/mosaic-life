@@ -54,7 +54,7 @@ Warm, brief, no blame. Button: "Transcribe again". Working: as above. Failure af
 
 ### Observability
 
-- **Backend:** the `listCaptures` filter adds a `story_id` attribute to the existing span for the route; no new span or metric. `retryCapture` already emits `capture.retry`, `capture.retried` (log) and `CAPTURES_TOTAL{outcome="retried"}`.
+- **Backend:** the `listCaptures` route has no span today, so the filter adds none; no new metric. `retryCapture` already emits `capture.retry`, `capture.retried` (log) and `CAPTURES_TOTAL{outcome="retried"}`.
 - **Failure visibility (already shipped in `de739e4`):** `capture.transcribe.failed` now logs `error`, the AWS error code or exception type.
 - **Frontend:** no new telemetry; the retry mutation's errors surface in the UI and the existing request logging.
 

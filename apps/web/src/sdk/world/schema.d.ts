@@ -89,7 +89,7 @@ export type paths = {
         };
         /**
          * List the caller's captures (experimental)
-         * @description **Experimental.** The caller's own captures in this legacy, newest first, at most 20. With `open=true`, only those that have not become a draft (every status but `ready`). Other members' captures are never listed.
+         * @description **Experimental.** The caller's own captures in this legacy, newest first, at most 20. With `open=true`, only those that have not become a draft (every status but `ready`). With `story_id`, only the capture that made that story: a story comes from one capture, so at most one is returned, and none when the story did not come from the caller's own capture. `story_id` may be combined with `open=true` (a story's capture is `ready`, so the result is then empty). Other members' captures are never listed.
          */
         get: operations["listCaptures"];
         put?: never;
@@ -2489,6 +2489,8 @@ export interface operations {
             query?: {
                 /** @description Only captures that are not `ready`. */
                 open?: boolean;
+                /** @description Only the capture that made this story. */
+                story_id?: string | null;
             };
             header?: never;
             path: {

@@ -2,8 +2,8 @@
 
 Depends on: proposal open question 1 answered (B assumed).
 
-- [ ] 1.1 [sonnet] Add an optional `story_id` filter to `list_own_captures` and the `listCaptures` route (`services/core-api/app/services/capture/create.py`, `app/routes/world_captures.py`), including the route description and a span attribute. Add backend tests: the filter returns the one capture, an older capture beyond the newest 20, nothing for another member's story, and `open=true` combined with it. Validate: `just validate-backend`, `uv run pytest tests -k capture`.
-- [ ] 1.2 [haiku] Regenerate the contract and SDK types (`just world-openapi`, `just world-sdk`) and extend the `listCaptures` wrapper in `apps/web/src/sdk/world/captures.ts` with a `storyId` option. Validate: `just validate-frontend`, the `world-contract` check has no drift.
+- [x] 1.1 [sonnet] Add an optional `story_id` filter to `list_own_captures` and the `listCaptures` route (`services/core-api/app/services/capture/create.py`, `app/routes/world_captures.py`), including the route description (the listing route has no span, so none is added). Add backend tests: the filter returns the one capture, an older capture beyond the newest 20, nothing for another member's story, and `open=true` combined with it. Validate: `just validate-backend`, `uv run pytest tests -k capture`.
+- [x] 1.2 [haiku] Regenerate the contract and SDK types (`just world-openapi`, `just world-sdk`) and extend the `listCaptures` wrapper in `apps/web/src/sdk/world/captures.ts` with a `storyId` option. Validate: `just validate-frontend`, the `world-contract` check has no drift.
 
 ## 2. The action on the edit screen (web)
 

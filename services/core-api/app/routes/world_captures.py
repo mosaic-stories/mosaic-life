@@ -103,7 +103,12 @@ async def create_capture(
     description=(
         "**Experimental.** The caller's own captures in this legacy, newest first, "
         "at most 20. With `open=true`, only those that have not become a draft "
-        "(every status but `ready`). Other members' captures are never listed."
+        "(every status but `ready`). With `story_id`, only the capture that made "
+        "that story: a story comes from one capture, so at most one is returned, "
+        "and none when the story did not come from the caller's own capture. "
+        "`story_id` may be combined with `open=true` (a story's capture is "
+        "`ready`, so the result is then empty). Other members' captures are "
+        "never listed."
     ),
     openapi_extra=_EXPERIMENTAL,
 )
@@ -113,10 +118,16 @@ async def list_captures(
         alias="open",
         description="Only captures that are not `ready`.",
     ),
+    story_id: UUID | None = Query(
+        None,
+        description="Only the capture that made this story.",
+    ),
     access: KnowledgeAccess = Depends(world_access),
     db: AsyncSession = Depends(get_db),
 ) -> WorldCaptureList:
-    captures = await capture_service.list_own_captures(db, access, open_only=open_only)
+    captures = await capture_service.list_own_captures(
+        db, access, open_only=open_only, story_id=story_id
+    )
     return WorldCaptureList(captures=await capture_service.capture_views(db, captures))
 
 

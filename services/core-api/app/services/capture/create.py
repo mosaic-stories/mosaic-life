@@ -330,17 +330,25 @@ async def get_own_capture(
 
 
 async def list_own_captures(
-    db: AsyncSession, access: KnowledgeAccess, *, open_only: bool
+    db: AsyncSession,
+    access: KnowledgeAccess,
+    *,
+    open_only: bool,
+    story_id: UUID | None = None,
 ) -> list[Capture]:
     """The caller's captures in the legacy, newest first, at most 20.
 
     ``open_only`` leaves out captures that have become a draft (``ready``).
+    ``story_id`` narrows the list to the capture that made that story: at most
+    one, and never another member's, since the caller's own filter still applies.
     """
     stmt = select(Capture).where(
         Capture.user_id == access.user_id, Capture.legacy_id == access.legacy_id
     )
     if open_only:
         stmt = stmt.where(Capture.status != STATUS_READY)
+    if story_id is not None:
+        stmt = stmt.where(Capture.story_id == story_id)
     stmt = stmt.order_by(Capture.created_at.desc(), Capture.id.desc()).limit(MAX_LISTED)
     return list((await db.execute(stmt)).scalars().all())
 

@@ -36,7 +36,7 @@ function resolved(template: string, params: Record<string, string>): string {
 }
 
 describe('captures', () => {
-  it('listCaptures reads the legacy path and passes open only when given', async () => {
+  it('listCaptures reads the legacy path and sends only the query params given', async () => {
     const seen: URL[] = [];
     server.use(
       http.get(mswPath(worldPaths.captures), ({ request }) => {
@@ -45,12 +45,18 @@ describe('captures', () => {
       }),
     );
 
-    const res = await listCaptures(createWorldClient(), LEGACY);
-    await listCaptures(createWorldClient(), LEGACY, { open: true });
+    const client = createWorldClient();
+    const res = await listCaptures(client, LEGACY);
+    await listCaptures(client, LEGACY, { open: true });
+    await listCaptures(client, LEGACY, { storyId: MEDIA });
+    await listCaptures(client, LEGACY, { open: false, storyId: MEDIA });
 
     expect(seen[0]!.pathname).toBe(resolved(worldPaths.captures, {}));
     expect(seen[0]!.search).toBe('');
     expect(seen[1]!.search).toBe('?open=true');
+    expect(seen[2]!.search).toBe(`?story_id=${MEDIA}`);
+    expect(seen[3]!.searchParams.get('open')).toBe('false');
+    expect(seen[3]!.searchParams.get('story_id')).toBe(MEDIA);
     expect(res).toEqual({ captures: [CAPTURE_BODY] });
   });
 

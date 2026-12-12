@@ -16,19 +16,23 @@ export type WorldDerivedText = components['schemas']['WorldDerivedText'];
 
 /**
  * The caller's own captures in a legacy, newest first, at most 20. Pass `open`
- * to get only those that are not `ready`. Other members' captures are never
- * listed. Throws `WorldApiError`: 403 for a non-member or an unknown legacy.
+ * to get only those that are not `ready`. Pass `storyId` to get only the capture
+ * that made that story. Other members' captures are never listed. Throws
+ * `WorldApiError`: 403 for a non-member or an unknown legacy.
  */
 export async function listCaptures(
   client: WorldClient,
   legacyId: string,
-  options: { open?: boolean; signal?: AbortSignal } = {},
+  options: { open?: boolean; storyId?: string; signal?: AbortSignal } = {},
 ): Promise<WorldCaptureList> {
+  const query: { open?: boolean; story_id?: string } = {};
+  if (options.open !== undefined) query.open = options.open;
+  if (options.storyId !== undefined) query.story_id = options.storyId;
   const res = unwrap(
     await client.GET('/api/world/v1/legacies/{legacy_id}/captures', {
       params: {
         path: { legacy_id: legacyId },
-        ...(options.open !== undefined ? { query: { open: options.open } } : {}),
+        ...(Object.keys(query).length > 0 ? { query } : {}),
       },
       ...(options.signal ? { signal: options.signal } : {}),
     }),
