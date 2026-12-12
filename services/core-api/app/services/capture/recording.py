@@ -271,6 +271,7 @@ async def transcribe(ctx: JobContext, payload: PageReadPayload) -> None:
                         "capture_id": str(capture.id),
                         "provider": provider,
                         "reason": reason,
+                        "error": getattr(exc, "detail", None) or type(exc).__name__,
                         "attempt": ctx.attempt,
                     },
                 )

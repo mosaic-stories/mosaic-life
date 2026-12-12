@@ -42,8 +42,11 @@ class PollAgain:
 
 
 class TranscriptionFailure(Exception):
-    def __init__(self, *, retryable: bool = False):
+    def __init__(self, *, retryable: bool = False, detail: str | None = None):
+        super().__init__(detail)
         self.retryable = retryable
+        # The underlying error (an AWS error code or exception type), for logs.
+        self.detail = detail
 
 
 class TranscriptionProvider(Protocol):

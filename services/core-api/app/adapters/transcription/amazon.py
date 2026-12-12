@@ -1,6 +1,7 @@
 """Synchronous and batch Amazon Transcribe, normalized to timed lines."""
 
 import asyncio
+from contextlib import closing
 from typing import Any
 
 import boto3  # type: ignore[import-untyped]
@@ -117,20 +118,25 @@ class Amazon:
                         "ConflictException",
                     }
                     or exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
-                    >= 500
+                    >= 500,
+                    detail=error,
                 ) from None
-            except (BotoCoreError, httpx.HTTPError, TimeoutError):  # fmt: skip
-                raise TranscriptionFailure(retryable=True) from None
-            except (KeyError, ValueError, TypeError):  # fmt: skip
-                raise TranscriptionFailure from None
+            except (BotoCoreError, httpx.HTTPError, TimeoutError) as exc:  # fmt: skip
+                raise TranscriptionFailure(
+                    retryable=True, detail=type(exc).__name__
+                ) from None
+            except (KeyError, ValueError, TypeError) as exc:  # fmt: skip
+                raise TranscriptionFailure(detail=type(exc).__name__) from None
 
     def _request(self, source: Source, mode: str) -> Transcript | PollAgain:
         uri = f"s3://{self.settings.s3_media_bucket}/{source.location}"
         media = {"MediaFileUri": uri}
-        with boto3.Session().client(
-            "transcribe",
-            region_name=self.settings.aws_region,
-            config=Config(read_timeout=900, retries={"total_max_attempts": 1}),
+        with closing(
+            boto3.Session().client(
+                "transcribe",
+                region_name=self.settings.aws_region,
+                config=Config(read_timeout=900, retries={"total_max_attempts": 1}),
+            )
         ) as client:
             if mode == "sync":
                 options = {

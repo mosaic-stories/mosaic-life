@@ -97,7 +97,17 @@ async def test_amazon(monkeypatch: pytest.MonkeyPatch) -> None:
 
     session = MagicMock()
     monkeypatch.setattr(boto3, "Session", session)
-    client = session.return_value.client.return_value.__enter__.return_value
+    # A real boto3 client is not a context manager; a spec'd mock rejects `with`.
+    client = MagicMock(
+        spec=[
+            "transcribe_audio",
+            "get_transcription_job",
+            "start_transcription_job",
+            "delete_transcription_job",
+            "close",
+        ]
+    )
+    session.return_value.client.return_value = client
     provider = get_provider(
         Settings(
             storage_backend="s3",
@@ -138,6 +148,7 @@ async def test_amazon(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(TranscriptionFailure) as error:
         await provider.transcribe(short)
     assert error.value.retryable
+    assert error.value.detail == "ThrottlingException"
     long = Source(uuid4(), "audio", 5400000)
     client.get_transcription_job.return_value = {
         "TranscriptionJob": {"TranscriptionJobStatus": "IN_PROGRESS"}
