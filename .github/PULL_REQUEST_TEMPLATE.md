@@ -28,6 +28,8 @@ evidence. State what you exercised and what you observed. -->
 
 - [ ] `just validate-backend` / `just validate-frontend` (as applicable)
 - [ ] Tests added or updated for new behavior
+- [ ] Linked each changed scenario to a test and recorded the revision, command and result
+- [ ] Every manual check names its replacement test or explains why it cannot be automated
 - [ ] Drove the affected flow in the running compose stack — observed:
 - [ ] Security: no secrets committed; inputs validated; user content sanitized (or n/a)
 - [ ] Observability: OTel spans / structured logs for significant new operations (or n/a)

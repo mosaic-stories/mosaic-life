@@ -1,0 +1,87 @@
+{
+  "A contributor can capture written pages": {
+    "Three pages of a letter": [
+      "pytest:tests/test_world_captures_routes.py::TestCreateReadAndList::test_advocate_creates_polls_and_lists",
+      "playwright:desktop::capture-letter.spec.ts::capture a three-page letter",
+      "playwright:phone::capture-letter.spec.ts::capture a three-page letter"
+    ],
+    "Private upload has an origin and no gallery entry": "Historical gap: origin refusal and acceptance are tested on different uploads.",
+    "Admirer tries to capture": [
+      "pytest:tests/test_world_captures_routes.py::TestAccess::test_admirer_is_403_and_nothing_is_written"
+    ],
+    "Someone else's media": [
+      "pytest:tests/test_world_captures_routes.py::TestRefusedCreates::test_someone_elses_media_is_refused_like_missing_media"
+    ],
+    "Too many pages": [
+      "pytest:tests/test_world_captures_routes.py::TestRefusedCreates::test_eleven_pages_are_refused"
+    ]
+  },
+  "A capture is private to its member": {
+    "Another member asks": [
+      "pytest:tests/test_world_captures_routes.py::TestAccess::test_another_members_capture_is_404_like_a_missing_one"
+    ],
+    "Another member's snapshot": [
+      "pytest:tests/test_capture_journeys.py::test_private_capture_publication"
+    ]
+  },
+  "A read capture becomes an author-only draft": {
+    "Reading finishes": [
+      "pytest:tests/services/test_capture_draft.py::TestMakeDraft::test_reading_becomes_a_private_draft_with_sources_in_order",
+      "pytest:tests/services/test_capture_draft.py::TestMakeDraft::test_a_second_call_returns_the_same_draft"
+    ],
+    "Another member looks for the draft": [
+      "pytest:tests/test_capture_journeys.py::test_private_capture_publication",
+      "playwright:desktop::capture-letter.spec.ts::capture a three-page letter",
+      "playwright:phone::capture-letter.spec.ts::capture a three-page letter"
+    ],
+    "Captured draft loses its attachment": [
+      "pytest:tests/test_capture_provenance.py::TestAfterDetachment::test_public_write_is_refused_after_the_sources_are_detached"
+    ],
+    "Page text looks like formatting": "Historical gap: escaping is tested, but the rendered draft is not checked for live links or images."
+  },
+  "Nothing is lost when reading is unavailable or fails": {
+    "Write it myself while waiting": [
+      "pytest:tests/test_world_captures_routes.py::TestDraftCapture::test_drafts_from_waiting_and_failed[waiting-waiting]"
+    ],
+    "Reading failed": [
+      "vitest:src/features/capture/components/CaptureProgressPage.test.tsx::CaptureProgressPage says it could not read a failed capture and offers both ways out"
+    ]
+  },
+  "Members can see their unfinished captures": {
+    "Member leaves and returns": [
+      "vitest:src/features/capture/components/OpenCapturesLine.test.tsx::OpenCapturesLine says a page is being read and links to its progress"
+    ],
+    "Draft ready": [
+      "vitest:src/features/capture/components/CaptureProgressPage.test.tsx::CaptureProgressPage replaces the route with the draft edit page when ready",
+      "playwright:desktop::capture-letter.spec.ts::capture a three-page letter"
+    ]
+  },
+  "A failed capture can be tried again": {
+    "Trying again after a failure": "Historical gap: retry and interruption tests do not cover a failed read after one page followed by a complete retry.",
+    "Trying again while reading": [
+      "pytest:tests/test_world_captures_routes.py::TestRetryCapture::test_from_any_other_state_is_409_and_counts_nothing[working-running]"
+    ]
+  },
+  "A capture can answer a question": {
+    "Answering a question with a capture": [
+      "pytest:tests/services/test_capture_draft.py::TestMakeDraft::test_question_quote_and_answered_response",
+      "pytest:tests/services/test_question_responses.py::TestHiddenKeys::test_answered_is_hidden_for_good"
+    ]
+  },
+  "A capture can name its teller": {
+    "A letter written by the subject": [
+      "pytest:tests/test_world_captures_routes.py::TestTellerChoice::test_a_subject_without_an_account_with_confirmation_tells_the_draft"
+    ]
+  },
+  "Capture is part of the World API": {
+    "A client that is not a browser": "Historical gap: current upload tests put bytes outside the World API."
+  },
+  "Captures follow the member's data": {
+    "Draft deleted": [
+      "pytest:tests/test_capture_journeys.py::test_capture_export_and_draft_deletion"
+    ],
+    "Export": [
+      "pytest:tests/test_capture_journeys.py::test_capture_export_and_draft_deletion"
+    ]
+  }
+}

@@ -34,6 +34,8 @@ Creates an OpenSpec change (managed by the CLI under `openspec/`) containing:
 - **tasks.md** — implementation steps, each sized so the resulting PR stays **< 400 LOC**, each ending with its validation step (see gates).
 - **spec deltas** — ADDED/MODIFIED/REMOVED requirements against the living specs in `openspec/specs/`.
 
+Name the runnable test for each added or changed scenario in `tasks.md`. Test at the lowest useful layer and include one browser journey for each new user path. A manual verification task must name the test that replaces it or explain why automation cannot cover it, such as an owner's decision to approve spending. Resolve omissions during proposal review.
+
 Run `openspec validate` before requesting review.
 
 ### 2. Approve (human gate)
@@ -83,6 +85,14 @@ Each task group header names its dependencies (`Depends on:`) and, where useful,
 | Migrations | `uv run alembic upgrade head` on a fresh DB + downgrade check | schema changes |
 
 A task is not done because it compiles; it is done when the gate evidence exists. Record verification evidence (what was exercised, what was observed) in the tasks.md checklist or PR description.
+
+#### Scenario evidence
+
+Review each scenario's assertions against the proposed delta before archive. Record the revision, exact command, outcomes and any remaining gaps before merge. Recheck mappings after an edit, rename or removal, even when a scenario's title stays the same.
+
+The first inventory covers [story-capture](../../tests/scenarios/story-capture.json). Its keys are the exact requirement and scenario titles. For example, under `Captures follow the member's data`, `Draft deleted` links to `pytest:tests/test_capture_journeys.py::test_capture_export_and_draft_deletion`. Use the full pytest node ID including parameters, Vitest file and full name, or Playwright project, file and title path. Include the linked tests in the runner. A component link proves only the behavior its assertions exercise.
+
+Run `scripts/check-capture` from the repository root. It uses disposable Compose resources and records the draft timing for each viewport. CI fails on failed, skipped or unresolved links and missing or stale mappings. Historical gaps with recorded reasons remain visible until replaced with test IDs. Extend the report one capability at a time as changes touch them.
 
 ### 5. PR
 
