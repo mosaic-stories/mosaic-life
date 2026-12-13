@@ -23,7 +23,7 @@ from .catalog import RULE_NAMES, QuestionCatalog, get_catalog, render_text
 from .ids import HOUSE_LENS, gap_key, starter_key
 from .rules import GapCandidate
 
-ANSWER_WITH: Final[tuple[str, ...]] = ("story", "conversation")
+ANSWER_WITH: Final[tuple[str, ...]] = ("story", "conversation", "recording")
 
 QuestionKind = Literal["gap", "starter"]
 

@@ -63,6 +63,7 @@ export default defineConfig({
         "default-src 'self'",
         "script-src 'self' 'unsafe-inline' 'unsafe-eval'", // Vite HMR needs unsafe-eval in dev
         "style-src 'self' 'unsafe-inline'", // Allow inline styles for dev
+        "media-src 'self' blob: https:",
         "img-src 'self' data: blob: https:",
         "font-src 'self' data: https:",
         "connect-src 'self' ws: wss: https://s3.m5.build-it.xyz https://mosaicapi.m5.build-it.xyz", // WebSocket for HMR + S3 presigned URLs + backend API

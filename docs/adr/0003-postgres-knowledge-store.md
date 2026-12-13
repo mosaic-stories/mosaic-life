@@ -83,3 +83,5 @@ Each is its own OpenSpec change, in this order:
 3. Question engine, house lens first.
 4. Memory House with static sprites, built only on the API.
 5. A second world definition to find what the contract is missing.
+
+2026-12-06 note: [ADR 0004](0004-capture-before-memory-house.md) reorders items 4 and 5. Capture, then connect and curate, then spend and keys now come before the Memory House and the second world definition. It also records where the jobs worker runs, which gives decision 9's jobs table its first concrete form.

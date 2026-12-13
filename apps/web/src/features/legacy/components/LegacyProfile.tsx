@@ -12,11 +12,13 @@ import { useMemberProfile } from '@/features/members/hooks/useMemberProfile';
 import { SEOHead, getLegacySchema } from '@/components/seo';
 import type { LegacySchemaInput } from '@/components/seo';
 import { useAuth } from '@/contexts/AuthContext';
+import { RecoveryOffer } from '@/features/recording/RecoveryOffer';
 import ProfileHeader from './ProfileHeader';
 import InvitePromptCard from './InvitePromptCard';
 import SectionNav from './SectionNav';
 import type { SectionId } from './SectionNav';
 import StoriesSection from './StoriesSection';
+import OpenCapturesLine from '@/features/capture/components/OpenCapturesLine';
 import MediaSection from './MediaSection';
 import AISection from './AISection';
 import KnowledgeSection from '@/features/knowledge/components/KnowledgeSection';
@@ -85,6 +87,8 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
   const canInviteMembers = isMember && currentUserRole !== 'admirer';
   // Questions are for those who can write stories: advocate and above.
   const canAnswerQuestions = isMember && currentUserRole !== 'admirer';
+  // Capture, like questions, is for those who can write stories.
+  const canCapture = canAnswerQuestions;
   const canRequestAccess = !!authUser && !isMember && legacy?.visibility === 'public';
   const _memberProfileQuery = useMemberProfile(legacyId, { enabled: isMember });
 
@@ -190,6 +194,7 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
         legacyId={legacyId}
         isAuthenticated={!!authUser}
         canAddStory={isMember}
+        canCapture={canCapture}
         canRequestAccess={canRequestAccess}
         canManageLegacy={canManageLegacy}
         onAddStory={handleAddStory}
@@ -203,6 +208,7 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
         <InvitePromptCard legacy={legacy} currentUserRole={currentUserRole} />
       )}
 
+      {canCapture && authUser && <RecoveryOffer userId={authUser.id} legacyId={legacyId} />}
       <SectionNav
         activeSection={activeSection}
         onSectionChange={setActiveSection}
@@ -219,6 +225,9 @@ export default function LegacyProfile({ legacyId }: LegacyProfileProps) {
       <div className={`max-w-7xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 gap-9 ${activeSection !== 'media' ? 'lg:grid-cols-[1fr_320px]' : ''}`}>
         {/* Main content */}
         <main>
+          {activeSection === 'stories' && canCapture && (
+            <OpenCapturesLine legacyId={legacyId} />
+          )}
           {activeSection === 'stories' && (
             <StoriesSection
               stories={stories}

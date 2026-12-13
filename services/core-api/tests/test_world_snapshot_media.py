@@ -226,6 +226,7 @@ class TestSnapshotMedia:
             "content_type": "image/jpeg",
             "filename": "photo.jpg",
             "size_bytes": 1024,
+            "duration_ms": None,
             "caption": None,
             "date_taken": None,
             "location": None,

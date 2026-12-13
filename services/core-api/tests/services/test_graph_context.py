@@ -1286,6 +1286,10 @@ async def _assemble(
             "app.services.graph_context.retrieve_context",
             new=AsyncMock(return_value=[]),
         ),
+        # These tests share one in-memory SQLite connection. The 300 ms
+        # production timeout would cancel a slow query on a loaded CI runner and
+        # close that connection, failing fixture teardown.
+        patch("app.services.graph_context.GRAPH_TRAVERSAL_TIMEOUT_S", 30.0),
     ):
         return await service.assemble_context(
             query="Tell me about Aunt Rose",

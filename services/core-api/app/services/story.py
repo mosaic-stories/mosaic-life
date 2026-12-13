@@ -4,6 +4,7 @@ import logging
 import re
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TypedDict, cast
 from urllib.parse import urlparse
@@ -17,6 +18,7 @@ from sqlalchemy.orm import selectinload
 
 from ..config import get_settings
 from ..models.associations import StoryLegacy
+from ..models.capture import Capture
 from ..models.legacy import Legacy, LegacyMember
 from ..models.question_response import QuestionResponse
 from ..models.story import Story
@@ -376,25 +378,30 @@ async def _ensure_contributor_access(
         )
 
 
-async def create_story(
+@dataclass(frozen=True)
+class AddedStory:
+    """A story added to the session by ``add_story``, not yet committed."""
+
+    story: Story
+    legacy_ids: list[UUID]
+    title_derived: bool
+    source_response: StoryResponseModel | None
+
+
+async def add_story(
     db: AsyncSession,
     user_id: UUID,
     data: StoryCreate,
-) -> StoryResponse:
-    """Create a new story.
+) -> AddedStory:
+    """Add a new story, its legacies, teller and first version, and note it.
 
-    User must be a member of at least one of the specified legacies.
-
-    Args:
-        db: Database session
-        user_id: User creating the story
-        data: Story creation data
-
-    Returns:
-        Created story
+    Runs every check and write of story creation (contributor access, the
+    capture placement rule, a response conversion, the teller and the
+    ``story.created`` notes) and flushes, but does NOT commit: the caller owns
+    the transaction, so a capture can create its draft inside its own.
 
     Raises:
-        HTTPException: 403 if not a member of any legacy
+        HTTPException: 403 unless the user contributes to every target legacy
     """
     # Extract legacy IDs from the legacies list
     legacy_ids = [leg.legacy_id for leg in data.legacies]
@@ -487,6 +494,40 @@ async def create_story(
 
     for legacy_id in sorted(set(legacy_ids), key=str):
         note_change(db, legacy_id, "story.created", "story", story.id)
+
+    return AddedStory(
+        story=story,
+        legacy_ids=legacy_ids,
+        title_derived=title_derived,
+        source_response=source_response,
+    )
+
+
+async def create_story(
+    db: AsyncSession,
+    user_id: UUID,
+    data: StoryCreate,
+) -> StoryResponse:
+    """Create a new story and commit it.
+
+    User must be a member of at least one of the specified legacies.
+
+    Args:
+        db: Database session
+        user_id: User creating the story
+        data: Story creation data
+
+    Returns:
+        Created story
+
+    Raises:
+        HTTPException: 403 if not a member of any legacy
+    """
+    added = await add_story(db, user_id, data)
+    story = added.story
+    legacy_ids = added.legacy_ids
+    title_derived = added.title_derived
+    source_response = added.source_response
 
     await db.commit()
     await db.refresh(story)
@@ -1674,6 +1715,11 @@ async def delete_story(
         update(QuestionResponse)
         .where(QuestionResponse.story_id == story_id)
         .values(story_id=None)
+    )
+    # A capture whose draft this was stays, with its pages, and no draft
+    # (page-to-story D7; explicit for the same reason).
+    await db.execute(
+        update(Capture).where(Capture.story_id == story_id).values(story_id=None)
     )
 
     # Delete story (associations will cascade), then its teller's record when

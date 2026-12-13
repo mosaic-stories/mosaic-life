@@ -15,6 +15,7 @@ export const worldPaths = {
   confirm: '/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/confirm',
   dispute: '/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/dispute',
   withdraw: '/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/withdraw',
+  recordingConsent: '/api/world/v1/legacies/{legacy_id}/recording-consent',
   mediaUploads: '/api/world/v1/legacies/{legacy_id}/media/uploads',
   mediaConfirm: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/confirm',
   mediaContent: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/content',
@@ -23,6 +24,11 @@ export const worldPaths = {
     '/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments/{media_id}',
   storyAudience: '/api/world/v1/legacies/{legacy_id}/stories/{story_id}/audience',
   people: '/api/world/v1/legacies/{legacy_id}/people',
+  captures: '/api/world/v1/legacies/{legacy_id}/captures',
+  capture: '/api/world/v1/legacies/{legacy_id}/captures/{capture_id}',
+  captureDraft: '/api/world/v1/legacies/{legacy_id}/captures/{capture_id}/draft',
+  captureRetry: '/api/world/v1/legacies/{legacy_id}/captures/{capture_id}/retry',
+  derivedTexts: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/derived-texts',
   myState: '/api/world/v1/legacies/{legacy_id}/apps/{app_id}/state/me/{key}',
 } as const satisfies Record<string, keyof paths>;
 

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from opentelemetry import trace
+
+from .ai_usage import usage_scope
 
 if TYPE_CHECKING:
     from ..adapters.ai import LLMProvider
@@ -99,6 +103,9 @@ class IntentAnalyzer:
         query: str,
         legacy_subject_name: str,
         conversation_history: list[dict[str, str]] | None = None,
+        *,
+        user_id: UUID | None = None,
+        legacy_id: UUID | None = None,
     ) -> QueryIntent:
         """Classify the intent of *query* within a conversation about a legacy.
 
@@ -111,6 +118,10 @@ class IntentAnalyzer:
         conversation_history:
             Optional recent messages for disambiguation context.  At most the
             last 3 turns are included in the prompt.
+        user_id, legacy_id:
+            The member the call is for and the legacy it is about.  When
+            ``user_id`` is given the model call is recorded in the AI usage
+            ledger as ``intent.analyze``; without a member nothing is recorded.
 
         Returns
         -------
@@ -140,13 +151,20 @@ class IntentAnalyzer:
 
             try:
                 chunks: list[str] = []
-                async for chunk in self._llm_provider.stream_generate(
-                    messages=[{"role": "user", "content": query}],
-                    system_prompt=system_prompt,
-                    model_id=self._model_id,
-                    max_tokens=2048,
+                async with (
+                    usage_scope(
+                        user_id, legacy_id, "intent.analyze", model=self._model_id
+                    )
+                    if user_id is not None
+                    else nullcontext()
                 ):
-                    chunks.append(chunk)
+                    async for chunk in self._llm_provider.stream_generate(
+                        messages=[{"role": "user", "content": query}],
+                        system_prompt=system_prompt,
+                        model_id=self._model_id,
+                        max_tokens=2048,
+                    ):
+                        chunks.append(chunk)
 
                 raw_text = "".join(chunks).strip()
 

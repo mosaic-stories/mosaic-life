@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.memory import ConversationChunk, LegacyFact
 from ..schemas.memory import SummarizeExtractResponse
+from .ai_usage import OPERATION_EMBEDDING, usage_scope
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.memory")
@@ -329,7 +330,8 @@ async def maybe_summarize(
 
         # Embed the summary
         try:
-            embedding = await _embed_text(parsed.summary)
+            async with usage_scope(user_id, legacy_id, OPERATION_EMBEDDING):
+                embedding = await _embed_text(parsed.summary)
         except Exception:
             logger.exception(
                 "memory.summarize.embedding_failed",

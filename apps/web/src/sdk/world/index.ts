@@ -61,6 +61,12 @@ export {
 } from './subscription';
 export {
   attachMedia,
+  abortUpload,
+  completeUpload,
+  getRecordingConsent,
+  getUploadProgress,
+  signUploadParts,
+  startMediaUpload,
   confirmMediaUpload,
   createMediaUpload,
   detachMedia,
@@ -76,6 +82,18 @@ export {
   type WorldMediaUpload,
   type WorldMediaUploadRequest,
 } from './attachments';
+export {
+  createCapture,
+  draftCapture,
+  getCapture,
+  listCaptures,
+  listDerivedTexts,
+  retryCapture,
+  type WorldCapture,
+  type WorldCaptureCreate,
+  type WorldCaptureList,
+  type WorldDerivedText,
+} from './captures';
 export {
   getStoryAudience,
   type StoryAudienceOptions,

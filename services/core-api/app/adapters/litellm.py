@@ -10,7 +10,13 @@ from typing import Any
 import httpx
 from opentelemetry import trace
 
-from .ai import AIProviderError
+from .ai import (
+    AIProviderError,
+    GenerateMessage,
+    GenerateResult,
+    parse_openai_chat_result,
+    to_openai_chat_messages,
+)
 from .telemetry import (
     AI_ERROR_TYPE,
     AI_LATENCY_MS,
@@ -19,6 +25,7 @@ from .telemetry import (
     AI_PROVIDER,
     AI_RETRYABLE,
 )
+from ..services.ai_usage import report_usage
 from ..observability.metrics import (
     AI_EMBEDDING_DURATION,
     AI_REQUEST_DURATION,
@@ -43,6 +50,8 @@ def _http_status_to_error(status_code: int) -> tuple[str, bool]:
 
 class LiteLLMAdapter:
     """Adapter for LiteLLM proxy using OpenAI-compatible API."""
+
+    supports_images = True
 
     def __init__(
         self,
@@ -105,6 +114,7 @@ class LiteLLMAdapter:
                 "model": model_id,
                 "messages": openai_messages,
                 "stream": True,
+                "stream_options": {"include_usage": True},
                 "max_tokens": max_tokens,
             }
 
@@ -146,6 +156,7 @@ class LiteLLMAdapter:
                             )
 
                         total_tokens = 0
+                        reported: dict[str, Any] | None = None
                         async for line in response.aiter_lines():
                             if not line or not line.startswith("data: "):
                                 continue
@@ -161,9 +172,10 @@ class LiteLLMAdapter:
 
                             # Extract usage from streaming chunks if present
                             usage = event.get("usage")
-                            if usage:
-                                total_tokens = usage.get(
-                                    "completion_tokens", total_tokens
+                            if isinstance(usage, dict) and usage:
+                                reported = usage
+                                total_tokens = (
+                                    usage.get("completion_tokens") or total_tokens
                                 )
 
                             choices = event.get("choices", [])
@@ -175,6 +187,13 @@ class LiteLLMAdapter:
                             if isinstance(content, str) and content:
                                 yield content
 
+                        if reported is not None:
+                            report_usage(
+                                "litellm",
+                                model_id,
+                                reported.get("prompt_tokens"),
+                                reported.get("completion_tokens"),
+                            )
                         if total_tokens:
                             span.set_attribute("output_tokens", total_tokens)
                             AI_TOKENS.labels(
@@ -221,6 +240,94 @@ class LiteLLMAdapter:
                     persona_id="",
                 ).observe(elapsed)
 
+    async def generate(
+        self,
+        messages: list[GenerateMessage],
+        system_prompt: str,
+        model_id: str,
+        max_tokens: int = 1024,
+    ) -> GenerateResult:
+        """Generate a complete response (non-streaming), with optional images."""
+        started = time.perf_counter()
+
+        with tracer.start_as_current_span("ai.generate") as span:
+            span.set_attribute(AI_PROVIDER, "litellm")
+            span.set_attribute(AI_OPERATION, "generate")
+            span.set_attribute(AI_MODEL, model_id)
+            span.set_attribute("message_count", len(messages))
+
+            payload: dict[str, Any] = {
+                "model": model_id,
+                "messages": to_openai_chat_messages(system_prompt, messages),
+                "max_tokens": max_tokens,
+            }
+
+            try:
+                async with self._client() as client:
+                    response = await client.post("/v1/chat/completions", json=payload)
+                    if response.status_code >= 400:
+                        message = await self._read_error_message(response)
+                        code, retryable = _http_status_to_error(response.status_code)
+                        raise AIProviderError(
+                            message=message,
+                            retryable=retryable,
+                            code=code,
+                            provider="litellm",
+                            operation="generate",
+                        )
+                    result = parse_openai_chat_result(
+                        response.json(), provider="litellm", model=model_id
+                    )
+
+                for direction, count in (
+                    ("input", result.usage.input_tokens),
+                    ("output", result.usage.output_tokens),
+                ):
+                    if count:
+                        span.set_attribute(f"{direction}_tokens", count)
+                        AI_TOKENS.labels(
+                            provider="litellm", model=model_id, direction=direction
+                        ).inc(count)
+                return result
+
+            except AIProviderError as e:
+                span.set_attribute(AI_RETRYABLE, e.retryable)
+                span.set_attribute(AI_ERROR_TYPE, e.code)
+                raise
+            except httpx.HTTPError as e:
+                span.set_attribute("error", True)
+                span.record_exception(e)
+                span.set_attribute(AI_RETRYABLE, True)
+                span.set_attribute(AI_ERROR_TYPE, "provider_unavailable")
+                raise AIProviderError(
+                    message="LiteLLM request failed",
+                    retryable=True,
+                    code="provider_unavailable",
+                    provider="litellm",
+                    operation="generate",
+                ) from e
+            except Exception as e:
+                span.set_attribute("error", True)
+                span.record_exception(e)
+                span.set_attribute(AI_RETRYABLE, False)
+                span.set_attribute(AI_ERROR_TYPE, "unknown")
+                raise AIProviderError(
+                    message="An error occurred while generating response.",
+                    retryable=False,
+                    code="unknown",
+                    provider="litellm",
+                    operation="generate",
+                ) from e
+            finally:
+                elapsed = time.perf_counter() - started
+                span.set_attribute(AI_LATENCY_MS, int(elapsed * 1000))
+                AI_REQUEST_DURATION.labels(
+                    provider="litellm",
+                    model=model_id,
+                    operation="generate",
+                    persona_id="",
+                ).observe(elapsed)
+
     async def embed_texts(
         self,
         texts: list[str],
@@ -261,6 +368,13 @@ class LiteLLMAdapter:
                     data = response.json()
                     rows = data.get("data", [])
                     embeddings = [row.get("embedding", []) for row in rows]
+                    usage = data.get("usage")
+                    report_usage(
+                        "litellm",
+                        model_id,
+                        usage.get("prompt_tokens") if isinstance(usage, dict) else None,
+                        None,
+                    )
 
                     logger.info(
                         "litellm.embed_complete",

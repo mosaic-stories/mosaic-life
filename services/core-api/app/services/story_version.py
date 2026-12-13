@@ -686,6 +686,7 @@ async def _finalize_mint(
                 version_id=version_id,
                 source=source,
                 source_version=source_version,
+                legacy_id=primary_legacy_id,
             )
             latency_ms = (time.perf_counter() - started) * 1000
 

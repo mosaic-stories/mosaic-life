@@ -25,11 +25,19 @@ coreApi:
     BEDROCK_GUARDRAIL_VERSION: "1"
     # Lean overrides
     AI_LLM_PROVIDER: bedrock
+    TRANSCRIPTION_PROVIDER: transcribe
+    # Optional secret reference for Whisper deployments only: TRANSCRIPTION_WHISPER_API_KEY
     AI_EMBEDDING_PROVIDER: bedrock
     GRAPH_AUGMENTATION_ENABLED: "true"
     KNOWLEDGE_EXTRACTION_ENABLED: "true"
     # World API event stream stays off until the web app consumes it.
     WORLD_EVENTS_ENABLED: "true"
+    # The in-process jobs worker claims capture work (page.read, audio.transcribe).
+    # It must stay on while PAGE_READING_ENABLED is true, or captures sit pending.
+    JOBS_WORKER_ENABLED: "true"
+    PAGE_READING_ENABLED: "true"
+    PAGE_READING_MODEL_ID: "claude-sonnet-5-5"
+    PAGE_READING_MAX_EDGE_PX: "1568"
     RUN_MIGRATIONS_ON_START: "false"
 
 web:

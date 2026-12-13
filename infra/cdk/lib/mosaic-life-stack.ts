@@ -1,3 +1,4 @@
+import { configureImportedMedia, multipartCleanup } from './constructs/media-lifecycle';
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -324,6 +325,8 @@ export class MosaicLifeStack extends cdk.Stack {
       // Import existing bucket
       this.mediaBucket = s3.Bucket.fromBucketName(this, 'MediaBucket', `mosaic-${environment}-media-${this.account}`);
 
+      configureImportedMedia(this, this.mediaBucket);
+
       // Add CORS rule to existing bucket using Custom Resource
       new cr.AwsCustomResource(this, 'MediaBucketCors', {
         onCreate: {
@@ -386,6 +389,7 @@ export class MosaicLifeStack extends cdk.Stack {
         removalPolicy: environment === 'prod' ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
         autoDeleteObjects: environment !== 'prod',
         lifecycleRules: [
+          multipartCleanup,
           {
             id: 'TransitionToIA',
           enabled: true,

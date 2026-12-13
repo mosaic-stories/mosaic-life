@@ -7,7 +7,7 @@ The World API's whole-legacy read: what a snapshot contains, who sees what, cond
 ## Requirements
 
 ### Requirement: A member can read a legacy's world in one request
-The World API SHALL return, in a single response for one legacy, the entities, claims, story summaries with their attachments, media items and referenced users the caller may see, together with the legacy's name, the caller's role and whether they can review, and a cursor marking the caller's position.
+The World API SHALL return, in a single response for one legacy, the entities, claims, story summaries with their attachments, media items, people and referenced users the caller may see, together with the legacy's name, the caller's role and whether they can review, and a cursor marking the caller's position. Each story summary SHALL name its teller's person identifier, or none.
 
 #### Scenario: Member reads the snapshot
 - **WHEN** a member requests the snapshot of a legacy that has gathered knowledge
@@ -19,7 +19,11 @@ The World API SHALL return, in a single response for one legacy, the entities, c
 
 #### Scenario: Non-member requests the snapshot
 - **WHEN** a signed-in user who is not a member requests a legacy's snapshot
-- **THEN** the request is refused and the response contains no entities, claims, stories, media or users
+- **THEN** the request is refused and the response contains no entities, claims, stories, media, people or users
+
+#### Scenario: Story with a teller
+- **WHEN** a member requests the snapshot of a legacy with a readable story told by Rose Walsh
+- **THEN** that story's summary names Rose Walsh's person identifier as its teller
 
 ### Requirement: Snapshot visibility follows knowledge and story rules
 A claim SHALL appear in the snapshot only when `legacy-knowledge` would return it to the caller. An entity SHALL appear only when a returned claim names it as subject or object. A story summary SHALL appear only when `story-access` lets the caller read that story. Evidence lists SHALL name only stories the caller can read. A media item SHALL appear only when `media-access` lets the caller read it and it is either in this legacy's gallery or attached to a returned story. A story summary's attachments SHALL name only media items in the same response.
@@ -49,7 +53,7 @@ A claim SHALL appear in the snapshot only when `legacy-knowledge` would return i
 - **THEN** the photo is in the media collection, marked as in the gallery
 
 ### Requirement: The snapshot resolves its own references
-Every entity a returned claim names, every story a returned claim lists as evidence, every media item a returned story lists as attached, and every user a returned item refers to (including each media item's owner) SHALL be present in the same response. The legacy's subject SHALL be identified once a returned claim refers to it. A media item SHALL carry a stable content address for the World API, not a signed storage address, so that an unchanged item reads the same in every response.
+Every entity a returned claim names, every story a returned claim lists as evidence, every media item a returned story lists as attached, every person a returned story names as teller, and every user a returned item refers to (including each media item's owner) SHALL be present in the same response. Each person SHALL carry its display name, its kind (`subject`, `member` or `person`) and, for a member, their user identifier. The legacy's subject SHALL be identified once a returned claim refers to it. A person SHALL appear only when a returned story names them. A media item SHALL carry a stable content address for the World API, not a signed storage address, so that an unchanged item reads the same in every response.
 
 #### Scenario: Relationship claim
 - **WHEN** the snapshot contains a claim that a person is family of the legacy's subject
@@ -66,6 +70,14 @@ Every entity a returned claim names, every story a returned claim lists as evide
 #### Scenario: Repeated read
 - **WHEN** a member reads the snapshot twice with nothing changed in between
 - **THEN** both responses carry the same content address for each media item, and a conditional repeat answers 304
+
+#### Scenario: Teller resolved
+- **WHEN** the snapshot contains a story told by a member
+- **THEN** the people collection holds that member's person with kind `member` and their user identifier
+
+#### Scenario: Teller of an unreadable story
+- **WHEN** Rose Walsh is named only on another member's `personal` story
+- **THEN** she is absent from the caller's people collection
 
 ### Requirement: Disputed claims are returned only on request and only to reviewers
 The snapshot SHALL leave out `disputed` claims unless the caller asks for them and is allowed to review. Every returned claim SHALL state its status.
@@ -135,7 +147,7 @@ A change the caller cannot see SHALL NOT alter anything the caller can observe: 
 - **THEN** nothing in the cursors tells them whether or how many changes occurred
 
 ### Requirement: Changes are recorded with the change itself
-A change that affects a legacy's snapshot SHALL become visible to sync in the same step that makes it visible to reads. A write that fails SHALL leave no trace in later sync responses.
+A change that affects a legacy's snapshot SHALL become visible to sync in the same step that makes it visible to reads. A write that fails SHALL leave no trace in later sync responses. Setting, changing or clearing a story's teller, and a change to a named person's display name, SHALL each be such a change.
 
 #### Scenario: Review mark then sync
 - **WHEN** a reviewer confirms a claim and then syncs from the cursor they held
@@ -148,6 +160,10 @@ A change that affects a legacy's snapshot SHALL become visible to sync in the sa
 #### Scenario: Failed write
 - **WHEN** a write to a story fails and is rolled back
 - **THEN** a later sync reports no change for that story
+
+#### Scenario: Teller removed
+- **WHEN** a named member removes their name from a story and another member who can read it syncs
+- **THEN** the response contains that story's summary with no teller
 
 ### Requirement: Media and attachments sync like other items
 Attaching or detaching media, and adding, changing or removing a media item the caller can see, SHALL appear in incremental sync: a changed story summary carries its current attachments, a changed media item its current form, and the list of visible identifiers includes media. A media or attachment change the caller cannot see SHALL NOT alter the caller's snapshot body, entity tag or sync response.

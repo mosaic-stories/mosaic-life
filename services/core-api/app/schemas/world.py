@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
+from .multipart import Consent
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from .knowledge import (
@@ -27,6 +28,7 @@ from .knowledge import (
     MarkValue,
     NodeType,
 )
+from .teller import TellerChoice
 
 if TYPE_CHECKING:
     from ..models.media import Media
@@ -155,6 +157,7 @@ class WorldMedia(BaseModel):
     content_type: str
     filename: str
     size_bytes: int
+    duration_ms: int | None = None
     caption: str | None = None
     date_taken: str | None = None
     location: str | None = None
@@ -177,6 +180,7 @@ def world_media(media: "Media", legacy_id: UUID, *, in_gallery: bool) -> WorldMe
         content_type=media.content_type,
         filename=media.filename,
         size_bytes=media.size_bytes,
+        duration_ms=media.duration_ms,
         caption=media.caption,
         date_taken=media.date_taken,
         location=media.location,
@@ -424,7 +428,7 @@ class WorldQuestion(BaseModel):
     gap: WorldQuestionGap | None = Field(
         default=None, description="Present for a gap question only."
     )
-    answer_with: list[Literal["story", "conversation"]] = Field(
+    answer_with: list[Literal["story", "conversation", "recording"]] = Field(
         description="The ways the question can be answered."
     )
 
@@ -476,9 +480,19 @@ class WorldQuestionConversation(BaseModel):
 class WorldMediaUploadRequest(BaseModel):
     """Body of ``createMediaUpload``.
 
-    Fields a later change adds (consent, parts) are ignored, not rejected, so a
-    client written against a newer contract still works.
+    Image uploads ignore recording-specific fields.
     """
+
+    consent: Consent | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def image_fields(cls, data: object) -> object:
+        if isinstance(data, dict) and str(
+            data.get("content_type", "")
+        ).lower().strip().startswith("image/"):
+            return {**data, "consent": None}
+        return data
 
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(min_length=1, max_length=100)
@@ -577,3 +591,109 @@ class WorldStoryAudience(BaseModel):
         description="Digest of the effective audience. Send it back as "
         "`confirmed_audience` when sharing; a changed audience answers 409."
     )
+
+
+# --- Captures (``page-to-story`` design D7, Contract) ---
+
+CaptureKind = Literal["page", "recording"]
+CaptureStatus = Literal["pending", "working", "waiting", "ready", "failed"]
+CAPTURE_MAX_PAGES = 10
+
+
+class WorldCaptureCreate(BaseModel):
+    """Body of ``createCapture``.
+
+    Fields a later change adds (other kinds' media rules) are ignored, not
+    rejected, so a client written against a newer contract still works.
+    """
+
+    kind: Literal["page"]
+    media_ids: list[UUID] = Field(
+        min_length=1,
+        max_length=CAPTURE_MAX_PAGES,
+        description="One to ten confirmed, private page images the caller uploaded "
+        "to this legacy, in reading order. Each may appear once.",
+    )
+    teller: TellerChoice | None = Field(
+        default=None,
+        description="Who told the story: the same choice a story takes. Checked "
+        "here and applied when the draft is made. Omit or send null for the "
+        "author.",
+    )
+    question_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=32,
+        description="One of the caller's open questions in this legacy. The draft "
+        "begins with it as a quote and records it as answered.",
+    )
+
+    @model_validator(mode="after")
+    def _pages_are_unique(self) -> "WorldCaptureCreate":
+        if len(set(self.media_ids)) != len(self.media_ids):
+            raise ValueError("media_ids must not repeat a page")
+        return self
+
+
+class RecordingTeller(BaseModel):
+    """A new recorded teller takes confirmation from the source."""
+
+    kind: Literal["new"]
+    name: str = Field(min_length=1, max_length=200, pattern=r"\S")
+
+
+class RecordingCaptureCreate(BaseModel):
+    kind: Literal["recording"]
+    media_id: UUID
+    question_id: str | None = Field(None, min_length=1, max_length=32)
+    teller: TellerChoice | RecordingTeller | None = None
+
+
+class TranscriptState(BaseModel):
+    status: Literal["pending", "made", "failed", "unavailable"]
+    reason: str | None = None
+
+
+class WorldCapturePage(BaseModel):
+    media_id: UUID
+    position: int = Field(description="0-based reading order.")
+
+
+class WorldCapture(BaseModel):
+    """A member's capture and where it has got to. It carries no error text."""
+
+    id: UUID
+    kind: CaptureKind
+    status: CaptureStatus = Field(
+        description="`pending` until a worker picks it up, `working`, `waiting` "
+        "while reading is unavailable, `ready` once the draft exists and `failed` "
+        "when the page could not be read."
+    )
+    transcript: TranscriptState | None = None
+    pages: list[WorldCapturePage]
+    story_id: UUID | None = Field(
+        description="The draft this capture made, once `ready`."
+    )
+    question_id: str | None = Field(
+        description="The question this capture answers, if any."
+    )
+    waiting_reason: Literal["no_provider"] | None = Field(
+        description="Why a `waiting` capture waits: `no_provider` means reading "
+        "is not available right now. Null otherwise."
+    )
+    can_write_myself: bool = Field(
+        description="The member may turn the pages into a draft by hand "
+        "(`draftCapture`): the capture is `waiting` or `failed`."
+    )
+    can_retry: bool = Field(
+        description="The member may try reading again (`retryCapture`): the "
+        "capture is `failed`."
+    )
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorldCaptureList(BaseModel):
+    """The caller's captures in one legacy, newest first."""
+
+    captures: list[WorldCapture]

@@ -12,6 +12,8 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.ai import LLMProvider
+from app.models.associations import StoryLegacy
+from app.services.ai_usage import usage_scope
 from app.models.story_context import ContextFact, StoryContext
 
 logger = logging.getLogger(__name__)
@@ -104,7 +106,11 @@ class ContextExtractor:
         try:
             # Call LLM for extraction
             prompt = SEED_EXTRACTION_PROMPT + story_content[:8000]
-            result = await self._call_llm(prompt)
+            result = await self._call_llm(
+                prompt,
+                user_id=user_id,
+                legacy_id=await _primary_legacy_id(db, story_id),
+            )
 
             if result is None:
                 ctx.extracting = False
@@ -192,7 +198,11 @@ class ContextExtractor:
                 user_message=user_message,
                 assistant_message=assistant_message,
             )
-            result = await self._call_llm(prompt)
+            result = await self._call_llm(
+                prompt,
+                user_id=user_id,
+                legacy_id=await _primary_legacy_id(db, story_id),
+            )
 
             if result is None:
                 return ctx
@@ -275,17 +285,26 @@ class ContextExtractor:
         )
         return result.scalar_one_or_none()
 
-    async def _call_llm(self, prompt: str) -> dict[str, Any] | None:
-        """Call LLM and parse JSON response."""
+    async def _call_llm(
+        self, prompt: str, *, user_id: UUID, legacy_id: UUID | None
+    ) -> dict[str, Any] | None:
+        """Call LLM and parse JSON response.
+
+        The call is recorded in the AI usage ledger as ``story.context_extract``
+        for ``user_id``.
+        """
         full_text = ""
         try:
-            async for chunk in self._llm.stream_generate(
-                messages=[{"role": "user", "content": prompt}],
-                system_prompt="You are a precise fact extraction assistant. Return only valid JSON.",
-                model_id=self._model_id,
-                max_tokens=4096,
+            async with usage_scope(
+                user_id, legacy_id, "story.context_extract", model=self._model_id
             ):
-                full_text += chunk
+                async for chunk in self._llm.stream_generate(
+                    messages=[{"role": "user", "content": prompt}],
+                    system_prompt="You are a precise fact extraction assistant. Return only valid JSON.",
+                    model_id=self._model_id,
+                    max_tokens=4096,
+                ):
+                    full_text += chunk
 
             # Strip markdown code fences if present
             text = full_text.strip()
@@ -305,3 +324,15 @@ class ContextExtractor:
                 extra={"error": str(exc), "raw_text": full_text[:500]},
             )
             return None
+
+
+async def _primary_legacy_id(db: AsyncSession, story_id: UUID) -> UUID | None:
+    """The story's primary legacy (else its first), for the AI usage ledger."""
+    result = await db.execute(
+        select(StoryLegacy.legacy_id)
+        .where(StoryLegacy.story_id == story_id)
+        .order_by(StoryLegacy.role != "primary", StoryLegacy.position)
+        .limit(1)
+    )
+    value = result.scalar_one_or_none()
+    return value if isinstance(value, UUID) else None

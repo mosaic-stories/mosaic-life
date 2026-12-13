@@ -791,3 +791,206 @@ class TestObservability:
         assert write[0]["legacy_id"] == legacy
         assert write[0]["story_id"] == str(story.id)
         assert spans["world.attachments.list"][0]["count"] == 1
+
+
+class TestRecordingUpload:
+    async def test_consent(self, client: AsyncClient, db_session: AsyncSession) -> None:
+        scene = await _scene(db_session)
+        options = (
+            await client.get(
+                f"{_base(scene.legacy)}/recording-consent", headers=_h(scene.owner)
+            )
+        ).json()
+        assert options["version"] == 1 and options["knows"] and options["deceased"]
+        args = {"content_type": "audio/webm;codecs=opus", "filename": "test.webm"}
+        for consent in (
+            None,
+            {"version": 0, "basis": "knows"},
+            {"version": 1, "basis": "unknown"},
+        ):
+            response = await _create(
+                client, scene.owner, scene.legacy, **args, consent=consent
+            )
+            assert response.status_code == 422
+        valid = {"version": 1, "basis": "knows"}
+        assert (
+            await _create(
+                client,
+                scene.owner,
+                scene.legacy,
+                **args,
+                consent=valid,
+                size=600 * 1024**2,
+            )
+        ).status_code == 400
+        assert (
+            await _create(
+                client, scene.owner, scene.legacy, **args, consent=valid, gallery=True
+            )
+        ).status_code == 422
+        assert await db_session.scalar(select(func.count()).select_from(Media)) == 0
+        response = await _create(
+            client, scene.owner, scene.legacy, **args, consent=valid
+        )
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["mode"] == "parts" and body["part_count"] == 1
+        item = await db_session.get(Media, UUID(body["media_id"]))
+        assert (
+            item
+            and item.consent
+            and item.consent["confirmed_by"] == str(scene.owner.id)
+        )
+        assert item.content_type == "audio/webm"
+        assert (
+            await _confirm(client, scene.owner, scene.legacy, body["media_id"])
+        ).status_code == 400
+
+    async def test_parts(self, client: AsyncClient, db_session: AsyncSession) -> None:
+        scene = await _scene(db_session)
+        with _seed():
+            outsider = await _user(db_session, "outsider")
+            await db_session.commit()
+        body = (
+            await _create(
+                client,
+                scene.owner,
+                scene.legacy,
+                filename="a.mp3",
+                content_type="audio/mpeg",
+                consent={"version": 1, "basis": "deceased"},
+            )
+        ).json()
+        url = f"{_base(scene.legacy)}/media/{body['media_id']}/upload"
+        for user in (scene.reader, outsider):
+            assert (await client.get(url, headers=_h(user))).status_code == 404
+            assert (
+                await client.post(
+                    url + "/parts", headers=_h(user), json={"part_numbers": [1]}
+                )
+            ).status_code == 404
+            assert (await client.delete(url, headers=_h(user))).status_code == 404
+        h = _h(scene.owner)
+        assert (
+            await client.post(url + "/parts", headers=h, json={"part_numbers": [2]})
+        ).status_code == 422
+        part = (
+            await client.post(url + "/parts", headers=h, json={"part_numbers": [1]})
+        ).json()["parts"][0]
+        assert (
+            await client.put(part["url"], headers=_h(scene.reader), content=b"x" * 12)
+        ).status_code == 404
+        put = await client.put(part["url"], headers=h, content=b"x" * 12)
+        assert put.status_code == 200, put.text
+        assert (await client.get(url, headers=h)).json()["received"] == [
+            {"number": 1, "size": 12, "etag": put.headers["etag"]}
+        ]
+        assert (await client.delete(url, headers=h)).status_code == 204
+        assert (await client.get(url, headers=h)).status_code == 404
+
+    @pytest.mark.parametrize(
+        "case", ["webm", "mp3", "text", "video", "oversize", "long"]
+    )
+    async def test_complete(
+        self,
+        case: str,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import shutil
+        import subprocess
+        from app.config import get_settings
+        from app.adapters.storage import get_storage_adapter
+
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            pytest.skip("requires audio tools")
+        scene = await _scene(db_session)
+        command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=2"]
+        if case == "video":
+            command += [
+                "-f",
+                "lavfi",
+                "-i",
+                "color=size=32x32:duration=2",
+                "-c:v",
+                "libvpx",
+            ]
+        webm = case in ("webm", "video")
+        command += ["-c:a", "libopus", "-f", "webm"] if webm else ["-f", "mp3"]
+        payload = (
+            b"not music"
+            if case == "text"
+            else subprocess.check_output([*command, "pipe:1"])
+        )
+        body = (
+            await _create(
+                client,
+                scene.owner,
+                scene.legacy,
+                size=len(payload),
+                filename="a",
+                content_type="audio/webm" if webm else "audio/mpeg",
+                consent={"version": 1, "basis": "knows"},
+            )
+        ).json()
+        mid = UUID(body["media_id"])
+        media = await db_session.get(Media, mid)
+        assert media
+        path = media.storage_path
+        url = f"{_base(scene.legacy)}/media/{mid}/upload"
+        h = _h(scene.owner)
+        part = (
+            await client.post(url + "/parts", headers=h, json={"part_numbers": [1]})
+        ).json()["parts"][0]
+        put = await client.put(part["url"], headers=h, content=payload)
+        data = {"parts": [{"number": 1, "etag": put.headers["etag"]}]}
+        assert (
+            await client.post(url + "/complete", headers=_h(scene.reader), json=data)
+        ).status_code == 404
+        if case == "long":
+            monkeypatch.setattr(get_settings(), "max_audio_seconds", 1)
+        if case == "oversize":
+            from app.models.media import MediaUpload
+
+            upload = await db_session.get(MediaUpload, mid)
+            assert upload
+            upload.declared_size += 1
+            await db_session.commit()
+        response = await client.post(url + "/complete", headers=h, json=data)
+        if case in ("webm", "mp3"):
+            assert response.status_code == 200, response.text
+            assert response.json()["duration_ms"] == pytest.approx(2000, abs=120)
+        else:
+            assert response.status_code == 400, response.text
+            assert await db_session.get(Media, mid) is None
+            assert not get_storage_adapter().file_exists(path)
+
+
+async def test_sweep_unfinished(client: AsyncClient, db_session: AsyncSession) -> None:
+    from datetime import UTC, datetime, timedelta
+    from app.services.capture.sweep_media import sweep
+    from app.adapters.storage import get_storage_adapter
+
+    scene = await _scene(db_session)
+    image = await _uploaded(client, scene.owner, scene.legacy)
+    audio = (
+        await _create(
+            client,
+            scene.owner,
+            scene.legacy,
+            filename="a.mp3",
+            content_type="audio/mpeg",
+            consent={"version": 1, "basis": "knows"},
+        )
+    ).json()
+    now = datetime.now(UTC)
+    item = await db_session.get(Media, UUID(image["media_id"]))
+    assert item
+    storage = get_storage_adapter()
+    path = item.storage_path
+    await sweep(db_session, now + timedelta(days=1))
+    assert not storage.file_exists(path)
+    assert await db_session.get(Media, UUID(audio["media_id"]))
+    await sweep(db_session, now + timedelta(days=7))
+    assert not await db_session.get(Media, UUID(audio["media_id"]))

@@ -406,7 +406,21 @@ Gallery writes note these changes for each gallery legacy the item is in. Each h
 
 `attachMedia` and `detachMedia` note `story.updated` for the story in each of its legacies, and nothing for the media item. The story's summary carries the new attachments, and the media that left the view drops out of `present`. Noting a media change as well would resend an unchanged gallery photo to members who cannot see the story.
 
-### Events
+### Capturing recordings
+
+A contributor can record in a browser or choose an existing audio file. The following experimental operations use the same legacy prefix and session as page captures.
+
+1. Read `getRecordingConsent` at `GET /recording-consent` before requesting microphone access. Display the current choices and limits. A member must choose `knows` or `deceased`. Store local audio only after confirmation. Upload only when the member keeps it.
+2. Call `createMediaUpload` with the filename, MIME type, exact byte count, `gallery: false` and `consent: {"basis":"knows","version":1}` using the returned version and selected basis. Missing or outdated confirmation returns 422. Recording uploads always return `mode: "parts"`, `media_id`, `part_size`, `part_count` and `expires_at`.
+3. Ask `signUploadParts` for up to 20 one-based numbers in `part_numbers`. PUT each slice to the returned address, keeping the response ETag including its quotes. Same-origin local uploads require the session cookie. Never forward credentials to external storage.
+4. After an interruption, use `getUploadProgress` and compare each received part's number and size with the original file. Send only missing or incomplete parts. Obtain new URLs as needed. Use `abortUpload` to discard the parts and pending item. Operations on somebody else's upload return 404.
+5. Send `completeUpload` the ordered `parts` array of `{number, etag}`. The server checks the assembled size, format, audio and video stream counts and measured duration. A rejected object is removed. The response includes `duration_ms`.
+6. Call `createCapture` with `{"kind":"recording","media_id":"<id>"}`. Optionally supply a teller or an open `question_id`. The recording confirmation covers the recorded teller. The server records the answer when it creates the draft if the question is still open.
+7. Poll `getCapture` until ready. Open `story_id` and use `listDerivedTexts` on the source to read the `transcript`. Each segment has `start_ms`, `end_ms`, text and an optional speaker label. Editing the story preserves the transcript.
+
+When transcription is unavailable or fails, the author still receives a private draft with the recording attached. Display the returned transcript reason. Offer `retryCapture` when `can_retry` is true. A retry fills the same draft only if the author has left its body empty or kept just the question quote.
+
+## Events
 
 The media kinds become events on `GET /events` (see [Events](#events)):
 
@@ -416,6 +430,81 @@ The media kinds become events on `GET /events` (see [Events](#events)):
 | `media.removed` | `{"ref": {"type": "media", "id": ...}}` | Only when the member already held the item before it was removed. Otherwise a `sync`, or nothing |
 
 A story attach or detach sends `story.updated` for a story the member can read, as for any story change. Treat these as "sync now", as for every event.
+
+## Captures and background jobs
+
+A capture turns photographed pages of writing into an author-only draft story. The member uploads each page with the operations in [Upload, confirm and attach](#upload-confirm-and-attach), makes a capture from them, and the server reads the pages and makes the draft. A client polls the capture until it is ready.
+
+!!! warning "Experimental"
+    All six operations below are marked `x-experimental` in the contract and can change until it is declared stable. They are in the `world-captures` tag.
+
+### Operations
+
+All of them are under `/api/world/v1/legacies/{legacy_id}` and need a session cookie and legacy membership. The writes need role `advocate` or above.
+
+| operationId | Method and path (after `/api/world/v1/legacies/{legacy_id}`) | Purpose |
+|---|---|---|
+| `createCapture` | `POST /captures` | Make a capture from one to ten page images; answers 202 with the capture, `pending` |
+| `getCapture` | `GET /captures/{capture_id}` | Read one of the caller's captures |
+| `listCaptures` | `GET /captures` | The caller's captures, newest first, at most 20. `?open=true` leaves out those that are `ready` |
+| `draftCapture` | `POST /captures/{capture_id}/draft` | Write it myself: make the draft from the pages with an empty body |
+| `retryCapture` | `POST /captures/{capture_id}/retry` | Read a failed capture again |
+| `listDerivedTexts` | `GET /media/{media_id}/derived-texts` | The machine-made texts of one media item |
+
+`listCaptures` returns `{"captures": [...]}`. The other operations return a `WorldCapture`. A capture has these fields: `id`, `kind` (always `page`), `status`, `waiting_reason`, `pages` (each `{media_id, position}`, in reading order), `story_id`, `question_id`, `can_write_myself`, `can_retry`, `created_at` and `updated_at`. It carries no error text.
+
+`createCapture` takes a `WorldCaptureCreate`:
+
+```json
+{"kind": "page", "media_ids": ["3f2c9a1e-6b1d-4c1e-9f7a-2d5e8b0c4a11", "8b41d0c2-..."]}
+```
+
+### States
+
+`status` moves as the reading job does. `waiting_reason` is set only while `waiting`.
+
+| `status` | What it means for a client |
+|---|---|
+| `pending` | Queued. No worker has picked it up yet. Keep polling |
+| `working` | A worker is reading the pages. Keep polling |
+| `waiting` | Reading is not available right now (`waiting_reason` is `no_provider`). The pages are kept, and the capture resumes on its own when reading is back. Show that it is waiting, and offer "write it myself" when `can_write_myself` is true |
+| `ready` | The draft exists. Read `story_id`. Stop polling |
+| `failed` | Reading gave up. Nothing moves until the member acts. Offer retry when `can_retry` is true, and "write it myself" when `can_write_myself` is true |
+
+### Polling
+
+- Poll `getCapture` about every 3 seconds until `status` is `ready`, then read `story_id`.
+- Pause while the tab is hidden, and read again when it is visible.
+- Do not poll a `failed` capture. It changes only when the member retries it or writes it by hand.
+- A 403 or 404 is final. Stop.
+
+The web app does this with a 3-second interval that is paused in a background tab (`CAPTURE_POLL_MS` in `apps/web/src/features/capture/hooks/useCaptures.ts`).
+
+### Write it myself and retry
+
+- **`draftCapture`** works only on a `waiting` or `failed` capture (`can_write_myself`). It stops the reading and makes an author-only draft with the pages attached as its source. The body is empty, or holds only the question's quote. The capture becomes `ready` with `story_id`. Any other status answers 409 and changes nothing.
+- **`retryCapture`** works only on a `failed` capture (`can_retry`). It starts a fresh reading with fresh attempts, and the capture becomes `pending`. Text already read is kept, so only the unread pages are read again. Any other status answers 409 and changes nothing. It counts against the capture rate limit.
+
+### Derived text
+
+`listDerivedTexts` returns every text a machine made from one media item, oldest first. A `WorldDerivedText` has `id`, `kind`, `text`, `language` (when known), `segments`, `model`, `requested_by_user_id` and `created_at`. The kinds are `transcription` (a written page), `transcript` (audio) and `description` (a photo). `segments` holds timed audio segments and is null otherwise. An item with no derived text answers an empty list.
+
+- **Who can read it.** Whoever can read the media item under `can_read_media`, which is the same rule as [Who can read media](#who-can-read-media). Anyone else gets 404, as for a media item that does not exist.
+- **Never a knowledge source.** Gathering, AI retrieval and AI conversation never read derived text. It reaches knowledge only through a story a member writes or keeps from it.
+- The response carries `Cache-Control: private, no-store`.
+
+### Page limits and rules
+
+- A capture has one to ten pages, in the order given. Each page may appear once.
+- Each page must be a confirmed JPEG, PNG or WebP image that the caller uploaded to this legacy, still private: not in a gallery and not in anyone's story. Upload pages with `createMediaUpload` and `gallery: false`.
+- `question_id`, when sent, must be one of the caller's open questions. The draft then begins with it as a quote.
+- A page that fails any rule, or a question that is not open, answers 422. Nothing is created.
+- A member may make 20 captures an hour and 60 a day. `createCapture` and `retryCapture` share this limit. Over it, the answer is 429 with `Retry-After` in seconds, and nothing is created. The limit is checked before anything is written.
+
+### Privacy and the change log
+
+- A capture belongs to its member. `getCapture`, `draftCapture` and `retryCapture` answer 404 for another member's capture, as for one that does not exist. `listCaptures` lists only the caller's own.
+- A capture is in no member's view, so none of its operations notes a World change. The draft it makes is an ordinary author-only story.
 
 ## People and tellers
 

@@ -14,6 +14,7 @@ from ..config import get_settings
 from ..models.associations import StoryLegacy
 from ..models.knowledge import KnowledgeAuditLog
 from ..providers.registry import get_provider_registry
+from .ai_usage import OPERATION_EMBEDDING, usage_scope
 from .chunking import chunk_story
 
 from .graph_sync import classify_story_person_edge
@@ -95,7 +96,9 @@ async def index_story_chunks(
 
             # 3. Generate embeddings
             embedding_provider = get_provider_registry().get_embedding_provider()
-            embeddings = await embedding_provider.embed_texts(chunks)
+            actor_id = user_id or author_id
+            async with usage_scope(actor_id, legacy_id, OPERATION_EMBEDDING):
+                embeddings = await embedding_provider.embed_texts(chunks)
 
             # 4. Store chunks with embeddings
             chunks_with_embeddings = list(zip(chunks, embeddings))
@@ -147,6 +150,7 @@ async def index_story_chunks(
                     fallback_legacy_id=legacy_id,
                     story_title=story_title,
                     model_id=settings.entity_extraction_model_id,
+                    user_id=user_id or author_id,
                 )
         except Exception as exc:
             # Extraction is best-effort: never block or fail indexing, and a
@@ -205,8 +209,12 @@ async def _extract_story_knowledge(
     fallback_legacy_id: UUID,
     story_title: str,
     model_id: str,
+    user_id: UUID | None = None,
 ) -> None:
     """Extract entities once, then record them for every legacy of the story.
+
+    ``user_id`` is the member the extraction is recorded against in the AI
+    usage ledger; the backfill has no member and leaves it ``None``.
 
     Extraction errors propagate (``raise_on_error``) so a provider outage is
     never mistaken for "this story names nobody", which would erase the
@@ -218,7 +226,12 @@ async def _extract_story_knowledge(
     extraction_service = EntityExtractionService(
         llm_provider=llm_provider, model_id=model_id
     )
-    entities = await extraction_service.extract_entities(content, raise_on_error=True)
+    entities = await extraction_service.extract_entities(
+        content,
+        raise_on_error=True,
+        user_id=user_id,
+        legacy_id=fallback_legacy_id,
+    )
     knowledge = _to_story_knowledge(
         entities.filter_by_confidence(_MIN_ENTITY_CONFIDENCE),
         story_title=story_title,

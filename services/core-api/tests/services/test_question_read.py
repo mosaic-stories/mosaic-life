@@ -66,7 +66,7 @@ class TestAdvocate:
         )
         assert quilt.gap is not None and quilt.gap.node_id is not None
         assert "Rose's quilt" in quilt.text
-        assert quilt.answer_with == ["story", "conversation"]
+        assert quilt.answer_with == ["story", "conversation", "recording"]
 
     async def test_limit_and_has_more_without_a_count(
         self, db_session: AsyncSession, kg_world: World

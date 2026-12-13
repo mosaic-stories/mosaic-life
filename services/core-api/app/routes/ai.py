@@ -48,6 +48,7 @@ from ..services import ai as ai_service
 from ..services import memory as memory_service
 from ..services.ai_concurrency import AIConcurrencyLimitError, AIConcurrencySlot
 from ..services.ai_rate_limit import AIRateLimitError, enforce_ai_rate_limit
+from ..services.ai_usage import usage_scope
 from ..services.story_access import require_story_read_access
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
@@ -536,15 +537,24 @@ async def seed_conversation(
         async def seed_stream() -> AsyncGenerator[str, None]:
             full_response = ""
             try:
-                async for chunk in llm.stream_generate(
-                    messages=[{"role": "user", "content": seed_instruction}],
-                    system_prompt=system_prompt,
-                    model_id=persona.model_id,
-                    max_tokens=persona.max_tokens,
-                ):
-                    full_response += chunk
-                    event = SSEChunkEvent(content=chunk)
-                    yield f"data: {event.model_dump_json()}\n\n"
+                # The scope opens here, where the stream is consumed: the route
+                # handler returns before Starlette iterates this generator.
+                async with usage_scope(
+                    session.user_id,
+                    primary_legacy_id,
+                    "chat.seed",
+                    model=persona.model_id,
+                ) as usage:
+                    async for chunk in llm.stream_generate(
+                        messages=[{"role": "user", "content": seed_instruction}],
+                        system_prompt=system_prompt,
+                        model_id=persona.model_id,
+                        max_tokens=persona.max_tokens,
+                    ):
+                        full_response += chunk
+                        event = SSEChunkEvent(content=chunk)
+                        yield f"data: {event.model_dump_json()}\n\n"
+                token_count = usage.output_tokens
 
                 # Save as assistant message (seed instruction NOT saved)
                 message = await ai_service.save_message(
@@ -552,11 +562,12 @@ async def seed_conversation(
                     conversation_id=conversation_id,
                     role="assistant",
                     content=full_response,
+                    token_count=token_count,
                 )
 
                 done_event = SSEDoneEvent(
                     message_id=message.id,
-                    token_count=None,
+                    token_count=token_count,
                 )
                 yield f"data: {done_event.model_dump_json()}\n\n"
 
@@ -940,23 +951,34 @@ async def send_message(
                 )
                 span.set_attribute("rag.chunks_retrieved", turn.chunks_count)
 
-                async for chunk in storytelling_agent.stream_response(
-                    turn=turn,
-                    model_id=persona.model_id,
-                    max_tokens=persona.max_tokens,
-                ):
-                    full_response += chunk
-                    next_chunks, stream_buffer, stream_in_marker = (
-                        _consume_visible_chunk(
-                            stream_buffer,
-                            stream_in_marker,
-                            chunk,
+                # The scope opens here, where the stream is consumed: the route
+                # handler returns before Starlette iterates this generator.
+                # Intent analysis and embeddings in prepare_turn have their own
+                # scopes, so only the reply is recorded as chat.message.
+                async with usage_scope(
+                    session.user_id,
+                    primary_legacy_id,
+                    "chat.message",
+                    model=persona.model_id,
+                ) as usage:
+                    async for chunk in storytelling_agent.stream_response(
+                        turn=turn,
+                        model_id=persona.model_id,
+                        max_tokens=persona.max_tokens,
+                    ):
+                        full_response += chunk
+                        next_chunks, stream_buffer, stream_in_marker = (
+                            _consume_visible_chunk(
+                                stream_buffer,
+                                stream_in_marker,
+                                chunk,
+                            )
                         )
-                    )
-                    for visible_chunk in next_chunks:
-                        visible_chunks.append(visible_chunk)
-                        event = SSEChunkEvent(content=visible_chunk)
-                        yield f"data: {event.model_dump_json()}\n\n"
+                        for visible_chunk in next_chunks:
+                            visible_chunks.append(visible_chunk)
+                            event = SSEChunkEvent(content=visible_chunk)
+                            yield f"data: {event.model_dump_json()}\n\n"
+                token_count = usage.output_tokens
 
                 if stream_buffer:
                     trailing_chunk = (

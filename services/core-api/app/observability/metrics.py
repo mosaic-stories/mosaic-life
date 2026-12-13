@@ -23,6 +23,11 @@ AI_TOKENS = Counter(
     ["provider", "model", "direction"],
 )
 
+AI_USAGE_WRITE_FAILURES = Counter(
+    "core_api_ai_usage_write_failures_total",
+    "Usage ledger rows a scope could not write (the work itself went on)",
+)
+
 AI_GUARDRAIL_TRIGGERS = Counter(
     "core_api_ai_guardrail_triggers_total",
     "Guardrail intervention count",

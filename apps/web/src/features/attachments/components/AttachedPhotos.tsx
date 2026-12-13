@@ -11,6 +11,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { WorldAttachmentWithMedia } from '@/sdk/world';
+import { SourcesPanel } from '@/features/capture/components/SourcesPanel';
+import { sourcePages } from '@/features/capture/sourcePages';
 import { useStoryAttachments } from '../hooks/useStoryAttachments';
 
 const FALLBACK_ALT = 'Photo attached to this story';
@@ -25,16 +27,8 @@ function altFor(entry: WorldAttachmentWithMedia): string {
   return caption || FALLBACK_ALT;
 }
 
-export default function AttachedPhotos({ legacyId, storyId }: AttachedPhotosProps) {
-  const { data } = useStoryAttachments(legacyId, storyId);
+function PhotoThumbnails({ photos }: { photos: WorldAttachmentWithMedia[] }) {
   const [openId, setOpenId] = useState<string | null>(null);
-
-  const photos = (data?.attachments ?? [])
-    .filter((entry) => entry.media.content_type.startsWith('image/'))
-    .sort((a, b) => a.position - b.position);
-
-  if (photos.length === 0) return null;
-
   const selected = photos.find((entry) => entry.media.id === openId) ?? null;
   const selectedCaption = selected?.media.caption?.trim() || null;
 
@@ -84,5 +78,29 @@ export default function AttachedPhotos({ legacyId, storyId }: AttachedPhotosProp
         </DialogContent>
       </Dialog>
     </section>
+  );
+}
+
+export default function AttachedPhotos({ legacyId, storyId }: AttachedPhotosProps) {
+  const { data } = useStoryAttachments(legacyId, storyId);
+
+  // Source pages (a story made from a capture) are shown in full, each with a
+  // way to read its transcription. Other photos stay as thumbnails.
+  const sources = sourcePages(data?.attachments);
+  const photos = (data?.attachments ?? [])
+    .filter((entry) => entry.role !== 'source' && entry.media.content_type.startsWith('image/'))
+    .sort((a, b) => a.position - b.position);
+
+  if (photos.length === 0 && sources.length === 0) return null;
+
+  return (
+    <>
+      {sources.length > 0 && (
+        <div className="mt-8">
+          <SourcesPanel legacyId={legacyId} sources={sources} />
+        </div>
+      )}
+      {photos.length > 0 && <PhotoThumbnails photos={photos} />}
+    </>
   );
 }

@@ -75,7 +75,7 @@ Creating a story SHALL require the user to hold role `advocate` or higher in at 
 - **THEN** the story is created with that user as author
 
 ### Requirement: Author-only editing
-Only the story's author SHALL modify any story-owned state. This covers the story's content, title, visibility, and status, and equally its **versions and drafts**, **AI-assisted rewrite output**, and **evolution-session state**. No membership role SHALL grant edit access to another user's story, on any surface, including AI-assisted ones.
+Only the story's author SHALL modify any story-owned state. This covers the story's content, title, visibility, status and teller, and equally its **versions and drafts**, **AI-assisted rewrite output**, and **evolution-session state**. No membership role SHALL grant edit access to another user's story, on any surface, including AI-assisted ones. The one exception SHALL be that a member named as a story's teller may clear their own name from a story they can read, as `story-tellers` describes; that grants no other change.
 
 #### Scenario: Legacy creator cannot edit another's story
 - **WHEN** the `creator` of an associated legacy attempts to update a story authored by someone else
@@ -88,6 +88,14 @@ Only the story's author SHALL modify any story-owned state. This covers the stor
 #### Scenario: Legacy member cannot manage another author's versions
 - **WHEN** a non-pending member of an associated legacy attempts to create, restore, or delete a version of a story authored by someone else
 - **THEN** the API responds 403 and no version is created, restored, or deleted
+
+#### Scenario: Named teller clears their name
+- **WHEN** a member named as teller of a story they can read, and not its author, clears their name
+- **THEN** the story has no teller and every other field of the story is unchanged
+
+#### Scenario: Named teller cannot name someone else
+- **WHEN** a member named as teller, and not the author, tries to set the story's teller to another person
+- **THEN** the API responds 403 and the teller is unchanged
 
 ### Requirement: Write access is never inferred from read access
 An endpoint that mutates story-owned state SHALL authorize the mutation against the write rule above. Read access SHALL NOT be sufficient to authorize any mutation, regardless of the story's visibility scope. An endpoint whose writes are keyed entirely to the calling user's own records (for example, that user's extracted story context) is not a story mutation and remains governed by the read rule.

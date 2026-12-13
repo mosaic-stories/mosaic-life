@@ -16,6 +16,7 @@ from ..models.legacy import LegacyMember
 from ..observability.metrics import AI_RETRIEVAL_DURATION
 from ..providers.registry import get_provider_registry
 from ..schemas.retrieval import ChunkResult, LinkedLegacyFilter, VisibilityFilter
+from .ai_usage import OPERATION_EMBEDDING, usage_scope
 from .story_access import allowed_visibilities
 from .story_access import get_linked_legacy_filters as _get_linked_legacy_filters
 
@@ -245,7 +246,8 @@ async def retrieve_context(
 
         # 2. Embed the query
         embedding_provider = get_provider_registry().get_embedding_provider()
-        [query_embedding] = await embedding_provider.embed_texts([query])
+        async with usage_scope(user_id, legacy_id, OPERATION_EMBEDDING):
+            [query_embedding] = await embedding_provider.embed_texts([query])
 
         span.set_attribute("query_embedded", True)
 

@@ -309,6 +309,46 @@
         "title": "ClaimSource",
         "type": "object"
       },
+      "CompleteParts": {
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartTag"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "title": "CompleteParts",
+        "type": "object"
+      },
+      "Consent": {
+        "properties": {
+          "basis": {
+            "enum": [
+              "knows",
+              "deceased"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "basis"
+        ],
+        "title": "Consent",
+        "type": "object"
+      },
       "EvidenceStory": {
         "description": "A story the caller can read that supports a claim.",
         "properties": {
@@ -371,6 +411,96 @@
           "name"
         ],
         "title": "MemberRef",
+        "type": "object"
+      },
+      "MemberTellerChoice": {
+        "additionalProperties": false,
+        "description": "A non-pending member of one of the story's legacies.",
+        "properties": {
+          "kind": {
+            "const": "member",
+            "title": "Kind",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "user_id"
+        ],
+        "title": "MemberTellerChoice",
+        "type": "object"
+      },
+      "MultipartUpload": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "media_id": {
+            "format": "uuid",
+            "title": "Media Id",
+            "type": "string"
+          },
+          "mode": {
+            "const": "parts",
+            "title": "Mode",
+            "type": "string"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "part_size": {
+            "title": "Part Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "media_id",
+          "mode",
+          "part_size",
+          "part_count",
+          "expires_at"
+        ],
+        "title": "MultipartUpload",
+        "type": "object"
+      },
+      "NewTellerChoice": {
+        "additionalProperties": false,
+        "description": "A new person without an account, created by the author.",
+        "properties": {
+          "confirmation": {
+            "enum": [
+              "knows",
+              "deceased"
+            ],
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "kind": {
+            "const": "new",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "confirmation"
+        ],
+        "title": "NewTellerChoice",
         "type": "object"
       },
       "NodeListResponse": {
@@ -510,6 +640,274 @@
         "title": "PageRange",
         "type": "object"
       },
+      "PartTag": {
+        "properties": {
+          "etag": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Etag",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "etag"
+        ],
+        "title": "PartTag",
+        "type": "object"
+      },
+      "PersonTellerChoice": {
+        "additionalProperties": false,
+        "description": "An existing person the author can see in one of the story's legacies.",
+        "properties": {
+          "confirmation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "knows",
+                  "deceased"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required when the person has no account",
+            "title": "Confirmation"
+          },
+          "kind": {
+            "const": "person",
+            "title": "Kind",
+            "type": "string"
+          },
+          "person_id": {
+            "format": "uuid",
+            "title": "Person Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "person_id"
+        ],
+        "title": "PersonTellerChoice",
+        "type": "object"
+      },
+      "ReceivedPart": {
+        "properties": {
+          "etag": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Etag",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "etag",
+          "size"
+        ],
+        "title": "ReceivedPart",
+        "type": "object"
+      },
+      "RecordingCaptureCreate": {
+        "properties": {
+          "kind": {
+            "const": "recording",
+            "title": "Kind",
+            "type": "string"
+          },
+          "media_id": {
+            "format": "uuid",
+            "title": "Media Id",
+            "type": "string"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
+          "teller": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "member": "#/components/schemas/MemberTellerChoice",
+                    "new": "#/components/schemas/NewTellerChoice",
+                    "person": "#/components/schemas/PersonTellerChoice",
+                    "subject": "#/components/schemas/SubjectTellerChoice"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SubjectTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MemberTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PersonTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NewTellerChoice"
+                  }
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/RecordingTeller"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teller"
+          }
+        },
+        "required": [
+          "kind",
+          "media_id"
+        ],
+        "title": "RecordingCaptureCreate",
+        "type": "object"
+      },
+      "RecordingOptions": {
+        "properties": {
+          "allowed_audio_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Audio Types",
+            "type": "array"
+          },
+          "deceased": {
+            "title": "Deceased",
+            "type": "string"
+          },
+          "knows": {
+            "title": "Knows",
+            "type": "string"
+          },
+          "max_audio_seconds": {
+            "title": "Max Audio Seconds",
+            "type": "integer"
+          },
+          "max_audio_upload_bytes": {
+            "title": "Max Audio Upload Bytes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "knows",
+          "deceased",
+          "max_audio_seconds",
+          "max_audio_upload_bytes",
+          "allowed_audio_types"
+        ],
+        "title": "RecordingOptions",
+        "type": "object"
+      },
+      "RecordingTeller": {
+        "description": "A new recorded teller takes confirmation from the source.",
+        "properties": {
+          "kind": {
+            "const": "new",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "RecordingTeller",
+        "type": "object"
+      },
+      "SignParts": {
+        "properties": {
+          "part_numbers": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Part Numbers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "part_numbers"
+        ],
+        "title": "SignParts",
+        "type": "object"
+      },
+      "SignedPart": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "url"
+        ],
+        "title": "SignedPart",
+        "type": "object"
+      },
+      "SignedParts": {
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/SignedPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "title": "SignedParts",
+        "type": "object"
+      },
       "SpanRange": {
         "additionalProperties": false,
         "description": "A span of a recording or video, in milliseconds.",
@@ -530,6 +928,106 @@
           "end_ms"
         ],
         "title": "SpanRange",
+        "type": "object"
+      },
+      "SubjectTellerChoice": {
+        "additionalProperties": false,
+        "description": "The subject of one of the story's legacies.",
+        "properties": {
+          "confirmation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "knows",
+                  "deceased"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required when the subject has no account",
+            "title": "Confirmation"
+          },
+          "kind": {
+            "const": "subject",
+            "title": "Kind",
+            "type": "string"
+          },
+          "legacy_id": {
+            "format": "uuid",
+            "title": "Legacy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "legacy_id"
+        ],
+        "title": "SubjectTellerChoice",
+        "type": "object"
+      },
+      "TranscriptState": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "made",
+              "failed",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TranscriptState",
+        "type": "object"
+      },
+      "UploadProgress": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "part_size": {
+            "title": "Part Size",
+            "type": "integer"
+          },
+          "received": {
+            "items": {
+              "$ref": "#/components/schemas/ReceivedPart"
+            },
+            "title": "Received",
+            "type": "array"
+          }
+        },
+        "required": [
+          "part_size",
+          "part_count",
+          "received",
+          "expires_at"
+        ],
+        "title": "UploadProgress",
         "type": "object"
       },
       "ValidationError": {
@@ -817,6 +1315,238 @@
         "title": "WorldAudienceLegacy",
         "type": "object"
       },
+      "WorldCapture": {
+        "description": "A member's capture and where it has got to. It carries no error text.",
+        "properties": {
+          "can_retry": {
+            "description": "The member may try reading again (`retryCapture`): the capture is `failed`.",
+            "title": "Can Retry",
+            "type": "boolean"
+          },
+          "can_write_myself": {
+            "description": "The member may turn the pages into a draft by hand (`draftCapture`): the capture is `waiting` or `failed`.",
+            "title": "Can Write Myself",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "page",
+              "recording"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/WorldCapturePage"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The question this capture answers, if any.",
+            "title": "Question Id"
+          },
+          "status": {
+            "description": "`pending` until a worker picks it up, `working`, `waiting` while reading is unavailable, `ready` once the draft exists and `failed` when the page could not be read.",
+            "enum": [
+              "pending",
+              "working",
+              "waiting",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "story_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The draft this capture made, once `ready`.",
+            "title": "Story Id"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscriptState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "const": "no_provider",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a `waiting` capture waits: `no_provider` means reading is not available right now. Null otherwise.",
+            "title": "Waiting Reason"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "pages",
+          "story_id",
+          "question_id",
+          "waiting_reason",
+          "can_write_myself",
+          "can_retry",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WorldCapture",
+        "type": "object"
+      },
+      "WorldCaptureCreate": {
+        "description": "Body of ``createCapture``.\n\nFields a later change adds (other kinds' media rules) are ignored, not\nrejected, so a client written against a newer contract still works.",
+        "properties": {
+          "kind": {
+            "const": "page",
+            "title": "Kind",
+            "type": "string"
+          },
+          "media_ids": {
+            "description": "One to ten confirmed, private page images the caller uploaded to this legacy, in reading order. Each may appear once.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Media Ids",
+            "type": "array"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of the caller's open questions in this legacy. The draft begins with it as a quote and records it as answered.",
+            "title": "Question Id"
+          },
+          "teller": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "member": "#/components/schemas/MemberTellerChoice",
+                    "new": "#/components/schemas/NewTellerChoice",
+                    "person": "#/components/schemas/PersonTellerChoice",
+                    "subject": "#/components/schemas/SubjectTellerChoice"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SubjectTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MemberTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PersonTellerChoice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NewTellerChoice"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who told the story: the same choice a story takes. Checked here and applied when the draft is made. Omit or send null for the author.",
+            "title": "Teller"
+          }
+        },
+        "required": [
+          "kind",
+          "media_ids"
+        ],
+        "title": "WorldCaptureCreate",
+        "type": "object"
+      },
+      "WorldCaptureList": {
+        "description": "The caller's captures in one legacy, newest first.",
+        "properties": {
+          "captures": {
+            "items": {
+              "$ref": "#/components/schemas/WorldCapture"
+            },
+            "title": "Captures",
+            "type": "array"
+          }
+        },
+        "required": [
+          "captures"
+        ],
+        "title": "WorldCaptureList",
+        "type": "object"
+      },
+      "WorldCapturePage": {
+        "properties": {
+          "media_id": {
+            "format": "uuid",
+            "title": "Media Id",
+            "type": "string"
+          },
+          "position": {
+            "description": "0-based reading order.",
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "media_id",
+          "position"
+        ],
+        "title": "WorldCapturePage",
+        "type": "object"
+      },
       "WorldClaim": {
         "description": "One fact about an entity. Either an edge (`object_node_id`) or a value.",
         "properties": {
@@ -984,6 +1714,90 @@
         "title": "WorldClaimSource",
         "type": "object"
       },
+      "WorldDerivedText": {
+        "description": "One machine-made text of a media item the caller can read.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`transcription` (a written page), `transcript` (audio) or `description` (a photo).",
+            "enum": [
+              "transcription",
+              "transcript",
+              "description"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Language of the text, when known.",
+            "title": "Language"
+          },
+          "model": {
+            "description": "The model that produced the text.",
+            "title": "Model",
+            "type": "string"
+          },
+          "requested_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The member whose action produced the text; resolves in `users`. Null when there was none or their account was deleted.",
+            "title": "Requested By User Id"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Timed segments (`[{start_ms, end_ms, speaker, text}]`) for audio transcripts; null otherwise.",
+            "title": "Segments"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "model",
+          "created_at"
+        ],
+        "title": "WorldDerivedText",
+        "type": "object"
+      },
       "WorldEvidence": {
         "properties": {
           "role": {
@@ -1080,6 +1894,17 @@
               }
             ],
             "title": "Date Taken"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
           },
           "era": {
             "anyOf": [
@@ -1179,8 +2004,18 @@
         "type": "object"
       },
       "WorldMediaUploadRequest": {
-        "description": "Body of ``createMediaUpload``.\n\nFields a later change adds (consent, parts) are ignored, not rejected, so a\nclient written against a newer contract still works.",
+        "description": "Body of ``createMediaUpload``.\n\nImage uploads ignore recording-specific fields.",
         "properties": {
+          "consent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Consent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "content_type": {
             "maxLength": 100,
             "minLength": 1,
@@ -1383,7 +2218,8 @@
             "items": {
               "enum": [
                 "story",
-                "conversation"
+                "conversation",
+                "recording"
               ],
               "type": "string"
             },
@@ -2692,6 +3528,373 @@
         "x-experimental": true
       }
     },
+    "/api/world/v1/legacies/{legacy_id}/captures": {
+      "get": {
+        "description": "**Experimental.** The caller's own captures in this legacy, newest first, at most 20. With `open=true`, only those that have not become a draft (every status but `ready`). With `story_id`, only the capture that made that story: a story comes from one capture, so at most one is returned, and none when the story did not come from the caller's own capture. `story_id` may be combined with `open=true` (a story's capture is `ready`, so the result is then empty). Other members' captures are never listed.",
+        "operationId": "listCaptures",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only captures that are not `ready`.",
+            "in": "query",
+            "name": "open",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only captures that are not `ready`.",
+              "title": "Open",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only the capture that made this story.",
+            "in": "query",
+            "name": "story_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the capture that made this story.",
+              "title": "Story Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldCaptureList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List the caller's captures (experimental)",
+        "tags": [
+          "world-captures",
+          "experimental"
+        ],
+        "x-experimental": true
+      },
+      "post": {
+        "description": "**Experimental.** A `recording` uses one confirmed audio `media_id` and its consent. Create a capture of kind `page` from one to ten page images, in the order given, and queues their reading. Answers 202 with the capture, which starts `pending`; poll `getCapture` until it is `ready` and read `story_id`. Each page must be a confirmed JPEG, PNG or WebP image the caller uploaded through `createMediaUpload` for this legacy and has not shared with anyone (not in a gallery, not in another's story): otherwise 422 and nothing is created. `question_id` must be one of the caller's open questions in this legacy (422 otherwise); the draft then begins with it as a quote. `teller` takes the choice a story takes and is checked here; when the draft is made a choice the rules refuse leaves the draft without a teller. Requires role `advocate` or above (403). Limited to 20 captures an hour and 60 a day per member (429 with `Retry-After`); the limit is checked before anything is written.",
+        "operationId": "createCapture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WorldCaptureCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RecordingCaptureCreate"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldCapture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role below `advocate`"
+          },
+          "422": {
+            "description": "A page is not the caller's confirmed, private image uploaded to this legacy, is already shared, there are not one to ten distinct pages, or the question is not open."
+          },
+          "429": {
+            "description": "Over the `capture` limit (20 an hour, 60 a day). Nothing is created.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit's window has passed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Capture pages or a recording as a story (experimental)",
+        "tags": [
+          "world-captures",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/captures/{capture_id}": {
+      "get": {
+        "description": "**Experimental.** The caller's own capture and where it has got to. Another member's capture, and one that does not exist, both answer 404. It carries no error text: `failed` is the whole story, and `can_write_myself` and `can_retry` say what the member may do next.",
+        "operationId": "getCapture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Capture Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldCapture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "404": {
+            "description": "No such capture of the caller's in this legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read one capture (experimental)",
+        "tags": [
+          "world-captures",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/captures/{capture_id}/draft": {
+      "post": {
+        "description": "**Experimental.** Turns a `waiting` or `failed` capture into an author-only draft with the pages attached as its source and an empty body (or only the question quote), and stops the reading. Returns the capture, now `ready`, with `story_id`. Any other state answers 409 and changes nothing. Requires role `advocate` or above (403). 404 for a capture that is not the caller's.",
+        "operationId": "draftCapture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Capture Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldCapture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role below `advocate`"
+          },
+          "404": {
+            "description": "No such capture of the caller's in this legacy"
+          },
+          "409": {
+            "description": "The capture is not `waiting` or `failed`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write it myself: make a draft from the pages (experimental)",
+        "tags": [
+          "world-captures",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/captures/{capture_id}/retry": {
+      "post": {
+        "description": "**Experimental.** Starts a fresh reading of a `failed` capture with its own attempts; text already read is kept, so only the unread pages are read again. Returns the capture, now `pending`. Counts against the capture limit (429 with `Retry-After`). Any state but `failed` answers 409 and changes nothing. Requires role `advocate` or above (403). 404 for a capture that is not the caller's.",
+        "operationId": "retryCapture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Capture Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldCapture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member, or a role below `advocate`"
+          },
+          "404": {
+            "description": "No such capture of the caller's in this legacy"
+          },
+          "409": {
+            "description": "The capture is not `failed`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Over the `capture` limit (20 an hour, 60 a day). Nothing is created.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the limit's window has passed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Try reading a failed capture again (experimental)",
+        "tags": [
+          "world-captures",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
     "/api/world/v1/legacies/{legacy_id}/claims/{claim_id}/confirm": {
       "post": {
         "description": "**Experimental.** Stores the caller's `confirm` mark (replacing any earlier mark of theirs) and returns the claim. Requires role `advocate` or above. Idempotent.",
@@ -2984,7 +4187,7 @@
     },
     "/api/world/v1/legacies/{legacy_id}/media/uploads": {
       "post": {
-        "description": "**Experimental.** Creates a pending media item owned by the caller and returns an address to PUT the file to. PUT the file with exactly `upload_headers`, then call `confirmMediaUpload`. The item is outside every gallery unless `gallery` is true, and nobody but the caller can see it until it is confirmed. The legacy is recorded as the upload's origin, and only this legacy can confirm it. Type and size are checked as `/api/media` checks them (400). Fields not listed in the request are ignored. Requires role `advocate` or above (403).",
+        "description": "**Experimental.** Creates a pending media item owned by the caller and returns part instructions for audio and large files. Audio requires current consent. Otherwise it returns an address to PUT the file to. PUT the file with exactly `upload_headers`, then call `confirmMediaUpload`. The item is outside every gallery unless `gallery` is true, and nobody but the caller can see it until it is confirmed. The legacy is recorded as the upload's origin, and only this legacy can confirm it. Type and size are checked as `/api/media` checks them (400). Fields not listed in the request are ignored. Requires role `advocate` or above (403).",
         "operationId": "createMediaUpload",
         "parameters": [
           {
@@ -3013,7 +4216,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WorldMediaUpload"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WorldMediaUpload"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MultipartUpload"
+                    }
+                  ],
+                  "title": "Response Createmediaupload"
                 }
               }
             },
@@ -3190,6 +4401,318 @@
         "summary": "Open a media item's file (experimental)",
         "tags": [
           "world-media",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/derived-texts": {
+      "get": {
+        "description": "**Experimental.** Every text a machine made from one media item (a page's `transcription`, an audio `transcript`, a photo's `description`), oldest first, with its language, timed segments when it has them, model, requester and time. An item with none answers an empty list. Readable exactly when the item is: 404 for an item the caller may not read (such as a page attached only to another member's draft), for one outside this legacy, and for one that does not exist, all alike. The response is `Cache-Control: private, no-store`.",
+        "operationId": "listDerivedTexts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorldDerivedText"
+                  },
+                  "title": "Response Listderivedtexts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "404": {
+            "description": "No such media in this legacy, or not readable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a media item's derived text (experimental)",
+        "tags": [
+          "world-captures",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload": {
+      "delete": {
+        "operationId": "abortUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such upload"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Abort a multipart upload",
+        "tags": [
+          "world-capture",
+          "experimental"
+        ],
+        "x-experimental": true
+      },
+      "get": {
+        "operationId": "getUploadProgress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such upload"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read received upload parts",
+        "tags": [
+          "world-capture",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload/complete": {
+      "post": {
+        "operationId": "completeUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteParts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldMedia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such upload"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete a multipart upload",
+        "tags": [
+          "world-capture",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/upload/parts": {
+      "post": {
+        "operationId": "signUploadParts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Media Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignParts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedParts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such upload"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sign upload parts",
+        "tags": [
+          "world-capture",
           "experimental"
         ],
         "x-experimental": true
@@ -3709,6 +5232,58 @@
         "summary": "Answer a question or put it away (experimental)",
         "tags": [
           "world-questions",
+          "experimental"
+        ],
+        "x-experimental": true
+      }
+    },
+    "/api/world/v1/legacies/{legacy_id}/recording-consent": {
+      "get": {
+        "description": "Return the current wording and limits before recording.",
+        "operationId": "getRecordingConsent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legacy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legacy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not a member of the legacy, or no such legacy"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read recording consent and limits",
+        "tags": [
+          "world-media",
           "experimental"
         ],
         "x-experimental": true

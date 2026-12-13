@@ -72,6 +72,8 @@ Many of the stories families keep are already written down: a letter from a gran
 
 Each needs an owner decision before apply. Options are detailed in design.md.
 
+**Decision (2026-12-06, owner):** the recommended option is approved for all nine questions. tasks.md and design.md are written against them.
+
 1. **What does the draft's body start as?** (design D3) (a) The raw reading, line breaks as on the page. (b) The reading lightly tidied by rule: wrapped lines joined, paragraphs and `[unclear]` marks kept, hyphenated line ends rejoined, no rewording. (c) A second model pass that also fixes punctuation and spelling. (d) A story written up by the model from the reading. Recommendation: **(b)**. It cannot say anything the page does not, it keeps the writer's spelling and voice, and it costs no second call. Shaping it further is what Evolve is for.
 2. **Who can read derived text?** (design D5) (a) Whoever can read the source, under `can_read_media`. (b) The source's owner only. Recommendation: **(a)**, as design.md leans. A reader who can see the page can read it anyway.
 3. **What does "no provider configured" mean?** (design D6) (a) A setting, `PAGE_READING_ENABLED`, plus a check that the configured provider accepts images. When either fails, jobs wait and resume on their own once reading is available. (b) A new `AI_LLM_PROVIDER=none` value that every AI path must handle. Recommendation: **(a)**. It is narrow, and the allowance change can reuse the same waiting state.

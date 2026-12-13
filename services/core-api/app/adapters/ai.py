@@ -4,8 +4,10 @@ This module defines protocol interfaces used by routes/services so provider
 implementations can be swapped without business-logic changes.
 """
 
+import base64
 from collections.abc import AsyncGenerator
-from typing import TYPE_CHECKING, Protocol
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -36,8 +38,118 @@ class AIProviderError(Exception):
         self.operation = operation
 
 
+@dataclass(frozen=True)
+class TextPart:
+    """A run of text in a message."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class ImagePart:
+    """An image in a message, as raw bytes with its media type (``image/jpeg``)."""
+
+    data: bytes
+    media_type: str
+
+
+@dataclass(frozen=True)
+class GenerateMessage:
+    """One turn passed to ``LLMProvider.generate``, made of text and image parts."""
+
+    role: Literal["user", "assistant"]
+    content: list[TextPart | ImagePart] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Usage:
+    """Tokens reported by the provider for one call. ``None`` when not reported."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+@dataclass(frozen=True)
+class GenerateResult:
+    """The outcome of one non-streaming model call.
+
+    ``model`` is the resolved model id the provider ran, not the requested alias.
+    """
+
+    text: str
+    usage: Usage
+    provider: str
+    model: str
+    stop_reason: str | None = None
+
+
+def to_openai_chat_messages(
+    system_prompt: str, messages: list[GenerateMessage]
+) -> list[dict[str, Any]]:
+    """Build OpenAI-style chat messages from multi-part messages.
+
+    Text-only turns use a plain string; turns with images use content parts, the
+    images as base64 ``data:`` URLs under ``image_url``.
+    """
+    chat: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for msg in messages:
+        if all(isinstance(part, TextPart) for part in msg.content):
+            text = "\n\n".join(
+                part.text for part in msg.content if isinstance(part, TextPart)
+            )
+            chat.append({"role": msg.role, "content": text})
+            continue
+        parts: list[dict[str, Any]] = []
+        for part in msg.content:
+            if isinstance(part, TextPart):
+                parts.append({"type": "text", "text": part.text})
+            else:
+                encoded = base64.b64encode(part.data).decode("ascii")
+                parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{part.media_type};base64,{encoded}"
+                        },
+                    }
+                )
+        chat.append({"role": msg.role, "content": parts})
+    return chat
+
+
+def parse_openai_chat_result(
+    data: dict[str, Any], *, provider: str, model: str
+) -> GenerateResult:
+    """Read text, usage and finish reason from a non-streaming chat completion."""
+    choices = data.get("choices") or []
+    first = choices[0] if choices else {}
+    content = (first.get("message") or {}).get("content")
+    usage = data.get("usage") or {}
+    return GenerateResult(
+        text=content if isinstance(content, str) else "",
+        usage=Usage(
+            input_tokens=usage.get("prompt_tokens"),
+            output_tokens=usage.get("completion_tokens"),
+        ),
+        provider=provider,
+        model=model,
+        stop_reason=first.get("finish_reason"),
+    )
+
+
 class LLMProvider(Protocol):
     """Protocol for LLM generation/streaming."""
+
+    # Whether ``generate`` accepts ``ImagePart`` content.
+    supports_images: bool
+
+    async def generate(
+        self,
+        messages: list[GenerateMessage],
+        system_prompt: str,
+        model_id: str,
+        max_tokens: int = 1024,
+    ) -> GenerateResult: ...
 
     def stream_generate(
         self,

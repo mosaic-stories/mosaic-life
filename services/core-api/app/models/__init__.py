@@ -3,7 +3,9 @@
 from .activity import UserActivity
 from .ai import AIConversation, AIMessage
 from .ai_rate_limit import AIRateLimitEvent
+from .ai_usage import AIUsageEvent
 from .app_state import AppRegistration, AppState
+from .capture import Capture, CaptureMedia
 from .connection import Connection, ConnectionRequest
 from .associations import (
     ConversationLegacy,
@@ -12,15 +14,17 @@ from .associations import (
     MediaTag,
     StoryLegacy,
 )
+from .derived_text import DerivedText
 from .favorite import UserFavorite
 from .invitation import Invitation
+from .job import Job
 from .knowledge import KnowledgeAuditLog, StoryChunk
 from .knowledge_graph import KgClaim, KgClaimEvidence, KgClaimVote, KgNode
 from .legacy import Legacy, LegacyMember
 from .legacy_access_request import LegacyAccessRequest
 from .legacy_link import LegacyLink, LegacyLinkShare
 from .memory import ConversationChunk, LegacyFact
-from .media import Media
+from .media import Media, MediaUpload
 from .media_storage_cleanup import MediaStorageCleanup
 from .tag import Tag
 from .notification import Notification
@@ -45,14 +49,19 @@ __all__ = [
     "AIConversation",
     "AIMessage",
     "AIRateLimitEvent",
+    "AIUsageEvent",
     "AppRegistration",
     "AppState",
+    "Capture",
+    "CaptureMedia",
     "Connection",
     "ConnectionRequest",
     "ContextFact",
     "ConversationChunk",
     "ConversationLegacy",
+    "DerivedText",
     "Invitation",
+    "Job",
     "KgClaim",
     "KgClaimEvidence",
     "KgClaimVote",
@@ -65,6 +74,7 @@ __all__ = [
     "LegacyLinkShare",
     "LegacyMember",
     "Media",
+    "MediaUpload",
     "MediaLegacy",
     "MediaPerson",
     "MediaStorageCleanup",

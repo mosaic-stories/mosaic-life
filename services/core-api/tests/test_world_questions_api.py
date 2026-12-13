@@ -91,7 +91,7 @@ class TestAnswers:
         assert first["gap"]["rule"] == "no_home"
         assert first["gap"]["node_id"] is None
         assert first["gap"]["reason"]
-        assert first["answer_with"] == ["story", "conversation"]
+        assert first["answer_with"] == ["story", "conversation", "recording"]
         assert response.headers["Cache-Control"] == "private, no-cache"
         assert response.headers["ETag"].startswith('W/"')
 

@@ -44,6 +44,11 @@ WORLD_OPERATIONS: list[tuple[str, str, str]] = [
     ("getMyState", "GET", "/apps/web/state/me/k"),
     ("putMyState", "PUT", "/apps/web/state/me/k"),
     ("deleteMyState", "DELETE", "/apps/web/state/me/k"),
+    ("getRecordingConsent", "GET", "/recording-consent"),
+    ("signUploadParts", "POST", f"/media/{uuid4()}/upload/parts"),
+    ("getUploadProgress", "GET", f"/media/{uuid4()}/upload"),
+    ("abortUpload", "DELETE", f"/media/{uuid4()}/upload"),
+    ("completeUpload", "POST", f"/media/{uuid4()}/upload/complete"),
     ("createMediaUpload", "POST", "/media/uploads"),
     ("confirmMediaUpload", "POST", f"/media/{uuid4()}/confirm"),
     ("getMediaContent", "GET", f"/media/{uuid4()}/content"),
@@ -52,6 +57,12 @@ WORLD_OPERATIONS: list[tuple[str, str, str]] = [
     ("attachMedia", "PUT", f"/stories/{uuid4()}/attachments/{uuid4()}"),
     ("detachMedia", "DELETE", f"/stories/{uuid4()}/attachments/{uuid4()}"),
     ("listPeople", "GET", "/people"),
+    ("listDerivedTexts", "GET", f"/media/{uuid4()}/derived-texts"),
+    ("createCapture", "POST", "/captures"),
+    ("listCaptures", "GET", "/captures"),
+    ("getCapture", "GET", f"/captures/{uuid4()}"),
+    ("draftCapture", "POST", f"/captures/{uuid4()}/draft"),
+    ("retryCapture", "POST", f"/captures/{uuid4()}/retry"),
 ]
 
 OPERATION_IDS = [op[0] for op in WORLD_OPERATIONS]
@@ -94,7 +105,13 @@ async def test_non_member_and_missing_legacy_answer_the_same(
     )
     missing = await client.request(method, _url(uuid4(), suffix), headers=headers)
 
-    assert not_a_member.status_code == 403, name
+    expected = (
+        404
+        if name
+        in {"signUploadParts", "getUploadProgress", "abortUpload", "completeUpload"}
+        else 403
+    )
+    assert not_a_member.status_code == expected, name
     assert missing.status_code == not_a_member.status_code
     assert missing.json() == not_a_member.json()
 

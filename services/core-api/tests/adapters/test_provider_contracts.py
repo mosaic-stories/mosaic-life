@@ -199,16 +199,8 @@ async def test_embed_shape_and_length_contract(provider_kind: str) -> None:
         provider = _bedrock_provider()
 
         invoke_results = [
-            {
-                "body": AsyncMock(
-                    read=AsyncMock(return_value=b'{"embedding":[0.1,0.2]}')
-                )
-            },
-            {
-                "body": AsyncMock(
-                    read=AsyncMock(return_value=b'{"embedding":[0.3,0.4]}')
-                )
-            },
+            {"body": Mock(read=Mock(return_value=b'{"embedding":[0.1,0.2]}'))},
+            {"body": Mock(read=Mock(return_value=b'{"embedding":[0.3,0.4]}'))},
         ]
 
         client = AsyncMock()

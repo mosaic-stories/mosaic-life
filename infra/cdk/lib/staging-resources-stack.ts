@@ -1,3 +1,4 @@
+import { multipartCleanup } from './constructs/media-lifecycle';
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -54,6 +55,7 @@ export class StagingResourcesStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY, // Staging can be destroyed
       autoDeleteObjects: true, // Clean up on stack deletion
       lifecycleRules: [
+        multipartCleanup,
         {
           id: 'TransitionToIA',
           enabled: true,

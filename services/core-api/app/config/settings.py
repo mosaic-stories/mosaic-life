@@ -1,6 +1,7 @@
 import os
+from typing import Literal
 from functools import lru_cache
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 # Known-insecure fallback shipped in source; anyone can read it in this public
 # repo, so it must never be the active key outside of local dev.
@@ -11,6 +12,11 @@ def _as_bool(value: str | None, default: bool = False) -> bool:
     if value is None:
         return default
     return value.lower() in {"1", "true", "yes", "on"}
+
+
+def normalize_content_type(value: str) -> str:
+    """Return the MIME type without recorder-specific codec parameters."""
+    return value.partition(";")[0].strip().lower()
 
 
 class Settings(BaseModel):
@@ -114,8 +120,53 @@ class Settings(BaseModel):
     storage_backend: str = os.getenv("STORAGE_BACKEND", "local")
     local_media_path: str = os.getenv("LOCAL_MEDIA_PATH", "/app/media")
 
+    transcription_provider: Literal["none", "whisper", "transcribe"] = Field(
+        default_factory=lambda: os.getenv("TRANSCRIPTION_PROVIDER", "none"),
+        validate_default=True,
+    )
+    transcription_whisper_base_url: str = os.getenv(
+        "TRANSCRIPTION_WHISPER_BASE_URL", "http://speech:8000"
+    )
+    transcription_whisper_model: str = os.getenv(
+        "TRANSCRIPTION_WHISPER_MODEL", "Systran/faster-whisper-tiny"
+    )
+    transcription_whisper_api_key: str | None = Field(
+        default=os.getenv("TRANSCRIPTION_WHISPER_API_KEY"), repr=False
+    )
+
+    @model_validator(mode="after")
+    def _check_transcription(self) -> "Settings":
+        if self.transcription_provider == "transcribe" and self.storage_backend != "s3":
+            raise ValueError("Amazon Transcribe requires S3 storage")
+        return self
+
     # Upload limits
-    max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
+    max_upload_size_bytes: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_IMAGE_UPLOAD_BYTES", "10485760")),
+        gt=0,
+        validate_default=True,
+    )
+    max_audio_upload_bytes: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_AUDIO_UPLOAD_BYTES", "524288000")),
+        gt=0,
+        validate_default=True,
+    )
+    max_audio_seconds: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_AUDIO_SECONDS", "7200")),
+        gt=0,
+        validate_default=True,
+    )
+    allowed_audio_types: tuple[str, ...] = (
+        "audio/webm",
+        "audio/ogg",
+        "audio/mp4",
+        "audio/x-m4a",
+        "audio/aac",
+        "audio/mpeg",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/flac",
+    )
     upload_url_expiry_seconds: int = 300  # 5 minutes
     # Media download URLs: the storage adapter never issues one for longer than
     # MEDIA_DOWNLOAD_URL_TTL_SECONDS (300), whatever this is set to.
@@ -165,6 +216,14 @@ class Settings(BaseModel):
         os.getenv("CHANGE_SUMMARY_TIMEOUT_SECONDS", "10")
     )
 
+    # Page reading (page-to-story). Off parks ``page.read`` jobs as waiting
+    # (the ``llm_images`` provider check) until it is turned on again.
+    page_reading_enabled: bool = _as_bool(os.getenv("PAGE_READING_ENABLED"), True)
+    # A model alias from bedrock_models.yaml (or the provider's model id).
+    page_reading_model_id: str = os.getenv("PAGE_READING_MODEL_ID", "claude-sonnet-5-5")
+    # Longest image edge sent to the model.
+    page_reading_max_edge_px: int = int(os.getenv("PAGE_READING_MAX_EDGE_PX", "1568"))
+
     # Internal API token for CronJob endpoints (cleanup, etc.)
     internal_api_token: str | None = os.getenv("INTERNAL_API_TOKEN")
 
@@ -177,6 +236,15 @@ class Settings(BaseModel):
     # governs whether AI context reads the result.
     knowledge_extraction_enabled: bool = _as_bool(
         os.getenv("KNOWLEDGE_EXTRACTION_ENABLED"), True
+    )
+
+    # In-process job worker (app/jobs). The worker runs claim loops in the
+    # core-api process; turn it off to leave queued jobs untouched.
+    jobs_worker_enabled: bool = _as_bool(os.getenv("JOBS_WORKER_ENABLED"), True)
+    jobs_worker_concurrency: int = int(os.getenv("JOBS_WORKER_CONCURRENCY", "2"))
+    # How long shutdown waits for running handlers before releasing their jobs.
+    jobs_shutdown_grace_seconds: float = float(
+        os.getenv("JOBS_SHUTDOWN_GRACE_SECONDS", "20")
     )
 
     # World API event stream (GET /api/world/v1/legacies/{id}/events). The flag
