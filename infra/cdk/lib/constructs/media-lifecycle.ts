@@ -47,6 +47,8 @@ export function configureImportedMedia(scope: Construct, bucket: s3.IBucket) {
       };
     `),
   });
+  // DeleteBucketLifecycle is authorised by s3:PutLifecycleConfiguration; S3 has no
+  // separate s3:DeleteLifecycleConfiguration action.
   handler.addToRolePolicy(new iam.PolicyStatement({
     actions: ['s3:GetLifecycleConfiguration', 's3:PutLifecycleConfiguration'],
     resources: [bucket.bucketArn],

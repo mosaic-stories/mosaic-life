@@ -244,7 +244,7 @@ Queued work lives in the `jobs` table in PostgreSQL. A loop in core-api (`app/jo
 - **Handlers are `async def handler(ctx, payload)`.** They must be idempotent, since a job can run again after a lost lease, and call `ctx.heartbeat()` between steps.
 - **Provider kinds declare `needs_provider`** (a check registered with `register_provider_check`), so they enter `waiting` instead of failing when the provider is unavailable. Kinds without it never wait.
 - **Import the kind module from `app/main.py`.** The worker claims only kinds registered in its own process.
-- `JOBS_WORKER_ENABLED` turns the in-process worker off. It defaults to `true`, is `true` in compose and staging, and is `false` in prod until reviewed.
+- `JOBS_WORKER_ENABLED` turns the in-process worker off. It defaults to `true`, is `true` in compose, staging and prod. Captures enqueue jobs whether or not a worker runs, so keep it on wherever capture is enabled.
 - `python -m app.jobs` runs the worker alone, in its own process, with the same kinds.
 
 ### Documentation Development
