@@ -1,65 +1,77 @@
+## Status
+
+Approved by the owner on 2026-12-13, after the proposal was re-checked against the code that `story-attachments`, `story-told-by`, `page-to-story` and `recording-to-story` shipped to production. The decisions are recorded under [Owner decisions](#owner-decisions). Group 4.1 (description prompt) and 7.1 (question copy) remain `[owner]` review gates in tasks.md.
+
 ## Why
 
-Families keep their memories in photos long before anyone writes them down. Today a photo enters Mosaic Life one file at a time. Its date and place are typed by hand, even when the file already carries them. A photo with no story just sits in the gallery. [Capture, Tellers and Circles](../../../docs/design/2026-12-capture-and-circles/design.md#capture) names photo intake as the last Phase 1 change: many photos at once, dated and placed, and "a photo with no story becomes a question of its own." The [Phase 1 planning frame](../../../docs/design/2026-12-capture-and-circles/phase-1-plan.md) places it after `story-attachments` (A) and `page-to-story` (C), whose attachments, jobs and image input it uses.
+Families keep their memories in photos long before anyone writes them down. Today a photo enters Mosaic Life one file at a time. Its date and place are typed by hand, even when the file already carries them. A photo with no story just sits in the gallery, and only the person who uploaded it can put it on a story. [Capture, Tellers and Circles](../../../docs/design/2026-12-capture-and-circles/design.md#capture) names photo intake as the last capture change of Phase 1: many photos at once, dated and placed, and "a photo with no story becomes a question of its own." The [Phase 1 planning frame](../../../docs/design/2026-12-capture-and-circles/phase-1-plan.md) places it after `story-attachments` (A) and `page-to-story` (C), whose attachments, jobs and image input it uses. It also builds on `recording-to-story` (D), which added "Say it out loud" to every question.
 
 ## What Changes
 
-- **Many photos at once.** The legacy's Media section accepts a selection of up to 50 photos (Open Question 5). Each file shows its own progress and uploads on its own. A failed file can be retried or dropped without touching the rest. Uploads go through the World API operations from `story-attachments`.
-- **The date and place a photo carries.** After a photo is stored, the server reads the date it was taken and its GPS position from the file. The date becomes a suggestion. The position becomes a town-level place name ("near Dayton, Ohio"), found offline with no outside service. Both are offered only to the person who uploaded the photo, who can use or dismiss them. Nothing becomes a fact until a member accepts it, because a phone photo of an old print carries the day it was re-photographed (Open Questions 1 and 2).
-- **Exact location never stays.** Exact coordinates are not stored. GPS and camera-owner fields are removed from the stored file, keeping its pixels and orientation. A new photo is shown only to its uploader until this has run. Existing photos are cleaned the same way in the background (Open Questions 2 and 3).
-- **A description on request.** A contributor can ask for a short description of a photo. The low-cost model writes it from the image alone. It says only what can be seen, never guesses who someone is, and is kept as derived text beside the photo. It is labelled as written by a machine, is used as the image's alt text, and can be removed. With no AI provider or no allowance, the button waits, and nothing else about the photo is affected (Open Question 4).
-- **Inline photos become attachments.** A photo an author placed inside their own story body is attached to that story as an illustration. This runs once for existing stories and then on every save, adding only. Without it those photos would look untold, and readers of the story could not open them under the new media rule. `story-attachments` leaves this to this change.
-- **Photo questions.** The question engine gains a house-lens rule, `photo_untold`. It covers a photo the caller can see that is not attached to any story the caller can read. The card shows the photo and asks for its story. "Tell the story of this photo" opens the edit page with the photo shown. When the member first types, the draft is created and the photo is attached to it as an illustration. Photo questions are answered by a story only; "Talk it through" is not offered, because the biographer cannot see the photo (Open Question 6).
-- **Google Photos stays out.** Picking from Google Photos moves to a follow-on change, `google-photos-picker` (Open Question 7). Apple Photos already works through the device's own picker.
+- **Many photos at once.** The legacy's Media section accepts a selection of up to 50 photos. Each file shows its own progress and uploads on its own. A failed file can be retried or dropped without touching the rest. Uploads go through the World API operations from `story-attachments`, into the legacy's gallery.
+- **The date and place a photo carries.** After a photo is stored, the server reads the date it was taken and its GPS position from the file. The date becomes a suggestion. The position becomes a town-level place name ("near Dayton, Ohio"), found offline with no outside service. Both are offered only to the person who uploaded the photo, who can use or dismiss them. Nothing becomes a fact until a member uses it, because a phone photo of an old print carries the day it was re-photographed.
+- **Exact location never stays.** Exact coordinates are not stored. GPS and camera-owner fields are removed from every stored image, including pages captured from letters, keeping its pixels and orientation. The earlier object version is deleted from versioned storage. A new photo is shown only to its uploader until this has run. Existing images are cleaned the same way in the background.
+- **A description on request.** A contributor can ask for a short description of a photo. The low-cost model writes it from the image alone. It says only what can be seen, never guesses who someone is, and is kept as derived text beside the photo. It is labelled as written by a machine, is used as the image's alt text, and can be removed and asked for again. With no AI provider or no allowance, the request waits, and nothing else about the photo is affected.
+- **Any member can tell the story of a gallery photo.** An author may attach a photo another member placed in the gallery of the story's legacy to their own story, as an illustration. This grants no access: readers who cannot see that gallery see no trace of it, and the audience preview says so. The photo's owner can detach it from any story they can read, and deleting it removes it everywhere.
+- **Inline photos become attachments.** A photo placed inside a story body is attached to that story as an illustration when its author could attach it by hand. This runs once for existing stories and then on every save, adding only. Without it those photos would look untold.
+- **Photo questions.** The question engine gains a house-lens rule, `photo_untold`, for each gallery photo the caller can see that is attached to no story the caller can read. The card shows the photo and asks for its story. "Tell the story of this photo" opens the edit page with the photo, which is attached when the draft is created. "Say it out loud" opens the recorder with the photo, and the recording's draft carries it. "Talk it through" is not offered, because the biographer cannot see the photo. Answer types become per question.
+- **Google Photos stays out.** Picking from Google Photos moves to a follow-on change, `google-photos-picker`. Apple Photos already works through the device's own picker.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `photo-intake`: selecting and uploading many photos, per-file progress and failure, reading the date and place a file carries, the suggestions and who sees them, removing location from stored files and holding a new photo back until that is done, the cleanup of existing photos, descriptions on request with their visibility, labelling, removal and waiting state, and inline story images becoming illustration attachments (backfill and on save).
+- `photo-intake`: selecting and uploading many photos, per-file progress and failure, reading the date and place a file carries, the suggestions and who sees them, removing location from stored images and holding a new photo back until that is done, the cleanup of existing images, descriptions on request with their visibility, labelling, removal and waiting state, and inline story images becoming illustration attachments (backfill and on save).
 
 ### Modified Capabilities
 
+- `story-attachments`: the attach rule allows a gallery photo of the story's legacy owned by another member, as an illustration, granting nothing. The photo's owner keeps control of it on other members' stories.
+- `media-access`: an attachment by someone other than the owner grants no read access, and an image is readable only by its owner until prepared.
 - `world-questions`:
   - The house lens gains `photo_untold`, and the fixed order includes it.
-  - A question states its answer types per question, and a photo question names its photo.
+  - Answer types are per question. A photo question is answered by `story` or `recording`, and names its photo.
   - A new requirement says photo questions follow media and story visibility.
 - `question-cards`:
   - A photo question card shows the photo and offers "Tell the story of this photo" in place of "Write about it".
-  - "Talk it through" is offered only when the question can be answered by conversation.
+  - "Talk it through" and "Say it out loud" are offered only when the question can be answered that way. "Say it out loud" carries a photo question's photo to the draft.
 - `story-authoring`:
   - The create-affordance requirement covers a photo question opening the edit page with its photo, still without writing.
   - A new requirement says photos shown before the first input are attached when the draft is created.
+- `recording-capture`: a recording capture can name photos to attach to its draft.
 
-`media-upload-integrity`, `story-access` and `world-snapshot` are not modified here. The media read rule and media in the snapshot are owned by `story-attachments`. This change only holds a new photo back from non-uploaders until its details are read, through the media read rule that change defines.
+`media-upload-integrity`, `story-access` and `world-snapshot` are not modified. The snapshot's rules already cover media and attachments. This change only adds the hold-back to the media rule they use.
 
 ## Impact
 
 - **Backend.**
-  - New `app/services/photos/`, holding the file reader, the place lookup, location removal and the description prompt.
-  - Two job handlers registered with C's registry: `photo.details`, and `photo.describe` (the plan names only the second).
-  - A migration adds the file-details columns to `media`.
-  - Media confirm (both the World upload path and `/api/media`) queues `photo.details` for images.
-  - Two data migrations: queueing existing images for preparation, and attaching inline story images.
-  - An inline-image sync on every story content save.
-  - `updateMediaDetails`, and the hold-back condition in A's `can_read_media`, both added here.
+  - New `app/services/photos/`, holding the file reader, the place lookup, location removal, inline-image parsing and the description prompt.
+  - Three job kinds registered with C's registry: `photo.details`, `photo.describe` and the one-shot `story.inline_backfill`. A `requeue` helper in `app/jobs/`.
+  - Two schema migrations: the file-details columns on `media`, and `captures.illustration_media_ids`.
+  - Two data migrations that insert job rows: one per existing image, and the single inline backfill job.
+  - `StorageAdapter.write_bytes`, which deletes the replaced S3 version.
+  - Media confirm queues `photo.details` for images. `media.created` is noted at preparation instead of confirm for images.
+  - The hold-back in `can_read_media` and `readable_media_filters`. The wider attach rule and owner detach in `services/attachments.py`. Non-owner attachments in the view (`world_snapshot.py`) and the preview (`story_audience.py`).
+  - Inline-image sync after each of the six story content writes.
   - `app/data/geonames/`: a trimmed GeoNames town table under CC BY 4.0, with attribution.
-  - The question engine gains the `photo_untold` rule, catalog entries, a `media_id` on the gap and answer types per question.
+  - The question engine gains the `photo_untold` rule, a catalog entry, `media_id` on the gap, and answer types per rule.
 - **AI.**
-  - Descriptions use `claude-haiku-5-5` through C's `generate()` with image input.
+  - Descriptions use `claude-haiku-5-5` through C's `generate()` with image input, gated by C's `llm_images` provider check.
   - Each one writes an `ai_usage_events` row.
-  - A new rate-limit bucket, `photo_describe`.
-  - No other model calls; reading file details calls no model.
-- **Contract.** New experimental World operations for a photo's details and description. `WorldQuestionGap` gains `media_id`. Regenerated `contracts/world-v1.openapi.json` and `apps/web/src/sdk/world/schema.d.ts`.
+  - A new rate-limit bucket, `photo_describe` (30 an hour).
+  - No other model calls. Reading file details calls no model.
+- **Contract.** New experimental World operations: `getMedia`, `updateMediaDetails`, `retryMediaPreparation`, `requestMediaDescription` and `removeMediaDescription`. `WorldMedia.preparing`, `WorldQuestionGap.media_id` and `illustrations` on recording `createCapture` are added. `attachMedia` and `detachMedia` change rules, not shapes. Regenerated `contracts/world-v1.openapi.json` and `apps/web/src/sdk/world/schema.d.ts`.
 - **Web.**
-  - A new bulk uploader in `features/media/` replaces `MediaUploader` in the legacy Media section.
-  - The details panel gains suggestions, a "still preparing" state and the description.
-  - `QuestionCard` gains a photo variant, and `StoryEditPage` takes photos from navigation state.
-- **Dependencies.** Pillow, from C. No new service, no geocoding API, no new infrastructure.
+  - A new bulk uploader and `useGalleryUpload` hook in `features/media/` replace `MediaUploader` in the legacy Media section. A `putUploadWithProgress` is added to the World SDK.
+  - The details panel gains suggestions, a "still preparing" state and the description, replacing the "AI Insights / Coming soon" placeholder.
+  - `QuestionCard` gains a photo variant and shows "Talk it through" only when the question allows it.
+  - `StoryEditPage` takes photos from navigation state into `AttachmentStrip` as pending tiles. `RecordingPage` shows the photo and sends it with the capture.
+  - The audience preview says when a photo on the story is visible only to its gallery's members.
+  - A "Credits" section on the About page.
+- **Dependencies.** Pillow, already added by C. No new service, no geocoding API, no new infrastructure.
 - **Cost.**
   - A description is one image plus a short answer on the low-cost tier, about $0.002–0.004 each at current Haiku-class prices, to confirm at apply time.
-  - Reading details is CPU and one object read and rewrite per photo, run one at a time by the jobs worker.
-- **Docs.** A photos section in `apps/docs/docs/developer-guide/world-api.md`. GeoNames attribution in the docs and the app's credits.
+  - Reading details is CPU plus one object read, rewrite and version delete per image, run one at a time by the jobs worker.
+- **Docs.** A photos section in `apps/docs/docs/developer-guide/world-api.md`. A new credits page in the docs site.
 
 ## Non-goals
 
@@ -69,51 +81,23 @@ Families keep their memories in photos long before anyone writes them down. Toda
 - Turning a photo's date or place into knowledge-layer events or places. Knowledge is gathered from stories only (principle 10). A photo's place reaches the knowledge layer when someone tells its story.
 - Recognizing faces or naming the people in a photo. Tagging people stays manual.
 - Descriptions for every photo automatically, descriptions in AI conversation context, and talking a photo through with the biographer. Each needs the image or its text in the chat path, which is a later change.
+- A gallery photo becoming readable to a story's readers through the story. Attaching another member's photo grants nothing. Widening that is a separate audience decision.
+- A "choose from the gallery" picker on the edit page, and photos on page captures.
+- A "remove from gallery" operation. Only deleting a photo exists today.
 - Albums, sorting by date taken, or a timeline of photos.
 - Raising the 10 MB image cap.
+- Bedrock guardrails on `generate()`.
 
-## Open Questions
+## Owner decisions
 
-Each needs an owner decision before apply. Options and recommendations are argued in design.md.
+On 2026-12-13 the owner chose the recommended option for decisions 1–7, chose 8b against the recommendation, and chose 9a. Options and reasoning are in design.md.
 
-1. **What happens to the date a photo carries?** (design D2)
-   - (a) Offer it to the uploader as a suggestion they can use or dismiss.
-   - (b) Fill `date_taken` automatically when it is empty.
-   - (c) Ignore it.
-
-   Recommendation: **(a)**. Re-photographed prints and scans carry the wrong date. Only the uploader knows.
-2. **What happens to a photo's GPS position?** (design D3)
-   - (a) Turn it into a town-level place name using an offline GeoNames table. Offer that to the uploader only. Remove GPS from the stored file, and store no coordinates.
-   - (b) As (a), but with a hosted reverse geocoder behind an adapter.
-   - (c) Discard it and remove it from the file, with no suggestion.
-   - (d) Keep the file as uploaded, and show nothing.
-
-   Recommendation: **(a)**. It works self-hosted, a town is coarse enough not to point at a living person's house, and the file can no longer leak it.
-3. **Is a new photo held back from other members until its location is removed?** (design D4)
-   - (a) Yes. Only the uploader sees it until the details job has run, usually within seconds, with a "still preparing" state.
-   - (b) No. It is visible at once, and removal follows.
-
-   Recommendation: **(a)**. Under (b) any member can download the exact location during the gap or while the worker is down. Existing photos stay visible while the backfill cleans them.
-4. **When is a photo described?** (design D6)
-   - (a) Only when a contributor asks.
-   - (b) Every image on upload.
-   - (c) Automatically once a photo is attached to a story.
-
-   Recommendation: **(a)**. A bulk upload of 300 photos under (b) is unmetered spend before `ai-usage-allowance` exists, for text nobody may read.
-5. **How many photos in one selection?** (design D1)
-   - (a) 50.
-   - (b) 200.
-   - (c) No limit.
-
-   Recommendation: **(a)**. It keeps one batch to a few minutes on a phone. Members can choose again.
-6. **Can a photo question be talked through with the biographer?** (design D7)
-   - (a) No. Story only, until the chat path can carry an image.
-   - (b) Yes, by sending the photo's description, when one exists, as context.
-   - (c) Yes, as a text-only conversation about "a photo".
-
-   Recommendation: **(a)**.
-7. **Does the Google Photos picker belong in this change?** (design D9)
-   - (a) A follow-on change, `google-photos-picker`.
-   - (b) Here, behind a flag.
-
-   Recommendation: **(a)**. It needs a second Google OAuth scope that Keycloak sign-ins cannot provide, server-side download with a short-lived token, and possibly app verification (unconfirmed). Its downloads drop location anyway.
+1. **The date a photo carries** (design D2). **(a) A suggestion to the uploader**, who uses or dismisses it. Not chosen: (b) fill `date_taken` when empty; (c) ignore it.
+2. **A photo's GPS position** (design D3). **(a) A town-level name from an offline GeoNames table**, offered to the uploader only, with GPS removed from the file and no coordinates stored. Not chosen: (b) a hosted reverse geocoder; (c) remove with no suggestion; (d) leave the file alone.
+3. **Holding a new photo back** (design D4). **(a) Yes.** Only the uploader sees it until its location is removed. Not chosen: (b) visible at once.
+4. **When a photo is described** (design D6). **(a) Only when a contributor asks.** Not chosen: (b) every image on upload; (c) on first attachment.
+5. **Photos per selection** (design D1). **(a) 50.** Not chosen: (b) 200; (c) no limit.
+6. **"Talk it through" on a photo question** (design D8). **(a) No**, until the chat path can carry an image. Not chosen: (b) seed with the description; (c) a text-only conversation.
+7. **Google Photos picker** (design D12). **(a) A follow-on change, `google-photos-picker`.** Not chosen: (b) here, behind a flag.
+8. **Whose photos get a photo question** (design D7). Raised by the re-check: `story-attachments` let an author attach only their own media, so a question about someone else's photo could never be answered by attaching it. **(b) Any gallery photo.** Any author may attach a gallery photo of the story's legacy to their own story as an illustration, granting nothing, with the owner able to detach it. Not chosen: (a) the uploader's own photos only (recommended, keeping A's rule untouched); (c) record the photo on the response without attaching it.
+9. **"Say it out loud" on a photo question** (design D8, D9). Raised by the re-check: `recording-to-story` offers it on every question. **(a) Yes.** The recording capture names the photo, and its draft attaches it. Not chosen: (b) writing only.

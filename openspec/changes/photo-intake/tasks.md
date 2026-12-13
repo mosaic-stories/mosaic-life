@@ -1,95 +1,199 @@
-Each group below is one PR (< 400 LOC, not counting the generated GeoNames table or regenerated contract files). Routing tags follow [Task routing](../../../docs/developer/SPEC-DRIVEN-WORKFLOW.md#task-routing). Cross-change dependencies name the change: A is `story-attachments`, C is `page-to-story`. Items assume the recommended option for every open question. Revise them after the owner answers.
+Each group below is one PR (< 400 LOC, not counting fixtures, the generated GeoNames table or regenerated contract files). Routing tags follow [Task routing](../../../docs/developer/SPEC-DRIVEN-WORKFLOW.md#task-routing). A (`story-attachments`), B (`story-told-by`), C (`page-to-story`) and D (`recording-to-story`) are all merged, so only dependencies within this change are listed. Items follow the owner decisions recorded in the proposal on 2026-12-13.
 
-## 1. Media columns and town table (PR 1)
-Depends on: A (media read rule merged), C (jobs and Pillow merged). Parallel with: 5, 7.
+## 1. Media columns, town table and credits (PR 1)
+Parallel with: 7, 10.
 
-- [ ] 1.1 [sonnet] Add `prepared_at`, `details_read_at`, `suggested_taken_on` and `suggested_place` to `Media`. Write the Alembic revision with `prepared_at = created_at` for existing rows, and make confirm set `prepared_at` for non-image media. Verify with `alembic upgrade head`, `downgrade -1` and `upgrade head` on the compose database, then run `just validate-backend`
-- [ ] 1.2 [sonnet] Add `scripts/build_geonames_table.py`. It downloads `cities15000`, `admin1CodesASCII` and `countryInfo`, writes `app/data/geonames/towns.tsv.gz` (name, region, country, lat, lon) with a header recording source, licence (CC BY 4.0) and date, and commits the output. Add `app/services/photos/places.py`: a cached loader plus `nearest_place(lat, lon)` applying the 50 km and 150 km bands in design D3. Verify with tests for a point in Dayton, a point at sea, a point 100 km from any town and a point near a border, then run `just validate-backend`
-- [ ] 1.3 [haiku] Add the GeoNames attribution to `apps/docs/docs/` (credits page) and to the web app's about or credits text. Verify that `just docs-build` succeeds
+- [ ] 1.1 [sonnet] Add `prepared_at`, `details_read_at`, `suggested_taken_on` and `suggested_place` to `Media`. Write the Alembic revision on head `c71e9a01ce14`, setting `prepared_at = created_at` for existing rows. Make `confirm_multipart` (`services/media.py`) set `prepared_at` for recordings. Verify with `alembic upgrade head`, `downgrade -1` and `upgrade head` on the compose database, then run `just validate-backend`
+- [ ] 1.2 [sonnet] Add `scripts/build_geonames_table.py`. It downloads `cities15000`, `admin1CodesASCII` and `countryInfo`, and writes `app/data/geonames/towns.tsv.gz` (name, region, country, lat, lon) with a header recording source, licence (CC BY 4.0) and date. Commit the output. Add `app/services/photos/places.py`: a cached loader plus `nearest_place(lat, lon)` applying the 50 km and 150 km bands in design D3. Verify with tests for a point in Dayton, a point at sea, a point 100 km from any town and a point near a border, then run `just validate-backend`
+- [ ] 1.3 [haiku] Add a "Credits" section to `apps/web/src/pages/About.tsx` and a new `apps/docs/docs/reference/credits.md` (linked in `mkdocs.yml`), both attributing GeoNames under CC BY 4.0. Verify that `just docs-build` and `just validate-frontend` succeed
 
-## 2. Reading details and removing location (PR 2)
-Depends on: 1; C (`read_bytes`, handler registry); A (`can_read_media` and its bulk criteria).
+## 2. Reading file details and removing location (PR 2)
+Depends on: 1.
 
-- [ ] 2.1 [opus] Add `app/services/photos/metadata.py`. It reads the date (`DateTimeOriginal`, then `DateTimeDigitized`, ignoring out-of-range values) and decimal GPS from Pillow's `Exif`. Add `app/services/photos/strip.py` for segment-level removal of GPS IFD, `CameraOwnerName`, `BodySerialNumber` and location-bearing XMP, for JPEG APP1, PNG `eXIf`/`iTXt` and WebP RIFF chunks, with no re-encode. Add fixtures: iPhone JPEG, Android JPEG, PNG with `eXIf`, WebP with EXIF, an XMP-only JPEG, and a file with no metadata. Verify with tests that decoded pixels are byte-identical before and after, orientation and date are kept, no GPS or owner or serial tag remains, and an unhandled layout raises rather than returning the input. Then run `just validate-backend`
-- [ ] 2.2 [sonnet] Add `StorageAdapter.write_bytes(path, data, content_type)` to the S3 and local adapters. Have S3 also delete the replaced object version, by `VersionId`, when the bucket is versioned. Verify with adapter tests (moto or a stubbed client for S3, a temporary directory for local)
-- [ ] 2.3 [opus] Register the `photo.details` handler (design D5) at low priority with `max_concurrent` 1. It reads, derives suggestions, strips and writes back when changed, updates `size_bytes`, sets `details_read_at` and `prepared_at`, and notes a `media` world change for each of the photo's legacies when it becomes visible. Queue it with dedupe key `photo.details:{media_id}` from both confirm paths for images. Add the hold-back condition to A's `can_read_media` and its bulk criteria, so non-owners cannot read an image with `prepared_at` null. Add the span, metrics and log from the design's Observability section. Verify with tests that:
-  - another member gets 403 on detail and content, and an absent list entry, before preparation, and access after it
+- [ ] 2.1 [opus] Add `app/services/photos/metadata.py`. It reads the date (`DateTimeOriginal`, then `DateTimeDigitized`, ignoring out-of-range values) and decimal GPS from Pillow's `Exif`. Add `app/services/photos/strip.py` for segment-level removal of the GPS IFD, `CameraOwnerName`, `BodySerialNumber` and location-bearing XMP in JPEG APP1, PNG `eXIf`/`iTXt` and WebP RIFF chunks, with no re-encode. Add fixtures: iPhone JPEG, Android JPEG, PNG with `eXIf`, WebP with EXIF, an XMP-only JPEG, and a file with no metadata. Verify with tests that:
+  - decoded pixels are byte-identical before and after
+  - orientation and date are kept
+  - no GPS, owner or serial tag remains
+  - an unhandled layout raises rather than returning the input
+
+  Then run `just validate-backend`
+- [ ] 2.2 [sonnet] Add `write_bytes(path, data, content_type)` to the `StorageAdapter` ABC and both adapters. On S3, read the current `VersionId` with `head_object`, put the object, then delete that version by `VersionId` when the bucket is versioned. Verify with adapter tests: a temporary directory for local, and a stubbed client for S3 versioned and unversioned. Then run `just validate-backend`
+
+## 3. The `photo.details` job and holding photos back (PR 3)
+Depends on: 2.
+
+- [ ] 3.1 [opus] Register `photo.details` (design D5) with `priority=50` and `max_concurrent=1`, and import its module from `app/main.py`. It:
+  - reads the file, and derives suggestions only when `details_read_at` is null and the media is not `from_capture`
+  - strips and writes back when anything changed, and updates `size_bytes`
+  - sets `details_read_at` and `prepared_at`
+  - notes `media.created` for each gallery legacy when it releases the photo
+
+  Queue it from `confirm_upload` for images, with dedupe key `photo.details:{media_id}`, and stop noting `media.created` there for images. Add the hold-back to `can_read_media` and `readable_media_filters` (non-owners cannot read an image whose `prepared_at` is null). Add the span, metrics and log from the design. Verify with tests that:
+  - another member gets 404 on detail and content, finds no list or snapshot entry, and sees no sync change before preparation, and gets all of them after it
   - the owner sees the photo throughout
+  - a captured page is stripped and gets no suggestions
   - a failing strip leaves the photo held back after the last attempt
   - re-running the job never refills a dismissed suggestion
   - no coordinates are stored or logged
+  - the world tripwire passes
 
   Then run `just validate-backend`
-- [ ] 2.4 [opus] Write the data migration that inserts one `photo.details` job for each existing image whose `details_read_at` is null, using the dedupe key, and leaves `prepared_at` untouched. Verify on a compose database seeded with images that the migration is idempotent, its downgrade deletes only queued jobs of this kind, existing photos stay visible to members throughout, and the worker drains the jobs
+- [ ] 3.2 [sonnet] Add `requeue(db, job)` to `app/jobs/`: under a row lock it resets a `failed` job to `queued` with `attempts = 0`, `run_after = now` and no error, and refuses any other status. Verify with tests for failed, running and succeeded jobs, then run `just validate-backend`
+- [ ] 3.3 [opus] Write the data migration that inserts one `photo.details` job row per confirmed image with `details_read_at` null. Use the job table's columns directly (kind, `status='queued'`, priority 50, payload, `max_attempts` 5, dedupe key) with `ON CONFLICT DO NOTHING`, and leave `prepared_at` untouched. Its downgrade deletes only queued jobs of this kind. Verify on a compose database seeded with images, including a captured page, that:
+  - the migration is idempotent
+  - existing photos stay visible to members throughout
+  - the worker drains the jobs and the files lose their GPS
 
-## 3. Details in the contract (PR 3)
-Depends on: 2; A (World media read).
+## 4. Photo details in the contract (PR 4)
+Depends on: 3.
 
-- [ ] 3.1 [sonnet] Add `preparing`, `preparation_failed` and owner-only `suggestions` to A's World media read. Add `updateMediaDetails` (PATCH `…/details`, with dismiss limited to the owner; A ships no media update) and `retryMediaPreparation` (POST `…/preparation`, owner only, failed only). Verify with route tests for owner, another member, an admirer and a non-member, that suggestions never appear to non-owners, and that dismissing clears the column. Then run `just validate-backend`
-- [ ] 3.2 [haiku] Run `just world-openapi` and `just world-sdk`, add SDK wrappers in `apps/web/src/sdk/world/`, and commit. Verify that the `world-contract` check passes locally, then run `just validate-backend` and `just validate-frontend`
+- [ ] 4.1 [sonnet] Add World `getMedia` (GET `…/media/{media_id}`), returning `WorldMedia` with owner-only `preparing`, `preparation_failed` and `suggestions`. Add `WorldMedia.preparing` to the snapshot for the owner. Add `updateMediaDetails` (PATCH `…/details`, edit under `require_media_manage`, dismiss owner only, notes `media.updated`) and `retryMediaPreparation` (POST `…/preparation`, owner only, 409 unless failed, using `requeue`). Verify with route tests for the owner, another member, an admirer and a non-member, that suggestions never appear to non-owners, and that dismissing clears the column. Then run `just validate-backend`
+- [ ] 4.2 [haiku] Run `just world-openapi` and `just world-sdk`, add SDK wrappers in `apps/web/src/sdk/world/`, and commit. Verify that the `world-contract` check passes locally, then run `just validate-backend` and `just validate-frontend`
 
-## 4. Descriptions (PR 4)
-Depends on: 2; C (`generate()` with image input, `derived_texts` with `requested_by_user_id`, `listDerivedTexts`, `ai_usage_events`, job priority, image fitting helper). Parallel with: 5.
+## 5. Descriptions (PR 5)
+Depends on: 4.
 
-- [ ] 4.1 [owner] Review the description prompt in design D6 for faithfulness and tone, and approve the model and price estimate in the proposal's Impact section
-- [ ] 4.2 [sonnet] Add `app/services/photos/describe.py` with the prompt as a module constant, `PHOTO_DESCRIPTION_MODEL_ID` (default `claude-haiku-5-5`), and the `photo.describe` handler (D6), registered at low priority with `max_concurrent` 1. It writes `derived_texts(kind=description, requested_by_user_id)` and an `ai_usage_events` row for the requester, and it waits through C's `waiting` state when no provider is configured. Add the `photo_describe` rate-limit bucket (30 per hour). Verify with tests using a fake provider: one ledger row with `images=1`, waiting with no provider and the photo unaffected, and the dedupe key preventing a second description
-- [ ] 4.3 [sonnet] Add `requestMediaDescription` (202, contributor or owner only, 429 with `Retry-After`) and `removeMediaDescription` (requester or owner), and add `description_status`, `can_describe` and `can_remove_description` to A's World media read. The text itself is read through C's `listDerivedTexts`. Verify with route tests for each role and for removal by a third member being refused, then regenerate the contract and SDK as in 3.2 and run `just validate-backend`
-- [ ] 4.4 [main] With a real provider in the compose stack, describe three fixtures (people at a picnic, a handwritten sign, a landscape) and record whether each description names no one, transcribes the sign and stays under 80 words. Adjust the prompt with the owner if not
+- [ ] 5.1 [owner] Review the description prompt in design D6 for faithfulness and tone, and approve the model and price estimate in the proposal's Impact section
+- [ ] 5.2 [sonnet] Add `app/services/photos/describe.py` with the prompt as a module constant, `PHOTO_DESCRIPTION_MODEL_ID` (default `claude-haiku-5-5`), and the `photo.describe` handler (D6): `priority=60`, `max_concurrent=1`, `needs_provider="llm_images"`, no dedupe key. It fits the image with `prepare_page_image`, calls `generate()` with `max_tokens=300`, writes `derived_texts(kind=description, requested_by_user_id)`, and calls `record_usage(operation="photo.describe", images=1, …)`. Add `PHOTO_DESCRIBE` to `config/ai_rate_limits.py`. Add a `delete_derived_text` service. Verify with tests using a fake provider:
+  - one ledger row with `images=1`
+  - waiting with no provider, with the photo unaffected
+  - a second request while one is queued, or after one is ready, starts no job
+  - a request after removal writes a new description
 
-## 5. Inline images become attachments (PR 5)
-Depends on: A (attach service and `story_attachments`). Parallel with: 2, 3, 4.
+  Then run `just validate-backend`
+- [ ] 5.3 [sonnet] Add `requestMediaDescription` (202; contributor or owner only; 429 with `Retry-After`; returns the current state when one exists or is on its way, under a media row lock) and `removeMediaDescription` (requester or owner). Add `description_status`, `can_describe` and `can_remove_description` to `getMedia`. Verify with route tests for each role and for removal by a third member being refused, then regenerate the contract and SDK as in 4.2 and run `just validate-backend`
+- [ ] 5.4 [main] With a real provider in the compose stack, describe three fixtures (people at a picnic, a handwritten sign, a landscape). Record whether each description names no one, transcribes the sign and stays under 80 words. Adjust the prompt with the owner if not
 
-- [ ] 5.1 [opus] Add `app/services/photos/inline.py` (design D7a). It extracts media ids from a story body: `/api/media/{uuid}/content` and the direct storage forms, sharing a parser with `normalize_media_urls_for_story_content` in `services/story.py`. It also decides which ids may be attached: an existing image owned by the story's author and not already attached. Verify with tests for each URL form, someone else's media, audio media, a missing id, duplicates and order, then run `just validate-backend`
-- [ ] 5.2 [sonnet] Call the sync after every content write (story create and update, version restore, evolution accept), in the same transaction. It adds `illustration` attachments through A's attach service and never detaches. Verify with tests on each path, that a removed inline image stays attached, that someone else's image is skipped, and with the world tripwire, then run `just validate-backend`
-- [ ] 5.3 [opus] Write the backfill data migration. It walks every story in batches, applies 5.1's rule, attaches through A's service with positions following body order, logs counts of attached and skipped (never ids or text), and has a no-op downgrade. Verify on a seeded compose database that a second run adds nothing, that another member can open an inline photo of a public story only after the run, and that the migration completes on a database with 1,000 stories
+## 6. Another member's gallery photo on a story (PR 6)
+Depends on: 3.
 
-## 6. Photo questions (PR 6)
-Depends on: 2, 5; A (snapshot `WorldMedia` with `in_gallery`, and `attachments`). Parallel with: 4.
+- [ ] 6.1 [opus] Widen `attach()` in `services/attachments.py` (design D7). Besides the author's own media, accept as `illustration` only a confirmed, prepared image the author may read, in the gallery of one of the story's legacies, that is not a recording or `from_capture`. Set `added_by` to the attaching user. Let `detach()` accept the media owner for attachments of their own media. Keep `can_read_media`'s story-reader path and `readable_media_filters` counting only `added_by = owner_id`. Verify with tests:
+  - attaching another member's gallery photo succeeds
+  - the same photo from outside the story's galleries, or with role `source`, gets 422
+  - a linked-legacy reader of the story gets 404 for the photo and sees no attachment in the list
+  - a gallery member sees it on the story
+  - the owner can detach it, and a third member cannot
+  - deleting the photo removes it from another member's draft
+  - the world tripwire passes
 
-- [ ] 6.1 [sonnet] Add the `photo_untold` rule entry to `app/config/question_catalog.yaml` (phrasings without `{entity}`, and a reason), and have the catalog loader accept it in `RULE_NAMES` with its placeholder set. Mark the copy for owner review. Verify with catalog tests, then run `just validate-backend`
-- [ ] 6.2 [opus] Add the `photo_untold` rule over `view.media` and `view.attachments` (design D7). Add `media_id` to `GapCandidate`, `RankedGap` and `WorldQuestionGap`, rename `question_key`'s `node_id` parameter to `subject`, give the rule `answer_with=("story",)`, and order it after `object_untold` by newest photo. Verify with tests on the real view:
-  - a gallery photo with no story fires for an advocate
-  - a photo attached to a readable published story does not fire
+  Then run `just validate-backend`
+- [ ] 6.2 [sonnet] In `compute_world_view`, list on each readable story every attachment whose media the caller may read, including non-owner attachments. Add `owned_by_other` to each file in `compute_story_audience`. List such attachments by media id without the file in the author's export. Verify with snapshot tests for a gallery member, a linked-legacy reader and a 304 when an unseen non-owner attachment is added, plus audience and export tests. Then regenerate the contract and SDK as in 4.2 and run `just validate-backend`
+- [ ] 6.3 [sonnet] In the web audience preview, say "Only members of {legacy} can see this photo" for a file with `owned_by_other`. Verify with component tests, then run `just validate-frontend`
+
+## 7. Inline images become attachments (PR 7)
+Depends on: 6.1 for the gallery-photo case. The own-media case can merge first, behind the same helper.
+
+- [ ] 7.1 [opus] Add `app/services/photos/inline.py` (design D10). It extracts media ids from Markdown image links in a story body, for `/api/media/{uuid}/content` (absolute or relative) and the direct storage form, sharing a regex with `normalize_media_urls_for_story_content`. It decides eligibility with the same check `attach()` uses. Verify with tests for:
+  - each URL form
+  - the author's own image
+  - another member's gallery photo
+  - another member's private photo
+  - audio
+  - a missing id
+  - duplicates and order
+  - the 50-attachment cap
+
+  Then run `just validate-backend`
+- [ ] 7.2 [sonnet] Add `sync_inline_attachments(db, story)` and call it, in the same transaction, after each content write: `add_story`, `update_story`, `story_version.create_version`, `restore_version`, `promote_draft_at_boundary` and `story_evolution._restore_base_version`. It adds `illustration` attachments through `attach()` and never detaches. Verify with tests on each path, that a removed inline image stays attached, that an ineligible image is skipped, and with the world tripwire. Then run `just validate-backend`
+- [ ] 7.3 [opus] Register the one-shot `story.inline_backfill` kind. It walks stories by id in batches of 200 with a cursor in its payload, applies 7.1's rule through `attach()`, heartbeats, reschedules between batches, and logs counts only. Write the data migration that inserts its single job row with dedupe key `story.inline_backfill:v1`. Verify on a seeded compose database that:
+  - a second run adds nothing
+  - a member who can read a published story but is in no gallery can open its author's inline photo only after the run
+  - the run completes on 1,000 stories
+
+## 8. Photo questions (PR 8)
+Depends on: 3, 6.2, 7.
+
+- [ ] 8.1 [owner] Review the `photo_untold` phrasings and reason in design D8
+- [ ] 8.2 [sonnet] Add the `photo_untold` entry to `app/config/question_catalog.yaml` (no `{entity}`) and to `RULE_NAMES` in `catalog.py`, after `object_untold`. Verify with catalog tests, then run `just validate-backend`
+- [ ] 8.3 [opus] Add the `photo_untold` rule (design D8) over `view.media` and `{a.media_id for s in view.stories for a in s.attachments}`. Add `media_id` to `GapCandidate`, `RankedGap` and `WorldQuestionGap`. Rename `gap_key`'s `node_id` to `subject`. Add `RULE_ANSWERS` so this rule's questions carry `("story", "recording")`. Order within the rule by newest photo. Verify with tests on the real view:
+  - a gallery photo with no story fires for an advocate who did not upload it
+  - a photo attached to a readable published story, by its owner or by another author, does not fire
   - a photo attached only to another member's `personal` story fires, with an identical body and ETag before and after that attachment
   - a photo visible only through an unreadable story is absent
   - a held-back photo fires for no one
   - keys are equal across members and do not contain the media id
+  - other questions keep all three answer types
   - an admirer gets an empty list
 
   Then run `just validate-backend`
-- [ ] 6.3 [haiku] Regenerate the contract and SDK as in 3.2, and update the World API fixtures in `features/knowledge/testing.ts` and `sdk/world/testing.ts` with a photo question. Run `just validate-frontend`
+- [ ] 8.4 [haiku] Regenerate the contract and SDK as in 4.2. Add a photo question to the inline fixtures in `features/questions/components/QuestionCard.test.tsx` and `features/questions/hooks/useQuestions.test.ts`, and update their `answer_with` values to include `recording`. Run `just validate-frontend`
 
-## 7. Web: bulk uploader (PR 7)
-Depends on: A (World upload and confirm operations and SDK wrappers). Parallel with: 1–6.
+## 9. Recording captures carry photos (PR 9)
+Depends on: 6.1.
 
-- [ ] 7.1 [sonnet] Add `features/media/components/BulkPhotoUploader.tsx` and a `useBulkUpload` hook (design D1). It provides `multiple` selection and drop, a cap of 50 with a calm overflow line, per-file client checks with a HEIC message, three concurrent transfers through `XMLHttpRequest` with `upload.onprogress`, World request and confirm through the SDK, per-file states, retry and remove, a leave-page prompt while uploads run, and cache insertion on confirm. Use inline `role="status"` text, not toasts. Verify with component and hook tests: twelve files, one failure then retry, 60 files, HEIC, a network error mid-transfer, and the leave prompt. Then run `just validate-frontend`
-- [ ] 7.2 [sonnet] Replace `MediaUploader` with `BulkPhotoUploader` in `MediaSection` for members who can add media, and leave `ImagePicker` and the editor toolbar alone. Show "Preparing" on the uploader's own thumbnails while `preparing` is true (once group 3 has merged; until then, hide the badge). Verify with `MediaBrowser`/`MediaSection` tests, add a Playwright scenario uploading three files with mocked routes, then run `just validate-frontend`
+- [ ] 9.1 [sonnet] Add `illustrations: list[UUID]` (max 10) to `RecordingCaptureCreate` and a nullable `captures.illustration_media_ids` JSON column (migration). Check each id with `attach()`'s rule at create (422 before anything is stored). In `capture/draft.py`, attach each id as `illustration` after the source, skipping and logging any that no longer pass. Verify with tests for a gallery photo, a photo the member may not attach (422, nothing stored), and a photo deleted before the draft. Regenerate the contract and SDK as in 4.2, then run `just validate-backend`
 
-## 8. Web: photo details panel (PR 8)
-Depends on: 3, 4.
+## 10. Web: bulk uploader (PR 10)
+Parallel with: 1–9. 10.2's badge waits for 4.2.
 
-- [ ] 8.1 [sonnet] In `MediaDetailPanel`, for the uploader only, show the date and place suggestions with "Use" and "Dismiss" (Use writes the formatted value and dismisses). Show "Preparing" and "We couldn't prepare this photo" with "Try again" and "Remove". Show the description under "Described automatically", with "Describe this photo" for contributors, a calm waiting line, and "Remove" for the requester or owner. Use the description as `alt` in `MediaThumbnail` and the panel, falling back to caption, then "Photo". Verify with panel tests for the owner, another member, an admirer, waiting and failed states, then run `just validate-frontend`
+- [ ] 10.1 [sonnet] Add `putUploadWithProgress(upload, file, {signal, progress})` to `sdk/world/attachments.ts` using `XMLHttpRequest`, with no ETag requirement. Add `features/media/hooks/useGalleryUpload.ts` (design D1), shaped like `useAddPhotos` but with three concurrent transfers, `gallery: true`, and no attach. Add `features/media/components/BulkPhotoUploader.tsx`: `multiple` selection, drag and drop kept from `MediaUploader`, a cap of 50 with a calm overflow line, per-file client checks with a HEIC message, per-file states and progress, retry and remove, a leave-page prompt while uploads run, and `mediaKeys.list` invalidation on each confirm. Use inline `role="status"` text, not toasts. Verify with hook and component tests:
+  - twelve files
+  - one failure, then retry
+  - 60 files
+  - HEIC
+  - a network error mid-transfer
+  - the leave prompt
 
-## 9. Web: photo question card and edit page (PR 9)
-Depends on: 6; A (attachment list component and World attach operation).
+  Then run `just validate-frontend`
+- [ ] 10.2 [sonnet] Replace `MediaUploader` with `BulkPhotoUploader` in `MediaSection`. Leave `ImagePicker`, the editor toolbar and `MediaTool` alone. Show "Preparing" on the uploader's own thumbnails while `preparing` is true (once 4.2 has merged). Verify with `MediaSection` tests, add a Playwright scenario uploading three files with mocked routes, then run `just validate-frontend`
 
-- [ ] 9.1 [sonnet] Give `QuestionCard` a photo variant. When `gap.media_id` is set, show the photo through the World media read with caption, date and location, use the description as alt text, show "Tell the story of this photo", hide "Talk it through", and move to the next question when the photo is gone. Verify with component tests for both variants, the missing photo, and no count shown
-- [ ] 9.2 [sonnet] Have `StoryEditPage` accept `attachMediaIds` in navigation state. It shows the photos above the body with A's attachment list in a not-yet-attached state, with remove. On first input it creates the draft, attaches each photo as `illustration` through the SDK, then records the answer. A failed attach keeps the draft and shows a retry. Verify with edit-page tests (no write before first input, attach after create, attach failure keeps text, removed photo not attached), add a Playwright scenario from the photo card, then run `just validate-frontend`
+## 11. Web: photo details panel (PR 11)
+Depends on: 4, 5.
 
-## 10. Docs (PR 10)
-Depends on: 3, 4, 5, 6.
+- [ ] 11.1 [sonnet] In `MediaDetailPanel`, read the photo through `getMedia`. For the uploader only:
+  - show the date and place suggestions with "Use" and "Dismiss" (both through `updateMediaDetails`)
+  - show "Preparing", and "We couldn't prepare this photo" with "Try again" and "Remove"
 
-- [ ] 10.1 [haiku] Add a photos section to `apps/docs/docs/developer-guide/world-api.md` covering preparation and hold-back, suggestions, `updateMediaDetails`, descriptions and their waiting state, photo questions with `media_id` and answer types, and inline images becoming attachments. Update `CLAUDE.md`'s World API paragraph only if a rule there changes. Verify that `just docs-build` succeeds
+  For everyone who can read it, replace the "AI Insights / Coming soon" placeholder with the description under "Described automatically". Offer "Describe this photo" when `can_describe`, a calm waiting line, and "Remove" when `can_remove_description`. Use the description as `alt` in `MediaThumbnail` and the panel, falling back to the caption, then "Photo". Verify with panel tests for the owner, another member, an admirer, and the waiting and failed states, then run `just validate-frontend`
 
-## 11. Verification and archive
-Depends on: 1–10.
+## 12. Web: photo question card, edit page and recorder (PR 12)
+Depends on: 8, 9; 4.2 for `getMedia`.
 
-- [ ] 11.1 [main] In the compose stack, as an `advocate`, upload twelve photos to a legacy, including one iPhone JPEG with GPS, one scan with no EXIF and one HEIC. Record the per-file progress, the HEIC message, and the time until each photo stopped "Preparing". Download the iPhone photo and record with `exiftool` (or Pillow) that it has no GPS and the same orientation
-- [ ] 11.2 [main] As a second member, open the gallery during preparation of a new upload and record that the photo is absent and its content URL is refused. Record that it appears afterwards, and that no suggestion is visible to this member
-- [ ] 11.3 [main] As the uploader, use the date suggestion on one photo and dismiss the place on another. Record the result for both members, and that the knowledge layer gained no entity or claim
-- [ ] 11.4 [main] Ask for a description of the picnic fixture. Record the text, the "Described automatically" label, the `ai_usage_events` row and the alt text. With the provider unset, record the waiting line
-- [ ] 11.5 [main] Open Overview and the legacy sidebar and record the photo question shown, its photo and its controls. Choose "Tell the story of this photo", type a sentence, and record that the draft carries the photo as an illustration and that the question is gone for this member but still offered to the second member. As an `admirer`, record that no photo question is shown
-- [ ] 11.6 [main] Before deploying group 5 locally, write a story with one of your own photos inline and one of another member's. After the backfill, record that only your photo is attached, that a second member can open it from the story, and that removing it from the body leaves it attached
-- [ ] 11.7 [owner] On a current iPhone (record the iOS version), upload a photo through Safari with location on in the picker options, and one with it off. Record whether GPS reached the server (the `had_gps` log field) and that HEIC arrived as JPEG
-- [ ] 11.8 [main] Staging: run both backfills on staging's existing images. Record the job count, drain time, task CPU, RDS CPU and `core_api_photo_details_total`. Download a previously uploaded photo with GPS and record that it no longer has it. Record the inline-image migration's attached and skipped counts
-- [ ] 11.9 [main] Archive the change with `/opsx:archive` after the last PR merges
+- [ ] 12.1 [sonnet] Give `QuestionCard` a photo variant. When `gap.media_id` is set, it:
+  - shows the photo through `getMedia` with caption, date and location, using the description as alt text
+  - labels the write button "Tell the story of this photo" and passes `attachMediaIds`
+  - passes `photo: {media_id}` to the recorder route
+
+  Show "Talk it through" only when `answer_with` includes `conversation`. Move to the next question when the photo is gone. Verify with component tests for both variants, the missing photo, and no count shown
+- [ ] 12.2 [sonnet] Have `StoryEditPage` accept `attachMediaIds` in navigation state and pass them to `AttachmentStrip` as pending tiles marked "Not attached yet", each removable. In `runCreate`, after creating the draft, attach each pending photo through `attachMedia` as `illustration`, then record the answer. A failed attach keeps the draft and shows the strip's existing retry. Verify with edit-page tests (no write before first input, attach after create, attach failure keeps text, removed photo not attached), add a Playwright scenario from the photo card, then run `just validate-frontend`
+- [ ] 12.3 [sonnet] Have `RecordingPage` accept `photo: {media_id}` in its state, show the photo above the question, and send `illustrations: [media_id]` with `createCapture`. Verify with recorder tests that the photo is shown and sent, and that leaving without keeping sends nothing, then run `just validate-frontend`
+
+## 13. Docs (PR 13)
+Depends on: 4, 5, 6, 7, 8, 9.
+
+- [ ] 13.1 [haiku] Add a photos section to `apps/docs/docs/developer-guide/world-api.md`. Cover preparation and hold-back, suggestions, `getMedia` and `updateMediaDetails`, descriptions and their waiting state, attaching another member's gallery photo (grants nothing), photo questions with `media_id` and answer types, `illustrations` on recording captures, and inline images becoming attachments. Update `CLAUDE.md`'s World API paragraph only if a rule there changes. Verify that `just docs-build` succeeds
+
+## 14. Verification and archive
+Depends on: 1–13.
+
+- [ ] 14.1 [main] In the compose stack, as an `advocate`, upload twelve photos to a legacy, including one iPhone JPEG with GPS, one scan with no EXIF and one HEIC. Record:
+  - the per-file progress and the HEIC message
+  - the time until each photo stopped "Preparing"
+  - with `exiftool` (or Pillow), that the downloaded iPhone photo has no GPS and the same orientation
+- [ ] 14.2 [main] As a second member, open the gallery while a new upload is being prepared. Record that:
+  - the photo is absent, its content URL is refused, and a World sync does not contain it
+  - afterwards it appears in all three
+  - no suggestion is visible to this member
+- [ ] 14.3 [main] As the uploader, use the date suggestion on one photo and dismiss the place on another. Record the result for both members, and that the knowledge layer gained no entity or claim
+- [ ] 14.4 [main] Ask for a description of the picnic fixture. Record:
+  - the text, the "Described automatically" label, the `ai_usage_events` row and the alt text
+  - that after removing it a new one can be asked for
+  - with the provider unset, the waiting line
+- [ ] 14.5 [main] As a second member, find a photo question about the first member's photo on the dashboard and in the legacy sidebar. Record the card's photo and controls (no "Talk it through"). Choose "Tell the story of this photo", type a sentence, publish to the legacy, and record:
+  - the story carries the photo as an illustration
+  - the question is gone for this member, and for a third member who can read the story
+  - a reader reaching the story only through a linked legacy sees it without the photo and gets 404 for the photo, and the audience preview named the gallery
+  - the photo's owner can detach it
+
+  As an `admirer`, record that no photo question is shown
+- [ ] 14.6 [main] Choose "Say it out loud" on a photo question, record and keep. Record that the recorder showed the photo, and that the draft carries the recording as source and the photo as illustration. Then delete the photo as its owner and record that it is gone from that draft
+- [ ] 14.7 [main] Before deploying group 7 locally, write a story with one of your own photos inline, one of another member's gallery photos and one of another member's private photos. After the backfill, record that the first two are attached, the third is not, and that removing the first from the body leaves it attached
+- [ ] 14.8 [main] Capture a letter page photographed with a phone that records location. Record that the stored page has no GPS, carries no suggestion, and that the capture's draft and transcription behave as before
+- [ ] 14.9 [owner] On a current iPhone (record the iOS version), upload a photo through Safari with location on in the picker options, and one with it off. Record whether GPS reached the server (the `had_gps` log field) and that HEIC arrived as JPEG
+- [ ] 14.10 [owner] Ask someone who rarely uses a computer to upload a batch, say who will see a new photo and when, tell a photo's story out loud, and remove a description. Record where they needed help, and check their audience prediction from a second account
+- [ ] 14.11 [main] Staging: let both backfills run on staging's existing images and stories. Record:
+  - the job count, drain time, task CPU, RDS CPU and `core_api_photo_details_total`
+  - with `aws s3api list-object-versions`, that a previously uploaded photo with GPS has a single version and no GPS
+  - the inline backfill's attached and skipped counts
+- [ ] 14.12 [main] Staging capacity. With a 5,000-photo gallery, record the questions and snapshot p95. While a 50-photo batch prepares, run a recording capture and a page capture. Record the oldest waiting capture, peak task memory and database connections against the Phase 1 targets, and whether jobs need their own ECS task before prod
+- [ ] 14.13 [main] Archive the change with `/opsx:archive` after the last PR merges

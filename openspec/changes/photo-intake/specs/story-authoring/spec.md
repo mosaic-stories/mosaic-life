@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Create affordances lead to the edit page without writes
-Every story-create affordance (legacy profile "Add Story", dashboard quick action, story-hub legacy picker, question cards on Overview and on the legacy page, draft CTAs) SHALL navigate to the edit page in at most one click and SHALL NOT cause any API write on navigation. Question cards SHALL open the edit page seeded with their question as a quote in the body. A photo question card SHALL also open it with its photo shown above the body, not yet attached to anything.
+Every story-create affordance (legacy profile "Add Story", dashboard quick action, story-hub legacy picker, question cards on Overview and on the legacy page, draft CTAs) SHALL navigate to the edit page in at most one click and SHALL NOT cause any API write on navigation. Question cards SHALL open the edit page seeded with their question as a quote in the body. A photo question card SHALL also open it with its photo shown among the story's photos, marked as not yet attached.
 
 #### Scenario: Clicking Write a Story
 - **WHEN** a user activates any create affordance

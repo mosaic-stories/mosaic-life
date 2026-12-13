@@ -1,22 +1,22 @@
 ## MODIFIED Requirements
 
 ### Requirement: A contributor can read a legacy's open questions
-The World API SHALL offer a read for one legacy that returns open questions for the caller. Each question SHALL carry a stable identifier, its text, its lens (or none), whether it is a gap question or a starter, the ways it can be answered (`story`, `conversation`, or `story` alone for a photo question), and for a gap question the rule, the entity or photo it concerns when there is one, and a written reason. The read SHALL return at most `limit` questions (default 3, maximum 20) and SHALL say whether more exist without stating how many.
+The World API SHALL offer a read for one legacy that returns open questions for the caller. Each question SHALL carry a stable identifier, its text, its lens (or none), whether it is a gap question or a starter, the ways it can be answered, and for a gap question the rule, the entity or photo it concerns when there is one, and a written reason. The ways to answer SHALL be `story`, `conversation` and `recording`, except that a photo question SHALL be answerable by `story` and `recording` only. The read SHALL return at most `limit` questions (default 3, maximum 20) and SHALL say whether more exist without stating how many.
 
 #### Scenario: Contributor asks
 - **WHEN** an `advocate` reads the questions for a legacy that has no home described
-- **THEN** the response includes a gap question with rule `no_home`, no entity, a reason, and answer types `story` and `conversation`
+- **THEN** the response includes a gap question with rule `no_home`, no entity, a reason, and answer types `story`, `conversation` and `recording`
 
 #### Scenario: More questions than the limit
 - **WHEN** a legacy has six open questions for the caller and the caller asks with the default limit
 - **THEN** three questions are returned, `has_more` is true, and no count appears anywhere in the response
 
 #### Scenario: Photo question
-- **WHEN** an `advocate` reads the questions for a legacy with a photo that no readable story carries
-- **THEN** the response includes a gap question with rule `photo_untold`, that photo's identifier, no entity, a reason, and the single answer type `story`
+- **WHEN** an `advocate` reads the questions for a legacy whose gallery holds a photo that no readable story carries
+- **THEN** the response includes a gap question with rule `photo_untold`, that photo's identifier, no entity, a reason, and answer types `story` and `recording`
 
 ### Requirement: House lens finds gaps in the home
-Under the house lens the engine SHALL apply five rules: `no_home` when no visible place is a residence; `home_thin` for each visible residence evidenced by exactly one readable story; `object_untold` for each visible object evidenced by one readable story and having no description; `photo_untold` for each photo the caller can see that is attached to no story the caller can read; `no_objects` when no object is visible. A gap question SHALL stop being returned once its gap is filled in the caller's view.
+Under the house lens the engine SHALL apply five rules: `no_home` when no visible place is a residence; `home_thin` for each visible residence evidenced by exactly one readable story; `object_untold` for each visible object evidenced by one readable story and having no description; `photo_untold` for each prepared photo in the legacy's gallery that the caller can see and that is attached to no story the caller can read; `no_objects` when no object is visible. A gap question SHALL stop being returned once its gap is filled in the caller's view.
 
 #### Scenario: A home is described
 - **WHEN** a story naming the subject's residence is gathered and becomes visible to the caller
@@ -31,7 +31,7 @@ Under the house lens the engine SHALL apply five rules: `no_home` when no visibl
 - **THEN** the caller receives the `no_objects` question
 
 #### Scenario: A photo gets its story
-- **WHEN** a contributor receives `photo_untold` for a photo, and a story the contributor can read is published with that photo attached
+- **WHEN** a contributor receives `photo_untold` for a gallery photo, and a story the contributor can read is published with that photo attached, by any author
 - **THEN** the `photo_untold` question for that photo is no longer returned to them
 
 ### Requirement: Gap questions come before starters in a fixed order
@@ -48,7 +48,7 @@ Gap questions SHALL be ordered by rule (`no_home`, `home_thin`, `object_untold`,
 ## ADDED Requirements
 
 ### Requirement: Photo questions follow media and story visibility
-A `photo_untold` question SHALL be derived only from photos the caller can see under the media read rule, and from attachments to stories the caller can read. A photo still being prepared SHALL NOT produce a question for anyone. An attachment the caller cannot see SHALL NOT remove or change a question, and SHALL NOT change the read's entity tag. A photo question's identifier SHALL be the same for every member and SHALL NOT reveal which photo it concerns.
+A `photo_untold` question SHALL be derived only from gallery photos the caller can see under the media read rule, and from attachments to stories the caller can read. A photo still being prepared SHALL NOT produce a question for anyone. An attachment the caller cannot see SHALL NOT remove or change a question, and SHALL NOT change the read's entity tag. A photo question's identifier SHALL be the same for every member and SHALL NOT reveal which photo it concerns.
 
 #### Scenario: Photo the caller cannot see
 - **WHEN** a photo is visible only through a story the caller cannot read
@@ -61,6 +61,10 @@ A `photo_untold` question SHALL be derived only from photos the caller can see u
 #### Scenario: Photo still being prepared
 - **WHEN** another member's newly uploaded photo is still being prepared
 - **THEN** the caller receives no question about it
+
+#### Scenario: Someone else's photo
+- **WHEN** a contributor can see a gallery photo another member uploaded that no readable story carries
+- **THEN** the contributor receives `photo_untold` for it
 
 #### Scenario: Same photo, two members
 - **WHEN** two contributors who can both see a photo with no readable story read questions

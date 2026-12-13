@@ -121,7 +121,9 @@ Several changes modify the same living spec. The change that archives second reb
 | `media-upload-integrity` | A (declared-size check, confirmation), D (multipart, audio). D's text already includes A's fix |
 | `story-authoring` | A, B, C, E |
 | `story-reading` | A, B |
-| `world-questions`, `question-cards` | D ("Say it out loud"), E (photo questions) |
+| `world-questions`, `question-cards` | D ("Say it out loud"), E (photo questions). E's text already includes D's |
+| `story-attachments`, `media-access` | A, E (another member's gallery photo may be attached as an illustration, granting nothing; images held back until prepared) |
+| `recording-capture` | D, E (a recording capture can name photos for its draft) |
 | `world_changes.ref_type` constraint (migration, not spec) | A adds `media`, B adds `person`; the second to merge lists both |
 
 ## Task routing
