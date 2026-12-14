@@ -192,6 +192,7 @@ Each row is a candidate OpenSpec change with a working name. Planning a phase ma
 | `page-to-story` | A photographed letter becomes a draft with the page kept beside it | Jobs table and worker; derived text; image input on the model path; first ledger rows | "Add a letter or page"; review with the page beside the text |
 | `recording-to-story` | A recording or audio file becomes a draft with the audio kept beside it | Audio media; large resumable upload; transcription adapter | Record or upload; player with transcript; "Say it out loud" on question cards |
 | `photo-intake` | Many photos at once, dated and placed | Read date and place from files; optional Google picker; photo questions | Bulk upload; "Tell the story of this photo" |
+| `story-photo-gallery-and-details` (proposed 2026-12-13, on hold) | A photo added in a story can be opted into a gallery and gets the same details and description as a gallery photo | Add and remove a photo from a gallery; owner-only description for a photo in no gallery | "Add to gallery" and "Remove from gallery"; the story's photo viewer opens the shared details |
 | `export-archive` (working name) | A member can download their contributions and leave a shared legacy | Archive generation and retriable cleanup on the jobs worker; legacy stewardship on account closure | Download, review what will be removed, and hand over management |
 
 ### Phase 2: Connect and curate

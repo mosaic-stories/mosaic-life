@@ -2,7 +2,7 @@
 
 Dec 5, 2026 · @Joe Hewitt
 
-**Status:** planning frame for five drafted capture changes and a proposed sixth change for export and departure. Attachment and teller decisions were recorded on 2026-12-05. The remaining changes have their own approval gates. Each change's proposal and design record the owner's decisions.
+**Status:** planning frame for five drafted capture changes, a follow-on to photo intake (proposed, implementation on hold) and a proposed change for export and departure. Attachment and teller decisions were recorded on 2026-12-05. The remaining changes have their own approval gates. Each change's proposal and design record the owner's decisions.
 
 Read with [design.md](design.md) (the direction), the [brief](../2026-10-platform-direction/brief.md) and [ADR 0003](../../adr/0003-postgres-knowledge-store.md).
 
@@ -17,6 +17,8 @@ Read with [design.md](design.md) (the direction), the [brief](../2026-10-platfor
                      └───────────────────────▶  (E: bulk, EXIF,
  story-told-by ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─▶   photo questions)
    (B, parallel with A; C, D, E preset the teller when B has shipped)
+ E ──▶ story-photo-gallery-and-details
+        (E2, proposed, on hold: add to gallery, details from a story)
  A, B and C ─────────▶ export-archive (F: offline copy and departure)
 ```
 
@@ -27,7 +29,10 @@ Read with [design.md](design.md) (the direction), the [brief](../2026-10-platfor
 | `page-to-story` (C) | A | B (teller preset) | B |
 | `recording-to-story` (D) | A, C | B | E |
 | `photo-intake` (E) | A; C's jobs and derived text for descriptions | B; question engine (shipped) | D |
+| `story-photo-gallery-and-details` (E2) | E merged to `develop`; E's verification (14.x) should finish before E2 starts | none | F |
 | `export-archive` (F, working name) | A's media access and cleanup records, B's person rules, C's worker and derived text | D and E extend archive and withdrawal coverage when they add new data | D, E |
+
+**E2 is pending.** `story-photo-gallery-and-details` was proposed on 2026-12-13 after the first look at E on staging: a photo added in the story editor never reaches the gallery, so it never gets E's details, description or photo questions. It adds an owner-only "Add to gallery" and "Remove from gallery", makes the story's photo viewer open the shared details, and makes descriptions of a photo in no gallery owner-only. The owner approved its proposal and then put implementation on hold. Its artifacts are in `openspec/changes/story-photo-gallery-and-details/`. It is not part of the Phase 1 launch scope unless the owner says so.
 
 A, B and C together deliver the private letter-to-draft flow for evaluation. F is part of the Phase 1 launch scope. A's interim export links require a live account. F delivers the offline copy a departing member can keep.
 
@@ -61,6 +66,7 @@ Each name is owned by one change. Later changes extend, never redefine.
 | `story_teller_declines`, teller confirmation | B | A named member's "remove my name" sticks; naming someone without an account asks for a confirmation that D's recording consent also satisfies |
 | `media.sweep_unfinished` | D | Periodic job on C's worker; also clears A's unconfirmed uploads |
 | Inline images as `illustration` attachments | E | Backfill and on-save sync, so photos used inline do not read as untold |
+| Gallery membership (`addMediaToGallery`, `removeMediaFromGallery`, `getMedia.gallery`) | E2 (pending) | Owner-only add and remove of a photo from a legacy's gallery, with removal dropping other members' attachments that depended on it. Extends E's gallery rule, changes none of it |
 
 **Capture contract.** Principle 18 puts capture in the World API. A owns media upload and attachment operations under `/api/world/v1/legacies/{legacy_id}/...`. C owns `captures` (create, read) there. Only the member who started a capture can poll its status, including after sharing the resulting story. New web surfaces for attaching and capturing go through the World SDK. The existing `/api/media` routes keep serving the gallery.
 
@@ -124,6 +130,7 @@ Several changes modify the same living spec. The change that archives second reb
 | `world-questions`, `question-cards` | D ("Say it out loud"), E (photo questions). E's text already includes D's |
 | `story-attachments`, `media-access` | A, E (another member's gallery photo may be attached as an illustration, granting nothing; images held back until prepared) |
 | `recording-capture` | D, E (a recording capture can name photos for its draft) |
+| `photo-intake` (new in E, not yet archived) | E2 states its rule for describing a photo in no gallery as a requirement in its own `story-photo-details`. Fold the overlap when E archives |
 | `world_changes.ref_type` constraint (migration, not spec) | A adds `media`, B adds `person`; the second to merge lists both |
 
 ## Task routing
