@@ -570,7 +570,7 @@ export type paths = {
         get?: never;
         /**
          * Answer a question or put it away (experimental)
-         * @description **Experimental.** Records the caller's reply to one of their open questions; the latest reply replaces an earlier one. `answered` (with the caller's own `story_id` in this legacy, if they wrote one) hides the question from the caller for good; `put_away` hides it for 30 days. Other members' questions and the legacy's knowledge are unchanged and no world change is recorded. Requires role `advocate` or above (403). 404 unless `question_id` is among the caller's open questions, so replies cannot be planted for arbitrary keys. 422 unless `story_id`, when given, is the caller's own story in this legacy.
+         * @description **Experimental.** Records the caller's reply to one of their open questions; the latest reply replaces an earlier one. `answered` (with the caller's own `story_id` in this legacy, if they wrote one) hides the question from the caller for good; `put_away` hides it for 30 days. Other members' questions and the legacy's knowledge are unchanged and no world change is recorded. Requires role `advocate` or above (403). 404 unless `question_id` is among the caller's open questions, or is the photo question of a photo already attached to the caller's own `story_id` (an attached photo closes its question), so replies cannot be planted for arbitrary keys. 422 unless `story_id`, when given, is the caller's own story in this legacy.
          */
         put: operations["respondToQuestion"];
         post?: never;

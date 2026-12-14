@@ -203,13 +203,14 @@ A member can answer a question or put it away.
 - The latest reply for a question replaces the earlier one, so a member can put a question away and later answer it.
 - A reply is **not knowledge**. It is a row in `question_responses` (member, legacy, question identifier, response, optional story and conversation, times). It creates no entity, claim or review mark, never touches the `kg_*` tables or app state, and notes no world change. The question text is not stored; the identifier is enough to derive it again.
 - A reply is accepted only for a question that is open for the caller now. Anything else answers 404, so a reply cannot be planted for an arbitrary identifier.
+- One exception: attaching a photo closes its photo question, so an `answered` reply that names the caller's own story with that photo attached is also accepted for the photo's question. The server recomputes the question's identifier from each photo on the story; a `put_away`, another member's story, or a photo that is not on the named story still answers 404.
 
 `PUT /questions/{question_id}/response` takes `{"response": "answered" | "put_away", "story_id": <uuid, optional>}` and returns `{question_id, response, story_id, conversation_id, updated_at}`. `story_id` is the story the member wrote for the question and must be their own story that belongs to the legacy.
 
 | Code | Meaning |
 |---|---|
 | 401, 403 | No session, not a member, or a role below `advocate` |
-| 404 | The question is not among the caller's open questions |
+| 404 | The question is not among the caller's open questions (or, for `answered`, the photo question of a photo on the named story) |
 | 422 | `story_id` is not the caller's own story in this legacy, or the body is malformed |
 
 **Export and deletion.** The data export has a `questions` section with each of the member's replies: question identifier, legacy, response, any story or conversation identifier, and times. Deleting the account removes the member's replies, and deleting a legacy removes all of its replies. Deleting a story or a conversation keeps the reply and clears the reference.

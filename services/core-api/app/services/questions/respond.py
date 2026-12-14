@@ -2,7 +2,9 @@
 
 Both writes first look the question key up among the caller's open questions
 (``find_open_question``), so a reply can only exist for a question the caller's
-own view produces. Neither note a world change: a reply changes nothing any
+own view produces. One exception: a photo question closes the moment its photo
+is attached to the story that answers it, so ``respondToQuestion`` also accepts
+the key of a photo on the caller's own story (``story_tells_photo_question``). Neither note a world change: a reply changes nothing any
 other member sees and no knowledge is touched. Callers own the transaction.
 """
 
@@ -16,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ...models.ai import AIConversation, AIMessage
 from ...models.associations import ConversationLegacy, StoryLegacy
 from ...models.story import Story
+from ...models.story_attachment import StoryAttachment
+from .ids import gap_key
 
 
 async def is_own_story_in_legacy(
@@ -32,6 +36,26 @@ async def is_own_story_in_legacy(
         )
     )
     return found is not None
+
+
+async def story_tells_photo_question(
+    db: AsyncSession, *, legacy_id: UUID, story_id: UUID, question_id: str
+) -> bool:
+    """Whether ``question_id`` is the ``photo_untold`` key of a photo on the story.
+
+    A photo question stops being open once its photo is attached to a story the
+    caller can read, so a reply that follows the attach finds no open question.
+    The key is a hash, so it is checked by hashing each attached photo's id for
+    this legacy; the story's own-ness is checked by the caller. A key that
+    matches no attached photo is not a photo question this story answers.
+    """
+    media_ids = await db.scalars(
+        select(StoryAttachment.media_id).where(StoryAttachment.story_id == story_id)
+    )
+    return any(
+        gap_key(legacy_id, "photo_untold", media_id) == question_id
+        for media_id in media_ids
+    )
 
 
 async def create_question_conversation(

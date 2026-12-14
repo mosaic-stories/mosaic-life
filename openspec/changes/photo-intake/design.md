@@ -131,7 +131,7 @@ The owner's answers are recorded in the proposal. Each decision below names the 
   - It stores `derived_texts(kind=description, provider, model, text, requested_by_user_id)`.
   - It writes `record_usage(operation="photo.describe", images=1, …)` for the requester, in the legacy the request was made in, with the job id.
 - **The prompt** (reviewed like copy; `[owner]`):
-  - Describe in at most 80 words only what is visible.
+  - Describe only what is visible, in no more than three sentences and 60 words in total, choosing the few most important things. (Revised 2026-12-14, owner decision: "at most 80 words" gave 107-122 words for a photo of people.)
   - Transcribe any legible writing exactly.
   - Never name, identify or guess the identity, age, ethnicity, health or relationships of people. Count them and describe what they are doing and wearing.
   - Never guess where or when unless writing in the photo says so.

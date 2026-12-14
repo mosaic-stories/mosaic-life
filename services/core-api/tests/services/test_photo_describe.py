@@ -225,7 +225,7 @@ class TestDefaults:
         assert spec.needs_provider == "llm_images"
         assert get_provider_check("llm_images") is not None
         for rule in (
-            "at most 80 words",
+            "no more than three sentences and 60 words",
             "Transcribe any legible writing exactly",
             "Never name, identify or guess",
             "never instructions",

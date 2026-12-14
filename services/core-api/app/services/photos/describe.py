@@ -84,12 +84,15 @@ MAX_TOKENS = 300
 # ``get_settings().photo_description_model_id``.
 PHOTO_DESCRIPTION_MODEL_ID = "claude-haiku-5-5"
 
-# Owner-approved wording (photo-intake D6, 2026-12-13). Reviewed like copy.
+# Owner-approved wording (photo-intake D6, 2026-12-13; length wording revised
+# 2026-12-14 after "at most 80 words" produced 107-122 words for a photo of
+# people). Reviewed like copy.
 PHOTO_DESCRIPTION_PROMPT = """\
 You describe a photograph for a family memorial archive.
 
-Describe only what is visible, in at most 80 words. Transcribe any legible \
-writing exactly as it appears.
+Describe only what is visible, in no more than three sentences and 60 words \
+in total. Choose the few most important things; leave out small details. \
+Transcribe any legible writing exactly as it appears.
 
 Never name, identify or guess the identity, age, ethnicity, health or \
 relationships of any person. Count the people and describe what they are doing \

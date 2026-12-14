@@ -45,6 +45,29 @@ Gap questions SHALL be ordered by rule (`no_home`, `home_thin`, `object_untold`,
 - **WHEN** a caller has an `object_untold` question and two `photo_untold` questions, one for a photo added today and one for a photo added last month
 - **THEN** the object question comes first, then today's photo, then last month's photo
 
+### Requirement: Responses only for the caller's current questions
+A response SHALL be accepted only for a question currently open for the caller, with one exception: an `answered` response naming a story the caller authored in the legacy SHALL also be accepted for the photo question of a photo attached to that story, because attaching the photo closes the question. A story given with an answer SHALL be one the caller authored that belongs to the legacy. Members below `advocate` SHALL be refused.
+
+#### Scenario: Unknown question
+- **WHEN** a contributor records a response for an identifier that is not among their open questions
+- **THEN** the request is refused as not found and nothing is recorded
+
+#### Scenario: Someone else's story
+- **WHEN** a contributor records an answer naming a story another member wrote
+- **THEN** the request is refused as invalid and nothing is recorded
+
+#### Scenario: Admirer responds
+- **WHEN** an `admirer` records a response
+- **THEN** the request is refused and nothing is recorded
+
+#### Scenario: Answer after the photo is attached
+- **WHEN** a contributor attaches a photo to their own story and then records the photo question as answered with that story
+- **THEN** the answer is recorded for that contributor
+
+#### Scenario: Photo not on the named story
+- **WHEN** a contributor records an answer for a photo question naming a story the photo is not attached to, or a story another member wrote, or puts the closed question away
+- **THEN** the request is refused as not found and nothing is recorded
+
 ## ADDED Requirements
 
 ### Requirement: Photo questions follow media and story visibility
