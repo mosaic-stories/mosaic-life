@@ -190,6 +190,20 @@ async def _write(target: _Target, data: bytes) -> None:
         raise RetryableJobError("storage_unavailable") from exc
 
 
+async def _purge_old_versions(target: _Target) -> None:
+    """Make sure no earlier copy of the file lives on before the photo is released.
+
+    A run that wrote the cleaned file but failed to delete the replaced version
+    is retried against a file with nothing left to strip, so the retry must
+    sweep the old version itself rather than release with it still stored.
+    """
+    storage = get_storage_adapter()
+    try:
+        await asyncio.to_thread(storage.purge_old_versions, target.storage_path)
+    except (ClientError, BotoCoreError, OSError) as exc:
+        raise RetryableJobError("storage_unavailable") from exc
+
+
 async def _record(ctx: JobContext, target: _Target, examined: _Examined) -> bool | None:
     """Write the columns and, on release, note ``media.created``.
 
@@ -286,6 +300,7 @@ async def prepare_photo(ctx: JobContext, payload: PhotoDetailsPayload) -> None:
             if examined.stripped:
                 await _write(target, examined.data)
                 await ctx.heartbeat()
+            await _purge_old_versions(target)
             released = await _record(ctx, target, examined)
             if released is None:
                 span.set_attribute("photo.gone", True)

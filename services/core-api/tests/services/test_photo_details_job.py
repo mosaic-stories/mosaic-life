@@ -552,6 +552,68 @@ class TestFailure:
         await run_photo_details(db_engine, refresh=db_session)
         assert await _sees(client, scene.other, scene) == NONE
 
+    async def test_old_versions_are_purged_before_release(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        db_engine: AsyncEngine,
+        media_tripwire: WorldTripwire,
+        storage: PhotoStorage,
+    ) -> None:
+        scene = await _confirmed(
+            db_session, media_tripwire, storage, iphone_jpeg().data
+        )
+
+        await run_photo_details(db_engine, refresh=db_session)
+
+        assert storage.purges == [scene.media.storage_path]
+        assert (await _row(db_engine, scene.media.id)).prepared_at is not None
+
+    async def test_a_clean_file_is_still_swept_so_a_retry_cannot_release_an_old_copy(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        db_engine: AsyncEngine,
+        media_tripwire: WorldTripwire,
+        storage: PhotoStorage,
+    ) -> None:
+        # A retry after "wrote the cleaned file, failed to delete the old
+        # version" reads a file with nothing left to strip.
+        scene = await _confirmed(db_session, media_tripwire, storage, plain_jpeg().data)
+
+        await run_photo_details(db_engine, refresh=db_session)
+
+        assert storage.writes == []
+        assert storage.purges == [scene.media.storage_path]
+
+    async def test_a_failed_purge_retries_and_keeps_the_photo_held_back(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        db_engine: AsyncEngine,
+        media_tripwire: WorldTripwire,
+        storage: PhotoStorage,
+    ) -> None:
+        scene = await _confirmed(
+            db_session, media_tripwire, storage, iphone_jpeg().data
+        )
+        storage.purge_error = OSError("delete refused")
+        job = await _job(db_engine, scene.media.id)
+
+        assert await run_photo_details(db_engine) == [job.id]
+
+        current = await _job(db_engine, scene.media.id)
+        assert current.status == STATUS_QUEUED
+        assert current.last_error == "retryable: storage_unavailable"
+        assert (await _row(db_engine, scene.media.id)).prepared_at is None
+        assert await _sees(client, scene.other, scene) == NONE
+
+        # The outage ends: the retry releases the photo.
+        storage.purge_error = None
+        await _due_now(db_engine, job.id)
+        await run_photo_details(db_engine, refresh=db_session)
+        assert (await _row(db_engine, scene.media.id)).prepared_at is not None
+
 
 class TestRerun:
     async def test_rerun_never_refills_a_dismissed_suggestion(

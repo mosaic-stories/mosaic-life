@@ -8,7 +8,7 @@ import { useCreateCapture } from '@/features/capture/hooks/useCaptures';
 import { worldClient } from '@/features/knowledge/worldClient';
 import { usePeople } from '@/features/story/hooks/usePeople';
 import { choiceFor } from '@/features/story/components/TellerControl';
-import { getMedia, getRecordingConsent, type components } from '@/sdk/world';
+import { getMedia, getRecordingConsent, WorldApiError, type components } from '@/sdk/world';
 import { uploadRecording } from './upload';
 import { recordingKey, useRecorder, type Question } from './useRecorder';
 
@@ -79,7 +79,11 @@ function RecordingForm({ legacyId, userId }: { legacyId: string; userId: string 
   const question: Question | undefined = recorder.saved
     ? recorder.saved.question
     : location.state?.question;
-  const photoId: string | undefined = location.state?.photo?.media_id;
+  // A recovered recording brings its photo back with its question: router state
+  // is gone after a crash or a closed tab.
+  const photoId: string | undefined = recorder.saved
+    ? recorder.saved.photoId
+    : location.state?.photo?.media_id;
   const busy = progress !== undefined;
   const recovering = recorder.saved && !file;
   const recording = recorder.status === 'recording' || recorder.status === 'paused';
@@ -123,18 +127,28 @@ function RecordingForm({ legacyId, userId }: { legacyId: string; userId: string 
           })
         ).id;
       setMedia(id);
-      const capture = await create.mutateAsync({
-        kind: 'recording',
+      const body = {
+        kind: 'recording' as const,
         media_id: id,
         ...(question && { question_id: question.id }),
-        ...(photoId && { illustrations: [photoId] }),
         teller:
           person === 'new'
-            ? { kind: 'new', name: name.trim() }
+            ? { kind: 'new' as const, name: name.trim() }
             : visible
               ? choiceFor(visible, legacyId)
               : null,
-      });
+      };
+      const capture = await (photoId
+        ? create.mutateAsync({ ...body, illustrations: [photoId] }).catch((error: unknown) => {
+            // The photo may have been removed since the recording began. The
+            // recording is the story's source, so keep it without the photo
+            // rather than leave it stuck.
+            if (error instanceof WorldApiError && error.status === 422) {
+              return create.mutateAsync(body);
+            }
+            throw error;
+          })
+        : create.mutateAsync(body));
       await recorder.discard().catch(() => undefined);
       navigate(`/legacy/${legacyId}/capture/${capture.id}`, { replace: true });
     } catch {
@@ -211,7 +225,11 @@ function RecordingForm({ legacyId, userId }: { legacyId: string; userId: string 
                     disabled={!basis}
                     onClick={() =>
                       basis &&
-                      void recorder.start({ consent: { version: config.version, basis }, question })
+                      void recorder.start({
+                        consent: { version: config.version, basis },
+                        question,
+                        photoId,
+                      })
                     }
                   >
                     <Mic />

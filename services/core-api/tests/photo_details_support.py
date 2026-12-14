@@ -40,6 +40,9 @@ class PhotoStorage:
         self.missing: set[str] = set()
         # Raised by every read while set (a storage outage).
         self.read_error: Exception | None = None
+        # Paths whose old versions were purged, and the error a purge raises.
+        self.purges: list[str] = []
+        self.purge_error: Exception | None = None
 
     @property
     def default_size(self) -> int:
@@ -78,6 +81,11 @@ class PhotoStorage:
     def write_bytes(self, path: str, data: bytes, content_type: str) -> None:
         self.files[path] = data
         self.writes.append(path)
+
+    def purge_old_versions(self, path: str) -> None:
+        if self.purge_error is not None:
+            raise self.purge_error
+        self.purges.append(path)
 
 
 def use_photo_storage(
