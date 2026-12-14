@@ -264,6 +264,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one media item (experimental)
+         * @description **Experimental.** One media item as the caller may see it in this legacy. For the uploader only, it also says whether a new image is still being prepared (`preparing`), whether preparing it failed (`preparation_failed`) and the `suggestions` read from the file (a date and a town-level place); other callers get neither, and no suggestion field at all. Every caller gets `description_status` and, for themselves, `can_describe` and `can_remove_description`. 404 for an item the caller may not read, including another member's image that is not yet prepared, and for one that is neither in this legacy's gallery nor attached to a story of this legacy that the caller can read (the uploader may always read an item started through this legacy).
+         */
+        get: operations["getMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/world/v1/legacies/{legacy_id}/media/{media_id}/confirm": {
         parameters: {
             query?: never;
@@ -318,6 +338,70 @@ export type paths = {
         get: operations["listDerivedTexts"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a photo's description (experimental)
+         * @description **Experimental.** Asks for a short description of what a photo shows, written from the image alone and labelled as written by a machine. Allowed for the photo's owner and for members who are `advocate` or above in this legacy or in a legacy whose gallery holds the photo (403 for an `admirer`). Answers 202 with `description_status`: `queued` when a request was made now, or the current state when a description already exists (`ready`) or is on its way (`queued`, `waiting`); nothing is queued twice and nothing counts against the limit then. `waiting` means no image-capable provider is available yet; the photo is unaffected. A `failed` request is asked again. Read a `ready` description with `listDerivedTexts`. 409 for an item that is not a prepared photo (still being prepared, a recording, a captured page). 429 with `Retry-After` when the caller is over the hourly limit. 404 for an item the caller may not read in this legacy.
+         */
+        post: operations["requestMediaDescription"];
+        /**
+         * Remove a photo's description (experimental)
+         * @description **Experimental.** Removes the photo's description, after which a contributor may ask for a new one. Allowed for the member who asked for it and for the photo's owner; any other reader gets 403. 404 for an item the caller may not read in this legacy, and for a photo with no description.
+         */
+        delete: operations["removeMediaDescription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a photo's caption, date or place (experimental)
+         * @description **Experimental.** Changes the fields sent: `caption`, `date_taken` and `location` (`null` clears one). Allowed for the uploader and for non-pending members of a legacy whose gallery holds the item. `dismiss` removes a suggestion (`taken_on` or `place`) for good and is for the uploader only (403). To use a suggestion, send its value as `date_taken` or `location` and name it in `dismiss`, in one call. Notes `media.updated`. 404 for an item the caller may not read in this legacy; 403 for a reader who may not change it.
+         */
+        patch: operations["updateMediaDetails"];
+        trace?: never;
+    };
+    "/api/world/v1/legacies/{legacy_id}/media/{media_id}/preparation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try preparing a photo again (experimental)
+         * @description **Experimental.** For the uploader of a photo whose preparation failed (`preparation_failed` from `getMedia`): runs preparation again. The photo is released to others if it succeeds. 409 when the photo is not in that state (already prepared, still being prepared, or not yet confirmed). 403 for a reader who is not the uploader; 404 for an item the caller may not read in this legacy.
+         */
+        post: operations["retryMediaPreparation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -546,13 +630,13 @@ export type paths = {
         get?: never;
         /**
          * Attach media to a story (experimental)
-         * @description **Experimental.** Attaches one of the caller's own confirmed media items to the caller's story in this legacy, or updates the existing attachment. Omit `position` to append. Attaching never adds the item to a gallery. Requires role `advocate` or above (403). 403 for a story written by someone else; 404 for a story not in this legacy or another author's draft. 422 for a malformed range, a story already holding 50 attachments, an unconfirmed item, and for an item that does not exist or is not the caller's, with the same answer for both. 422 also for a `source` on a public story or a `source` that is legacy artwork: a capture is never placed publicly.
+         * @description **Experimental.** Attaches one of the caller's own confirmed media items to the caller's story in this legacy, or updates the existing attachment. The caller may also attach, as an `illustration` only, a prepared photo another member placed in the gallery of one of the story's legacies that the caller can see; that attachment grants no one access to the photo. Omit `position` to append. Attaching never adds the item to a gallery. Requires role `advocate` or above (403). 403 for a story written by someone else; 404 for a story not in this legacy or another author's draft. 422 for a malformed range, a story already holding 50 attachments, an unconfirmed item, another member's photo in another role, a recording or captured page that is not the caller's, and for an item that does not exist, that the caller cannot see, or that is in none of the story's galleries, with the same answer for all three. 422 also for a `source` on a public story or a `source` that is legacy artwork: a capture is never placed publicly.
          */
         put: operations["attachMedia"];
         post?: never;
         /**
          * Detach media from a story (experimental)
-         * @description **Experimental.** Removes one attachment. The media item is not deleted and stays where it was, in any gallery and with its owner. Requires role `advocate` or above (403). 403 for a story written by someone else; 404 for a story not in this legacy, another author's draft, or an item that is not attached.
+         * @description **Experimental.** Removes one attachment. The media item is not deleted and stays where it was, in any gallery and with its owner. The story's author may detach any item; the item's owner may detach it from any story they can read. Requires role `advocate` or above (403). 403 for a story written by someone else when the caller does not own the item; 404 for a story not in this legacy, another author's draft, or an item that is not attached.
          */
         delete: operations["detachMedia"];
         options?: never;
@@ -991,6 +1075,11 @@ export type components = {
         /** RecordingCaptureCreate */
         RecordingCaptureCreate: {
             /**
+             * Illustrations
+             * @description Photos for the draft, in order. Each is one the member may attach to a story in this legacy as an illustration, checked now. The draft attaches those that still pass after the recording.
+             */
+            illustrations?: string[];
+            /**
              * Kind
              * @constant
              */
@@ -1194,6 +1283,12 @@ export type components = {
              * Format: uuid
              */
             media_id: string;
+            /**
+             * Owned By Other
+             * @description True when the story's author does not own the file: another member's gallery photo. Attaching it grants nothing, so only the members of `gallery_audiences` can see it on the story.
+             * @default false
+             */
+            owned_by_other: boolean;
             /**
              * Role
              * @enum {string}
@@ -1539,8 +1634,145 @@ export type components = {
              * @description Uploading member; resolves in `users`.
              */
             owner_id: string;
+            /**
+             * Preparing
+             * @description True only for the uploader, while a new image is still being prepared and is held back from other members. False for everyone else, and once the image is prepared.
+             * @default false
+             */
+            preparing: boolean;
             /** Size Bytes */
             size_bytes: number;
+        };
+        /**
+         * WorldMediaDescriptionState
+         * @description What `requestMediaDescription` answers: the state after the request.
+         */
+        WorldMediaDescriptionState: {
+            /**
+             * Description Status
+             * @enum {string}
+             */
+            description_status: "none" | "queued" | "waiting" | "ready" | "failed";
+        };
+        /**
+         * WorldMediaDetail
+         * @description One media item as `getMedia` returns it.
+         *
+         *     `preparation_failed` and `suggestions` are for the uploader only; for any
+         *     other caller `preparation_failed` is false and `suggestions` is absent.
+         */
+        WorldMediaDetail: {
+            /**
+             * Can Describe
+             * @description For the caller: they may ask for a description now. False for an admirer, when a description exists or is queued or waiting, and while the photo is not yet prepared.
+             * @default false
+             */
+            can_describe: boolean;
+            /**
+             * Can Remove Description
+             * @description For the caller: a description exists and they asked for it or own the photo.
+             * @default false
+             */
+            can_remove_description: boolean;
+            /** Caption */
+            caption?: string | null;
+            /**
+             * Content Path
+             * @description Stable address of the content. Fetch it to be redirected to a short-lived signed URL; it is never itself signed.
+             */
+            content_path: string;
+            /** Content Type */
+            content_type: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Date Taken */
+            date_taken?: string | null;
+            /**
+             * Description Status
+             * @description State of the photo's automatic description, the same for every caller who can read the photo: `none`, `queued`, `waiting` (no provider is available yet), `ready` (read it with `listDerivedTexts`) or `failed`.
+             * @default none
+             * @enum {string}
+             */
+            description_status: "none" | "queued" | "waiting" | "ready" | "failed";
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Era */
+            era?: string | null;
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * In Gallery
+             * @description Whether the item is in this legacy's gallery.
+             */
+            in_gallery: boolean;
+            /** Location */
+            location?: string | null;
+            /**
+             * Owner Id
+             * Format: uuid
+             * @description Uploading member; resolves in `users`.
+             */
+            owner_id: string;
+            /**
+             * Preparation Failed
+             * @description True only for the uploader, when preparing the image failed. The image stays with the uploader, who may retry or remove it.
+             * @default false
+             */
+            preparation_failed: boolean;
+            /**
+             * Preparing
+             * @description True only for the uploader, while a new image is still being prepared and is held back from other members. False for everyone else, and once the image is prepared.
+             * @default false
+             */
+            preparing: boolean;
+            /** Size Bytes */
+            size_bytes: number;
+            /** @description Uploader only, and only while a suggestion is unused and undismissed. Absent for every other caller. */
+            suggestions?: components["schemas"]["WorldMediaSuggestions"] | null;
+        };
+        /**
+         * WorldMediaDetailsUpdate
+         * @description Body of `updateMediaDetails`. Only the fields sent are changed.
+         *
+         *     Using a suggestion is one call: send the value as `date_taken` or
+         *     `location` and name the suggestion in `dismiss`. `null` clears a field.
+         */
+        WorldMediaDetailsUpdate: {
+            /** Caption */
+            caption?: string | null;
+            /** Date Taken */
+            date_taken?: string | null;
+            /**
+             * Dismiss
+             * @description Suggestions to remove for good. Uploader only (403).
+             */
+            dismiss?: ("taken_on" | "place")[];
+            /** Location */
+            location?: string | null;
+        };
+        /**
+         * WorldMediaSuggestions
+         * @description What the file said about itself, offered to its uploader alone.
+         */
+        WorldMediaSuggestions: {
+            /**
+             * Place
+             * @description A town-level place name. Never coordinates.
+             */
+            place?: string | null;
+            /**
+             * Taken On
+             * @description The date the file records, as `YYYY-MM-DD`.
+             */
+            taken_on?: string | null;
         };
         /**
          * WorldMediaUpload
@@ -1675,14 +1907,14 @@ export type components = {
         WorldQuestion: {
             /**
              * Answer With
-             * @description The ways the question can be answered.
+             * @description The ways the question can be answered: all three, except `story` and `recording` only for a `photo_untold` question.
              */
             answer_with: ("story" | "conversation" | "recording")[];
             /** @description Present for a gap question only. */
             gap?: components["schemas"]["WorldQuestionGap"] | null;
             /**
              * Id
-             * @description Stable identifier: the same for every member while the gap or starter exists, and it does not reveal the entity.
+             * @description Stable identifier: the same for every member while the gap or starter exists, and it does not reveal the entity or photo.
              */
             id: string;
             /**
@@ -1713,9 +1945,14 @@ export type components = {
         };
         /**
          * WorldQuestionGap
-         * @description Why a gap question was asked: the rule, the entity it concerns, a reason.
+         * @description Why a gap question was asked: the rule, what it concerns, a reason.
          */
         WorldQuestionGap: {
+            /**
+             * Media Id
+             * @description The photo the question concerns, for `photo_untold` only; null otherwise. Always a gallery photo in the caller's own view (resolves in the snapshot's `media`).
+             */
+            media_id?: string | null;
             /**
              * Node Id
              * @description The entity the question concerns, when the rule names one. Always an entity in the caller's own view.
@@ -1728,7 +1965,7 @@ export type components = {
             reason: string;
             /**
              * Rule
-             * @description The house-lens rule that found the gap: `no_home`, `home_thin`, `object_untold` or `no_objects`.
+             * @description The house-lens rule that found the gap: `no_home`, `home_thin`, `object_untold`, `photo_untold` or `no_objects`.
              */
             rule: string;
         };
@@ -3052,6 +3289,59 @@ export interface operations {
             };
         };
     };
+    getMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldMediaDetail"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a member of the legacy, or no such legacy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such media in this legacy, or not readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirmMediaUpload: {
         parameters: {
             query?: never;
@@ -3213,6 +3503,241 @@ export interface operations {
             };
             /** @description No such media in this legacy, or not readable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    requestMediaDescription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldMediaDescriptionState"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not the owner and below `advocate` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such media in this legacy, or not readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a prepared photo */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Over the description limit; see `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    removeMediaDescription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Neither the member who asked nor the owner */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such media in this legacy, or no description */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateMediaDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorldMediaDetailsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldMediaDetail"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description May read but not change the item, or not the uploader */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such media in this legacy, or not readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retryMediaPreparation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media_id: string;
+                legacy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldMediaDetail"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not the uploader */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such media in this legacy, or not readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Preparation has not failed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

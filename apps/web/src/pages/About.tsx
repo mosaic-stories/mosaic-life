@@ -288,6 +288,37 @@ export default function About() {
           </div>
         </section>
 
+        {/* Credits */}
+        <section className="py-20">
+          <div className="max-w-3xl mx-auto px-6 space-y-6">
+            <div className="flex items-center justify-center gap-2">
+              <Heart className="size-6 text-theme-primary" />
+              <h2 className="text-neutral-900">Credits</h2>
+            </div>
+            <p className="text-neutral-700 leading-relaxed text-center">
+              Photos are suggested a town name from a table of place names derived from{' '}
+              <a
+                href="https://www.geonames.org/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-theme-primary underline underline-offset-4 hover:text-theme-primary-dark"
+              >
+                GeoNames
+              </a>
+              , used under the{' '}
+              <a
+                href="https://creativecommons.org/licenses/by/4.0/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-theme-primary underline underline-offset-4 hover:text-theme-primary-dark"
+              >
+                Creative Commons Attribution 4.0 License
+              </a>
+              . The table is trimmed from GeoNames cities with at least 15,000 residents.
+            </p>
+          </div>
+        </section>
+
         {/* Contact Section */}
         <section className="bg-white py-20">
           <div className="max-w-3xl mx-auto px-6">

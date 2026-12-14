@@ -153,6 +153,7 @@ class TestMatchingCoversOnlyDiscoverableSubjects:
             size_bytes=10,
             storage_path="user/x/photo.jpg",
             confirmed_at=datetime.now(timezone.utc),
+            prepared_at=datetime.now(timezone.utc),
         )
         db_session.add_all([tagged, media])
         await db_session.flush()

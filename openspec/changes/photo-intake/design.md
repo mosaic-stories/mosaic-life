@@ -77,7 +77,7 @@ The owner's answers are recorded in the proposal. Each decision below names the 
 - **What is removed.** GPS IFD (0x8825), `CameraOwnerName` (0xA430), `BodySerialNumber` (0xA431), and any XMP packet carrying `exif:GPS*` or `photoshop:City`-level location. Orientation, dates, camera make and model, and pixels are kept.
 - **Which files.** Every confirmed image, including captured pages. A page reaches readers once its story is shared, and a phone photo of a letter carries the kitchen table's position.
 - **How it is removed: by segment surgery, never by re-encoding.**
-  - **JPEG.** Rebuild the Exif APP1 from Pillow's parsed `Exif` without the removed tags, splice it in place of the old APP1, and drop a location-bearing XMP APP1.
+  - **JPEG.** Edit in place so no byte moves (recorded at apply, 2026-12-13): remove the GPS pointer, `CameraOwnerName` and `BodySerialNumber` entries from their directories, zero the GPS directory and its values, and empty a location-bearing XMP packet to a valid packet of the same length. Phone JPEGs with a gain map are MPO files whose offsets break if anything moves, and the second image carries its own Exif and GPS, so both images are cleaned. A Pillow rebuild would also drop MakerNotes and the thumbnail. Every result is re-opened and scanned before it is returned.
   - **PNG.** Rewrite the `eXIf` chunk the same way, and drop a location-bearing XMP `iTXt` chunk.
   - **WebP.** Do the same for the RIFF `EXIF` and `XMP ` chunks, and fix the RIFF size.
   - **GIF** carries none.

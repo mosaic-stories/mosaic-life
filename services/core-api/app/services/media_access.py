@@ -9,8 +9,9 @@ Implements design D1 and D3 of the ``story-attachments`` OpenSpec change
   to which the item's owner attached it. Attachments made by anyone else grant
   nothing.
 
-An unconfirmed item is readable only by its owner. Everyone who may not read an
-item gets 404, so its existence is not disclosed.
+An unconfirmed item is readable only by its owner, and so is an image not yet
+prepared (``prepared_at`` null; ``photo-intake`` D4). Everyone who may not read
+an item gets 404, so its existence is not disclosed.
 
 Changing an item (caption, date, place, era, tags, people) needs its owner or a
 non-pending gallery member. Read access through a story grants no change.
@@ -41,6 +42,7 @@ from app.models.story import Story
 from app.models.story_attachment import StoryAttachment
 from app.observability.metrics import AUTHZ_DECISIONS
 from app.services.knowledge_read import KnowledgeAccess, readable_story_filters
+from app.services.legacy import ROLE_LEVELS
 from app.services.story_access import ACTIVE_ROLES, can_read_story
 
 logger = logging.getLogger(__name__)
@@ -100,6 +102,10 @@ async def _decide(db: AsyncSession, media: Media, user_id: UUID) -> str:
     if media.owner_id == user_id:
         return REASON_OWNER
     if media.confirmed_at is None:
+        return REASON_NONE
+    if media.prepared_at is None:
+        # An image is held back until photo.details has removed its location
+        # (photo-intake D4). Everything else gets prepared_at at confirmation.
         return REASON_NONE
     if await _is_gallery_member(db, media.id, user_id):
         return REASON_GALLERY_MEMBER
@@ -187,15 +193,75 @@ def in_legacy_gallery(legacy_id: UUID) -> Exists:
     )
 
 
-def readable_media_filters(access: KnowledgeAccess) -> list[ColumnElement[bool]]:
+def in_member_gallery(user_id: UUID) -> Exists:
+    """Correlated condition on ``Media``: a gallery the user belongs to holds it.
+
+    True when the gallery of any legacy where the user is a non-pending member
+    holds the item, which is route (a) of ``can_read_media`` stated for a whole
+    query. Not an access decision by itself: ``readable_media_filters`` adds it
+    to the snapshot's conditions.
+    """
+    return (
+        select(MediaLegacy.media_id)
+        .join(LegacyMember, LegacyMember.legacy_id == MediaLegacy.legacy_id)
+        .where(
+            MediaLegacy.media_id == Media.id,
+            LegacyMember.user_id == user_id,
+            LegacyMember.role.in_(ACTIVE_ROLES),
+        )
+        .correlate(Media)
+        .exists()
+    )
+
+
+async def in_any_gallery(
+    db: AsyncSession, media_id: UUID, legacy_ids: Collection[UUID]
+) -> bool:
+    """Whether the gallery of any of these legacies holds the item.
+
+    Not an access decision by itself: the attach rule (photo-intake D7) asks it
+    after ``can_read_media``, to keep another member's photo to the galleries
+    of the story's legacies.
+    """
+    if not legacy_ids:
+        return False
+    stmt = select(
+        exists().where(
+            MediaLegacy.media_id == media_id,
+            MediaLegacy.legacy_id.in_(list(legacy_ids)),
+        )
+    )
+    return bool(await db.scalar(stmt))
+
+
+def prepared_or_owned_by(user_id: UUID) -> ColumnElement[bool]:
+    """Condition on ``Media``: prepared, or owned by the user.
+
+    A new image is held back from everyone but its owner until the
+    ``photo.details`` job has removed its location and set ``prepared_at``
+    (photo-intake D4). Media that needs no cleaning gets ``prepared_at`` at
+    confirmation. Not an access decision by itself: it narrows one.
+    """
+    return or_(Media.prepared_at.is_not(None), Media.owner_id == user_id)
+
+
+def readable_media_filters(
+    access: KnowledgeAccess, *, any_gallery: bool = False
+) -> list[ColumnElement[bool]]:
     """Conditions on ``Media`` for items the caller may read in this legacy.
 
     The bulk form of ``can_read_media`` for one legacy whose active member the
-    caller is (``KnowledgeAccess``): confirmed, and owned by the caller, or in
-    this legacy's gallery, or attached by its owner to a story that matches
-    ``readable_story_filters(access)`` in this legacy. Like
+    caller is (``KnowledgeAccess``): confirmed, and owned by the caller, or
+    prepared and in this legacy's gallery, or prepared and attached by its
+    owner to a story that matches ``readable_story_filters(access)`` in this
+    legacy. Like
     ``readable_story_filters`` it applies no link filters: link-shared stories
     belong to the other legacy's world.
+
+    With ``any_gallery`` the conditions also admit an item held by the gallery
+    of any other legacy the caller belongs to, so a photo another member placed
+    in one legacy's gallery is readable where a story of another of the
+    caller's legacies carries it (photo-intake D7).
 
     The owner condition is not scoped to the legacy. Callers that list one
     legacy's media also restrict to its gallery or its returned stories.
@@ -221,9 +287,13 @@ def readable_media_filters(access: KnowledgeAccess) -> list[ColumnElement[bool]]
         .correlate(Media)
         .exists()
     )
+    routes = [Media.owner_id == access.user_id, in_gallery, on_readable_story]
+    if any_gallery:
+        routes.append(in_member_gallery(access.user_id))
     return [
         Media.confirmed_at.is_not(None),
-        or_(Media.owner_id == access.user_id, in_gallery, on_readable_story),
+        prepared_or_owned_by(access.user_id),
+        or_(*routes),
     ]
 
 
@@ -260,9 +330,35 @@ async def can_manage_media(db: AsyncSession, media: Media, user_id: UUID) -> boo
     """
     if media.owner_id == user_id:
         return True
-    if media.confirmed_at is None:
+    if media.confirmed_at is None or media.prepared_at is None:
         return False
     return await _is_gallery_member(db, media.id, user_id)
+
+
+async def is_gallery_contributor(
+    db: AsyncSession, media_id: UUID, user_id: UUID
+) -> bool:
+    """True when the user is ``advocate`` or above in a legacy holding the item.
+
+    Who may ask for a photo's description (``photo-intake`` D6) when they are
+    not the owner. Callers add the owner and the caller's own legacy role.
+    """
+    roles = (
+        (
+            await db.execute(
+                select(LegacyMember.role)
+                .join(MediaLegacy, MediaLegacy.legacy_id == LegacyMember.legacy_id)
+                .where(
+                    MediaLegacy.media_id == media_id,
+                    LegacyMember.user_id == user_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    needed = ROLE_LEVELS["advocate"]
+    return any(ROLE_LEVELS.get(role, 0) >= needed for role in roles)
 
 
 async def require_media_manage(

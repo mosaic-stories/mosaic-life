@@ -63,7 +63,10 @@ def _question(q: RankedQuestion) -> WorldQuestion:
         text=q.text,
         gap=(
             WorldQuestionGap(
-                rule=q.gap.rule, node_id=q.gap.node_id, reason=q.gap.reason
+                rule=q.gap.rule,
+                node_id=q.gap.node_id,
+                media_id=q.gap.media_id,
+                reason=q.gap.reason,
             )
             if q.gap is not None
             else None

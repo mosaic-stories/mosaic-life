@@ -1,4 +1,5 @@
 export { useAddPhotos, type EnsureStory, type PhotoStatus, type PhotoUpload } from './hooks/useAddPhotos';
+export { useSeededPhotos, type SeededPhoto, type SeededPhotos } from './hooks/useSeededPhotos';
 export { useDetach } from './hooks/useDetach';
 export {
   attachmentKeys,

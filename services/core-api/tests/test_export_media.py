@@ -41,6 +41,7 @@ async def _media(
         location="Lake Erie",
         era="1970s",
         confirmed_at=NOW if confirmed else None,
+        prepared_at=NOW if confirmed else None,
     )
     db.add(media)
     await db.flush()
@@ -124,6 +125,7 @@ class TestExportMedia:
                 "position": 0,
                 "range": {"page": 3},
                 "added_by": str(test_user.id),
+                "owned_by_other": False,
             },
             {
                 "story_id": str(story.id),
@@ -132,8 +134,52 @@ class TestExportMedia:
                 "position": 1,
                 "range": None,
                 "added_by": str(test_user.id),
+                "owned_by_other": False,
             },
         ]
+
+    async def test_another_members_gallery_photo_is_listed_by_reference_only(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+        test_user_2: User,
+        test_legacy: Legacy,
+    ) -> None:
+        """photo-intake D7: the author's export names the photo, not its file."""
+        own = await _media(db_session, test_user, "own.jpg")
+        theirs = await _media(db_session, test_user_2, "theirs.jpg")
+        story = await _story(db_session, test_user, "Mine")
+        db_session.add_all(
+            [
+                StoryAttachment(
+                    story_id=story.id,
+                    media_id=own.id,
+                    role="illustration",
+                    position=0,
+                    added_by=test_user.id,
+                ),
+                StoryAttachment(
+                    story_id=story.id,
+                    media_id=theirs.id,
+                    role="illustration",
+                    position=1,
+                    added_by=test_user.id,
+                ),
+            ]
+        )
+        await db_session.commit()
+
+        data = await _export(db_session, test_user.id)
+
+        assert [row["id"] for row in data["media"]] == [str(own.id)]
+        assert "theirs.jpg" not in str(data["media"])
+        assert data["summary"]["media_count"] == 1
+        by_media = {row["media_id"]: row for row in data["story_attachments"]}
+        assert set(by_media) == {str(own.id), str(theirs.id)}
+        assert by_media[str(own.id)]["owned_by_other"] is False
+        assert by_media[str(theirs.id)]["owned_by_other"] is True
+        assert by_media[str(theirs.id)]["story_id"] == str(story.id)
+        assert str(theirs.storage_path) not in str(data)
 
     async def test_unconfirmed_upload_is_excluded(
         self, db_session: AsyncSession, test_user: User

@@ -127,6 +127,41 @@ def test_entity_not_allowed_on_starter() -> None:
         parse_catalog(raw)
 
 
+def test_photo_rule_follows_object_untold() -> None:
+    assert RULE_NAMES == (
+        "no_home",
+        "home_thin",
+        "object_untold",
+        "photo_untold",
+        "no_objects",
+    )
+    assert "photo_untold" not in ENTITY_RULES
+
+
+def test_entity_not_allowed_on_photo_rule() -> None:
+    raw = _valid()
+    raw["rules"]["photo_untold"]["phrasings"] = ["The story of {entity}?"]
+    with pytest.raises(CatalogError, match=r"\{entity\}"):
+        parse_catalog(raw)
+
+
+def test_name_allowed_on_photo_rule() -> None:
+    raw = _valid()
+    raw["rules"]["photo_untold"]["phrasings"] = ["{name} in this photo?"]
+    parse_catalog(raw)
+
+
+def test_shipped_photo_rule_copy() -> None:
+    get_catalog.cache_clear()
+    rule = get_catalog().rule("photo_untold")
+    assert rule.phrasings == (
+        "Do you know the story behind this photo?",
+        "What was happening when this photo was taken?",
+        "Who was there that day, and what do you remember?",
+    )
+    assert rule.reason == "No one has told this photo's story yet"
+
+
 def test_entity_allowed_on_entity_rule() -> None:
     raw = _valid()
     raw["rules"]["home_thin"]["phrasings"] = ["{entity} and {name}"]

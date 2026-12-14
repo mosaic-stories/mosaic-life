@@ -10,7 +10,12 @@ import pytest
 
 from app.services.questions.catalog import RULE_NAMES, get_catalog
 from app.services.questions.ids import gap_key, question_key, starter_key
-from app.services.questions.rank import order_questions, rank_questions
+from app.services.questions.rank import (
+    ANSWER_WITH,
+    RULE_ANSWERS,
+    order_questions,
+    rank_questions,
+)
 from app.services.questions.rules import GapCandidate
 
 LEGACY = UUID("11111111-1111-1111-1111-111111111111")
@@ -106,7 +111,35 @@ class TestOrder:
             "no_home",
             "home_thin",
             "object_untold",
+            "photo_untold",
             "no_objects",
+        ]
+
+    def test_photos_after_objects_newest_first_then_id(self) -> None:
+        today, last_month = uuid4(), uuid4()
+        low, high = sorted([uuid4(), uuid4()], key=str)
+        cands = [
+            GapCandidate("no_objects"),
+            GapCandidate("photo_untold", gathered_at=T0, media_id=last_month),
+            GapCandidate("photo_untold", gathered_at=T0, media_id=high),
+            GapCandidate(
+                "photo_untold", gathered_at=T0 + timedelta(days=30), media_id=today
+            ),
+            GapCandidate("photo_untold", gathered_at=T0, media_id=low),
+            GapCandidate("object_untold", uuid4(), "Clock", T0 - timedelta(days=9)),
+        ]
+        gaps = [q.gap for q in order_questions(**common(candidates=cands)) if q.gap]
+        assert [g.rule for g in gaps] == [
+            "object_untold",
+            "photo_untold",
+            "photo_untold",
+            "photo_untold",
+            "photo_untold",
+            "no_objects",
+        ]
+        assert [g.media_id for g in gaps[1:5]] == [
+            today,
+            *sorted([last_month, high, low], key=str),
         ]
 
     def test_newest_entity_first_then_name_then_id(self) -> None:
@@ -157,6 +190,38 @@ class TestOrder:
         assert "Maple House" in q.text or "{" not in q.text
         assert q.answer_with == ("story", "conversation", "recording")
         assert str(node) not in q.text and str(node) not in q.id
+
+    def test_photo_question_content_and_answer_types(self) -> None:
+        media = uuid4()
+        cands = [
+            GapCandidate("photo_untold", gathered_at=T0, media_id=media),
+            GapCandidate("no_home"),
+        ]
+        questions = order_questions(**common(candidates=cands))
+        photo = next(q for q in questions if q.gap and q.gap.rule == "photo_untold")
+        entry = get_catalog().rule("photo_untold")
+        assert photo.gap is not None
+        assert (photo.gap.node_id, photo.gap.media_id, photo.gap.reason) == (
+            None,
+            media,
+            entry.reason,
+        )
+        assert photo.text in entry.phrasings
+        assert photo.answer_with == ("story", "recording")
+        assert photo.id == gap_key(LEGACY, "photo_untold", media)
+        assert str(media) not in photo.id and media.hex not in photo.id
+        # Every other rule and every starter keeps all three answer types.
+        assert RULE_ANSWERS.keys() == {"photo_untold"}
+        for q in questions:
+            if q is not photo:
+                assert q.answer_with == ANSWER_WITH
+                assert q.gap is None or q.gap.media_id is None
+
+    def test_photo_key_is_the_same_for_every_member(self) -> None:
+        cand = [GapCandidate("photo_untold", gathered_at=T0, media_id=uuid4())]
+        a = order_questions(**common(user_id=USER_A, candidates=cand))[0]
+        b = order_questions(**common(user_id=USER_B, candidates=cand))[0]
+        assert a.id == b.id and a.text == b.text
 
     def test_phrasing_is_deterministic_per_entity_and_varies(self) -> None:
         phrasings = {

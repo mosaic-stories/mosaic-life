@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.models.associations import MediaLegacy, StoryLegacy
 from app.models.legacy import Legacy
@@ -27,6 +27,7 @@ from app.schemas.media import (
 from app.schemas.associations import LegacyAssociationCreate
 from app.services import media as media_service
 from app.services.world_changes import note_change
+from tests.photo_details_support import run_photo_details, use_photo_storage
 from tests.test_media_access import _attach, _legacy, _media, _member, _story, _user
 from tests.world_tripwire import WorldChangeNotNoted, WorldTripwire
 
@@ -193,24 +194,52 @@ class TestGalleryWritesNoteChanges:
 
         assert await _log(db_session, first) == []
 
-    async def test_confirm_notes_created_in_each_gallery_once(
-        self, db_session: AsyncSession, media_tripwire: WorldTripwire
+    async def test_preparing_a_photo_notes_created_in_each_gallery_once(
+        self,
+        db_session: AsyncSession,
+        db_engine: AsyncEngine,
+        media_tripwire: WorldTripwire,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        """An image is announced when photo.details releases it, not at confirm
+        (photo-intake D4)."""
+        storage = use_photo_storage(monkeypatch)
         with media_tripwire.paused():
             owner, first, second = await _scene(db_session)
             media = await _media(
                 db_session, owner, galleries=(first, second), confirmed=False
             )
+            media.size_bytes = storage.default_size
+            await db_session.commit()
+        media_id = media.id
+
+        await media_service.confirm_upload(db_session, owner.id, media_id)
+        assert await _log(db_session, first) == []
+        assert await _log(db_session, second) == []
+
+        assert len(await run_photo_details(db_engine, refresh=db_session)) == 1
+        assert await _log(db_session, first) == [("media.created", media_id)]
+        assert await _log(db_session, second) == [("media.created", media_id)]
+
+        # Confirming again, or running the job again, changes nothing for anyone.
+        await media_service.confirm_upload(db_session, owner.id, media_id)
+        assert await run_photo_details(db_engine, refresh=db_session) == []
+        assert await _log(db_session, first) == [("media.created", media_id)]
+
+    async def test_confirm_notes_created_for_a_file_that_is_not_an_image(
+        self, db_session: AsyncSession, media_tripwire: WorldTripwire
+    ) -> None:
+        with media_tripwire.paused():
+            owner, first, _ = await _scene(db_session)
+            media = await _media(db_session, owner, galleries=(first,), confirmed=False)
+            media.content_type = "application/pdf"
             await db_session.commit()
         media_id = media.id
 
         await media_service.confirm_upload(db_session, owner.id, media_id)
         assert await _log(db_session, first) == [("media.created", media_id)]
-        assert await _log(db_session, second) == [("media.created", media_id)]
-
-        # Confirming again changes nothing for anyone.
-        await media_service.confirm_upload(db_session, owner.id, media_id)
-        assert await _log(db_session, first) == [("media.created", media_id)]
+        await db_session.refresh(media)
+        assert media.prepared_at == media.confirmed_at
 
     async def test_confirm_without_a_gallery_notes_nothing(
         self, db_session: AsyncSession, media_tripwire: WorldTripwire

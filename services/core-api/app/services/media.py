@@ -37,6 +37,7 @@ from ..schemas.media import (
 )
 from ..schemas.tag import TagResponse
 from .media_access import (
+    prepared_or_owned_by,
     require_media_manage,
     require_media_owner,
     require_media_read,
@@ -44,6 +45,7 @@ from .media_access import (
 from .capture_rules import ensure_artwork_allowed, ensure_gallery_allowed
 from .legacy import ROLE_LEVELS
 from .media_storage_cleanup import attempt_storage_cleanup, enqueue_storage_cleanup
+from .photos.queue import is_image, queue_photo_details
 from .story_access import ACTIVE_ROLES
 from .subject_discovery import legacy_known_to
 from .teller import remove_unused_person, visible_people
@@ -433,12 +435,23 @@ async def confirm_upload(
     # Persist the storage-verified size rather than the client-declared value.
     media.size_bytes = actual_size
     # Lists and non-owner reads require confirmation (media-upload-integrity).
-    # Keep the first confirmation time if the owner confirms again. The item
-    # first becomes visible to its gallery legacies here, not at request time.
+    # Keep the first confirmation time if the owner confirms again.
     if media.confirmed_at is None:
-        legacy_ids = await _load_world_legacies(db, media.id)
-        media.confirmed_at = datetime.now(UTC)
-        _note_media(db, "media.created", media.id, legacy_ids)
+        now = datetime.now(UTC)
+        if is_image(media.content_type):
+            # An image stays with its owner until photo.details has read it and
+            # removed its location; that job sets prepared_at and notes
+            # media.created (photo-intake D4, D5). Clearing prepared_at also
+            # holds back an upload requested before the column was backfilled.
+            media.confirmed_at = now
+            media.prepared_at = None
+            await queue_photo_details(db, media)
+        else:
+            # Nothing to clean: visible to its gallery legacies from now.
+            legacy_ids = await _load_world_legacies(db, media.id)
+            media.confirmed_at = now
+            media.prepared_at = now
+            _note_media(db, "media.created", media.id, legacy_ids)
     await db.commit()
     await db.refresh(media)
 
@@ -456,6 +469,18 @@ async def confirm_upload(
         content_type=media.content_type,
         size_bytes=media.size_bytes,
         created_at=media.created_at,
+    )
+
+
+def _is_preparing_for(media: Media, user_id: UUID) -> bool:
+    """True for the owner's own confirmed image still held back (D4).
+
+    Everyone else never sees an unprepared image, so for them it is false.
+    """
+    return (
+        media.owner_id == user_id
+        and media.confirmed_at is not None
+        and media.prepared_at is None
     )
 
 
@@ -549,6 +574,7 @@ async def list_user_media(
             era=m.era,
             tags=tags_by_media.get(m.id, []),
             people=people_by_media.get(m.id, []),
+            preparing=_is_preparing_for(m, user_id),
         )
         for m in media_list
     ]
@@ -563,7 +589,8 @@ async def list_legacy_media(
 
     The caller must be a non-pending member of the legacy. Every item in the
     gallery is then readable by the gallery rule in ``media_access``, so the
-    list and the detail route agree. Unconfirmed uploads are not listed.
+    list and the detail route agree. Unconfirmed uploads are not listed, nor
+    another member's image that is not yet prepared (photo-intake D4).
 
     Args:
         db: Database session
@@ -589,7 +616,11 @@ async def list_legacy_media(
             selectinload(Media.legacy_associations),
         )
         .join(MediaLegacy, Media.id == MediaLegacy.media_id)
-        .where(MediaLegacy.legacy_id == legacy_id, Media.confirmed_at.is_not(None))
+        .where(
+            MediaLegacy.legacy_id == legacy_id,
+            Media.confirmed_at.is_not(None),
+            prepared_or_owned_by(user_id),
+        )
         .order_by(Media.created_at.desc())
     )
     media_list = result.scalars().unique().all()
@@ -652,6 +683,7 @@ async def list_legacy_media(
             era=m.era,
             tags=tags_by_media.get(m.id, []),
             people=people_by_media.get(m.id, []),
+            preparing=_is_preparing_for(m, user_id),
         )
         for m in media_list
     ]
@@ -1520,7 +1552,10 @@ async def confirm_multipart(
 ) -> None:
     """Publish a verified upload and remove its pending state atomically."""
     legacy_ids = await _load_world_legacies(db, media.id)
-    media.confirmed_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    media.confirmed_at = now
+    # Multipart serves recordings: nothing to clean, so they are ready now.
+    media.prepared_at = now
     _note_media(db, "media.created", media.id, legacy_ids)
     await db.delete(upload)
     await db.commit()

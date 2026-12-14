@@ -39,18 +39,33 @@ vi.mock('@/features/favorites/hooks/useFavorites', () => ({
 }));
 
 vi.mock('@/features/media/components/MediaGalleryHeader', () => ({
-  default: ({ canUpload }: { canUpload?: boolean }) => (
-    <div data-testid="media-gallery-header" data-can-upload={String(canUpload)} />
+  default: ({ canUpload, onUploadClick }: { canUpload?: boolean; onUploadClick: () => void }) => (
+    <div data-testid="media-gallery-header" data-can-upload={String(canUpload)}>
+      <button onClick={onUploadClick}>Upload photos</button>
+    </div>
   ),
 }));
 
-vi.mock('@/features/media/components/MediaUploader', () => ({
-  default: () => <div data-testid="media-uploader" />,
+vi.mock('@/features/media/components/BulkPhotoUploader', () => ({
+  default: ({ legacyId }: { legacyId: string }) => (
+    <div data-testid="bulk-photo-uploader" data-legacy-id={legacyId} />
+  ),
 }));
 
 vi.mock('@/features/media/components/MediaThumbnail', () => ({
-  default: ({ media, onClick }: { media: MediaItem; onClick: () => void }) => (
-    <button onClick={onClick}>{media.filename}</button>
+  default: ({
+    media,
+    onClick,
+    badge,
+  }: {
+    media: MediaItem;
+    onClick: () => void;
+    badge?: ReactNode;
+  }) => (
+    <div>
+      <button onClick={onClick}>{media.filename}</button>
+      {badge}
+    </div>
   ),
 }));
 
@@ -167,6 +182,38 @@ describe('MediaSection', () => {
     await user.click(screen.getByRole('button', { name: /^delete$/i }));
 
     expect(mocks.deleteMutateAsync).toHaveBeenCalledWith('media-1');
+  });
+
+  it('opens the bulk photo uploader for the legacy when the member chooses to upload', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MediaSection legacyId="legacy-1" profileImageId={null} backgroundImageId={null} isAuthenticated />
+    );
+
+    expect(screen.queryByTestId('bulk-photo-uploader')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /upload photos/i }));
+
+    expect(screen.getByTestId('bulk-photo-uploader')).toHaveAttribute('data-legacy-id', 'legacy-1');
+  });
+
+  it('badges only the viewer\'s own photos that are still being prepared', () => {
+    mocks.useMedia.mockReturnValue({
+      data: [
+        { ...mediaItem, id: 'media-1', filename: 'held.jpg', preparing: true },
+        { ...mediaItem, id: 'media-2', filename: 'ready.jpg', preparing: false },
+        { ...mediaItem, id: 'media-3', filename: 'other.jpg' },
+      ],
+      isLoading: false,
+      error: null,
+    });
+
+    render(
+      <MediaSection legacyId="legacy-1" profileImageId={null} backgroundImageId={null} isAuthenticated />
+    );
+
+    expect(screen.getAllByText('Preparing')).toHaveLength(1);
   });
 
   it('does not throw when matchMedia is unavailable', () => {

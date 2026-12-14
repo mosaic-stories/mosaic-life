@@ -19,6 +19,10 @@ export const worldPaths = {
   mediaUploads: '/api/world/v1/legacies/{legacy_id}/media/uploads',
   mediaConfirm: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/confirm',
   mediaContent: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/content',
+  media: '/api/world/v1/legacies/{legacy_id}/media/{media_id}',
+  mediaDetails: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/details',
+  mediaPreparation: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/preparation',
+  mediaDescription: '/api/world/v1/legacies/{legacy_id}/media/{media_id}/description',
   storyAttachments: '/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments',
   storyAttachment:
     '/api/world/v1/legacies/{legacy_id}/stories/{story_id}/attachments/{media_id}',
@@ -43,6 +47,7 @@ export function globPath(template: string): string {
 }
 
 type WorldMedia = components['schemas']['WorldMedia'];
+type WorldMediaDetail = components['schemas']['WorldMediaDetail'];
 type WorldMediaUpload = components['schemas']['WorldMediaUpload'];
 type WorldAttachment = components['schemas']['WorldAttachment'];
 type WorldAttachmentWithMedia = components['schemas']['WorldAttachmentWithMedia'];
@@ -63,8 +68,25 @@ export function worldMediaFixture(overrides: Partial<WorldMedia> = {}): WorldMed
     location: null,
     era: null,
     in_gallery: false,
+    preparing: false,
     content_path: `/api/world/v1/legacies/l1/media/${id}/content`,
     created_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+/** What `getMedia` and the details calls answer: the uploader's view, settled. */
+export function worldMediaDetailFixture(
+  overrides: Partial<WorldMediaDetail> = {},
+): WorldMediaDetail {
+  return {
+    ...worldMediaFixture(),
+    can_describe: false,
+    can_remove_description: false,
+    description_status: 'none',
+    preparation_failed: false,
+    preparing: false,
+    suggestions: null,
     ...overrides,
   };
 }
@@ -119,6 +141,7 @@ export function worldAudienceFileFixture(
     role: 'illustration',
     in_gallery: false,
     gallery_audiences: [],
+    owned_by_other: false,
     ...overrides,
   };
 }

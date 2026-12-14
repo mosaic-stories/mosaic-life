@@ -24,6 +24,7 @@ from ..schemas.story_version import (
 )
 from .change_summary import fallback_summary, generate_change_summary
 from .ingestion import index_story_chunks
+from .photos.inline import sync_inline_attachments
 from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
@@ -388,6 +389,11 @@ async def restore_version(
         background_tasks=background_tasks,
         source_version=version_number,
     )
+    # The restored body may show photos the story no longer has attached
+    # (photo-intake D10). `create_version` saw no change, since the content was
+    # set above, so the sync is made here.
+    if story.content != previous_content:
+        await sync_inline_attachments(db, story)
     await _note_story_updated_if_changed(db, story, previous_title, previous_content)
 
     return StoryVersionDetail.model_validate(version)
@@ -474,6 +480,7 @@ async def create_version(
     current_active = await get_active_version(db, story.id)
     if current_active:
         current_active.status = "inactive"
+    content_changes = story.content != content
 
     # Mark any existing draft as stale
     draft = await get_draft_version(db, story.id)
@@ -502,6 +509,12 @@ async def create_version(
     story.active_version_id = version.id
 
     await db.flush()
+
+    if content_changes:
+        # A version that carries new text for the story (photo-intake D10).
+        # Callers that set story.content first (create, restore) sync
+        # themselves, since the content no longer differs here.
+        await sync_inline_attachments(db, story)
 
     logger.info(
         "version.created",
@@ -976,10 +989,16 @@ async def promote_draft_at_boundary(
         draft.stale = False
 
         # (5) Update story fields.
+        content_changes = story.content != draft.content
         story.title = draft.title
         story.content = draft.content
         story.active_version_id = draft.id
         await db.flush()
+
+        # (5b) The promoted text may show photos not yet attached
+        # (photo-intake D10). Adds only; notes story.updated itself.
+        if content_changes:
+            await sync_inline_attachments(db, story)
 
         # (6) Shared tail -- same span/metric/log emission and background
         # scheduling as the create-new path.

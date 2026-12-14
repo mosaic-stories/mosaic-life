@@ -123,6 +123,7 @@ nav:
   - Code Reference:
     - Python: reference/python/index.md
     - TypeScript: reference/typescript/index.md
+    - Credits: reference/credits.md
   - Changelog: changelog.md
 
 extra:

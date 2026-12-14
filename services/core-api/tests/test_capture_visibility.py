@@ -197,6 +197,7 @@ async def _capture(
                     size_bytes=1024,
                     storage_path=path,
                     confirmed_at=datetime.now(UTC),
+                    prepared_at=datetime.now(UTC),
                     upload_legacy_id=scene.legacy.id,
                 )
                 db.add(item)
@@ -535,6 +536,8 @@ DERIVED_TEXT_MODULES = frozenset(
         "services/settings.py",  # account deletion and data export
         "services/derived_text.py",  # listDerivedTexts, under can_read_media (9.2)
         "routes/world_derived_texts.py",  # listDerivedTexts route (9.2)
+        "services/world_media.py",  # description status and removal; never a knowledge source (photo-intake D6)
+        "services/photos/describe.py",  # writes a requested photo description; never read by a model (photo-intake D6)
     }
 )
 

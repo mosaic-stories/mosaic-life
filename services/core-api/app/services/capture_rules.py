@@ -63,13 +63,16 @@ async def mark_capture_sources(db: AsyncSession, media_ids: Collection[UUID]) ->
     Capture intake calls it when it accepts the pages, and the draft step calls
     it again for the pages it attaches. The mark is never cleared. It is not a
     field ``WorldMedia`` carries, so it notes no World change. Does not commit.
+
+    A page carries no date or place suggestion (photo-intake D2), so marking it
+    clears any that ``photo.details`` wrote before the page joined a capture.
     """
     if not media_ids:
         return
     await db.execute(
         update(Media)
         .where(Media.id.in_(list(media_ids)), Media.from_capture.is_(False))
-        .values(from_capture=True)
+        .values(from_capture=True, suggested_taken_on=None, suggested_place=None)
         .execution_options(synchronize_session="fetch")
     )
 

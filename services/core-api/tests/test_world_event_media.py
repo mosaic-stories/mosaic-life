@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.models.legacy import Legacy
 from app.models.media import Media
@@ -27,6 +27,7 @@ from app.services import media as media_service
 from app.services import world_events as svc
 from app.services import world_snapshot as ws
 from app.services.world_events import ServerSentEvent, Subscriber, WorldEventWatcher
+from tests.photo_details_support import run_photo_details, use_photo_storage
 from tests.test_media_access import _legacy, _media, _member, _story, _user
 from tests.test_media_world_changes import _Storage
 from tests.world_tripwire import WorldTripwire
@@ -119,8 +120,11 @@ class TestMediaEvents:
         self,
         watcher: WorldEventWatcher,
         db_session: AsyncSession,
+        db_engine: AsyncEngine,
         media_tripwire: WorldTripwire,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        storage = use_photo_storage(monkeypatch)
         scene = await _scene(db_session, media_tripwire)
         pending = await _photo(
             db_session,
@@ -129,10 +133,16 @@ class TestMediaEvents:
             galleries=(scene.legacy,),
             confirmed=False,
         )
+        with media_tripwire.paused():
+            pending.size_bytes = storage.default_size
+            await db_session.commit()
         media_id = pending.id
         sub = await _connect(db_session, scene, scene.reader)
 
+        # A new photo is announced once it is prepared (photo-intake D4).
         await media_service.confirm_upload(db_session, scene.author.id, media_id)
+        assert await svc.on_wake(sub) == []
+        await run_photo_details(db_engine, refresh=db_session)
 
         events = await svc.on_wake(sub)
         assert _names(events) == ["media.created"]
@@ -184,8 +194,11 @@ class TestMediaEvents:
         self,
         watcher: WorldEventWatcher,
         db_session: AsyncSession,
+        db_engine: AsyncEngine,
         media_tripwire: WorldTripwire,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        storage = use_photo_storage(monkeypatch)
         scene = await _scene(db_session, media_tripwire)
         pending = await _photo(
             db_session,
@@ -194,10 +207,14 @@ class TestMediaEvents:
             galleries=(scene.legacy,),
             confirmed=False,
         )
+        with media_tripwire.paused():
+            pending.size_bytes = storage.default_size
+            await db_session.commit()
         media_id = pending.id
         sub = await _connect(db_session, scene, scene.reader)
 
         await media_service.confirm_upload(db_session, scene.author.id, media_id)
+        await run_photo_details(db_engine, refresh=db_session)
         await media_service.update_media(
             db_session, scene.author.id, media_id, MediaUpdate(caption="Both")
         )

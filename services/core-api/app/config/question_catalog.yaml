@@ -7,7 +7,8 @@
 # Placeholders:
 #   {name}   the legacy's name (allowed everywhere except reasons)
 #   {entity} the place or object a question concerns (only on rules that name
-#            an entity: home_thin, object_untold; never on starters)
+#            an entity: home_thin, object_untold; never on photo_untold or
+#            starters)
 #
 # rules:    one entry per house rule. `phrasings` holds 1-3 variants; the
 #           entity chooses one deterministically. `reason` is the written
@@ -37,6 +38,16 @@ rules:
       - "Tell us about {entity}. Where was it kept?"
       - "What was the story behind {entity}?"
       - "Who gave {entity} to {name}, or where did it come from?"
+
+  # A gallery photo no readable story carries (photo-intake D8). Names no
+  # entity: the card shows the photo itself. Copy approved by the owner
+  # 2026-12-13.
+  photo_untold:
+    reason: "No one has told this photo's story yet"
+    phrasings:
+      - "Do you know the story behind this photo?"
+      - "What was happening when this photo was taken?"
+      - "Who was there that day, and what do you remember?"
 
   no_objects:
     reason: "No keepsakes or belongings have been described yet"

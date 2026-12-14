@@ -26,6 +26,11 @@ STORY_EVOLUTION_CONCURRENCY = 1
 # concurrency cap: the job queue bounds how many pages are read at once.
 CAPTURE_THRESHOLDS: list[tuple[int, int]] = [(3600, 20), (86400, 60)]
 
+# Asking for a photo's description queues model work (photo-intake design D6).
+# One bucket per member; the job queue bounds how many run at once.
+PHOTO_DESCRIBE_BUCKET = "photo_describe"
+PHOTO_DESCRIBE: list[tuple[int, int]] = [(3600, 30)]
+
 # Change-summary generation (app.services.change_summary) runs post-commit in
 # the background (design.md Decision 4 of story-save-path-performance): there
 # is no client waiting on it and therefore nothing to apply backpressure to,

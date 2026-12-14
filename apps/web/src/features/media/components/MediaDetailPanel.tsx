@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-  X, ChevronLeft, ChevronRight, Download, Star, Sparkles,
+  X, ChevronLeft, ChevronRight, Download, Star,
   Info, Users, Tag, BookOpen, Calendar, MapPin, Clock, FileText,
   HardDrive, Plus, Search, Trash2,
 } from 'lucide-react';
@@ -24,6 +24,12 @@ import {
 import DetailSection from './DetailSection';
 import MetadataRow from './MetadataRow';
 import TagPill from './TagPill';
+import { PhotoDescription, PhotoPreparation } from './PhotoIntake';
+import {
+  useMediaDescription,
+  useMediaDetail,
+  usePhotoActions,
+} from '@/features/media/hooks/usePhotoDetails';
 
 const NON_TEXT_INPUT_TYPES = new Set([
   'button',
@@ -170,6 +176,21 @@ export default function MediaDetailPanel({
   const { data: personSearchResults } = useSearchPersons(personSearch, effectiveLegacyId || undefined);
   const { data: favoriteData } = useFavoriteCheck('media', [media.id]);
 
+  // The World API's view of this photo: preparation, suggestions and the
+  // description. Only when the panel is for a legacy and the viewer is signed in.
+  const { data: detail } = useMediaDetail(
+    effectiveLegacyId,
+    media.id,
+    showLegacyActions && isAuthenticated,
+  );
+  const { text: descriptionText } = useMediaDescription(
+    effectiveLegacyId,
+    media.id,
+    detail?.description_status === 'ready',
+  );
+  const photoActions = usePhotoActions(effectiveLegacyId, media.id);
+  const altText = descriptionText || media.caption || 'Photo';
+
   const isFavorited = favoriteData?.favorites[media.id] ?? false;
   const isProfileImage = media.id === profileImageId;
   const isBackgroundImage = media.id === backgroundImageId;
@@ -273,7 +294,7 @@ export default function MediaDetailPanel({
       <div className="bg-neutral-900 rounded-t-xl relative aspect-video">
         <img
           src={rewriteBackendUrlForDev(getMediaContentUrl(media.id))}
-          alt={media.caption ?? media.filename}
+          alt={altText}
           className="w-full h-full object-contain"
         />
 
@@ -408,18 +429,19 @@ export default function MediaDetailPanel({
           )}
         </DetailSection>
 
-        {/* AI Insights Section */}
-        <DetailSection icon={Sparkles} title="AI Insights" defaultOpen={false}>
-          <div className="bg-gradient-to-br from-violet-50 to-purple-50 rounded-lg p-4 text-center space-y-2">
-            <div className="flex justify-center">
-              <Sparkles size={20} className="text-violet-400" />
-            </div>
-            <p className="text-sm font-medium text-violet-700">Coming Soon</p>
-            <p className="text-xs text-violet-500 leading-relaxed">
-              AI-powered photo analysis and insights will appear here
-            </p>
-          </div>
-        </DetailSection>
+        {/* Photo preparation and suggestions (uploader only) */}
+        {detail && (
+          <PhotoPreparation
+            detail={detail}
+            actions={photoActions}
+            onRemove={onRequestDelete ? () => onRequestDelete(media.id) : undefined}
+          />
+        )}
+
+        {/* Automatic description */}
+        {detail && (
+          <PhotoDescription detail={detail} text={descriptionText} actions={photoActions} />
+        )}
 
         {/* Details Section */}
         <DetailSection icon={Info} title="Details">

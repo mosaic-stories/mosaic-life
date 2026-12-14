@@ -1,12 +1,13 @@
 """Media model for uploaded files."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -78,6 +79,19 @@ class Media(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Readable by non-owners from this time. Images are held back until the
+    # photo.details job sets it; recordings get it at confirm. Rows that
+    # predate the column were backfilled to created_at (photo-intake D4/D5).
+    prepared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # When the file was read and cleaned of location. Null until then.
+    details_read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # What the file says, shown only to the uploader until used or dismissed.
+    suggested_taken_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    suggested_place: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # The legacy a World upload was created for. It grants no reads; it only
     # lets confirmation check the upload's origin. Null for older media, which
     # keeps the existing confirmation path, and cleared when the legacy is

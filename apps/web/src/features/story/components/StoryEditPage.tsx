@@ -15,6 +15,7 @@ import {
   AudiencePanel,
   invalidateAudience,
   useAddPhotos,
+  useSeededPhotos,
   useStoryAttachments,
   useStoryAudience,
 } from '@/features/attachments';
@@ -57,6 +58,12 @@ interface EditPageLocationState {
   seedBody?: string;
   /** The response this story is being converted from, when seeded via `seedBody`. */
   sourceResponseId?: string;
+  /**
+   * Gallery photos to show among the story's photos, as "Not attached yet".
+   * Set by a photo question. They are attached as illustrations when the draft
+   * is created on first input, and never before.
+   */
+  attachMediaIds?: string[];
 }
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
@@ -86,6 +93,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   // A response-conversion seed always wins over a story-prompt seed if both
   // are somehow present (shouldn't normally happen — different entry points).
   const seedContent = seedBody ?? (seedQuote ? `> ${seedQuote}\n\n` : '');
+  const attachMediaIds = editLocationState?.attachMediaIds;
   const isSeededFromResponse = !!(seedBody || sourceResponseId);
 
   const isNew = !storyId;
@@ -94,6 +102,9 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
   const updateStory = useUpdateStory();
   const queryClient = useQueryClient();
   const { mutateAsync: recordQuestionResponse } = useRespondToQuestion(legacyId);
+  const seeded = useSeededPhotos(legacyId, isNew ? attachMediaIds : undefined);
+  const seededRef = useRef(seeded);
+  seededRef.current = seeded;
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState(() => seedContent);
@@ -361,6 +372,9 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
     const trimmedTitle = snapshot.title.trim();
     // A teller chosen before the first input rides along on the create.
     const snapshotTeller = pendingTellerRef.current;
+    // Photos shown before the draft existed are attached to it below, and the
+    // route change waits for them for the same reason it waits for uploads.
+    if (seededRef.current.hasPending()) holdNavigationRef.current = true;
     const run = async (): Promise<string | undefined> => {
       try {
         const newStory = await createStory.mutateAsync({
@@ -381,6 +395,10 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
         effectiveIdRef.current = newStory.id;
         setCreatedId(newStory.id);
         setSaveState('saved');
+
+        // Photos shown before the first input go on the draft now. A failure
+        // leaves the draft and its text as they are and shows a retry line.
+        await seededRef.current.attachAll(newStory.id);
 
         // The one write a question card causes, and only now that the member
         // has typed. Not repeated by later autosaves or a retried create, and
@@ -530,9 +548,9 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
 
   // Photos were added before the route had a story id: go to the real edit
   // route once none are still going up or waiting on a retry.
-  const photosSettled = !uploads.items.some(
-    (item) => item.status === 'uploading' || item.status === 'failed',
-  );
+  const photosSettled =
+    !seeded.unsettled &&
+    !uploads.items.some((item) => item.status === 'uploading' || item.status === 'failed');
   useEffect(() => {
     if (!isNew || !createdId || !holdNavigationRef.current || !photosSettled) return;
     holdNavigationRef.current = false;
@@ -685,7 +703,7 @@ export default function StoryEditPage({ legacyId, storyId }: StoryEditPageProps)
           />
         </SourcesLayout>
 
-        <AttachmentStrip legacyId={legacyId} storyId={activeStoryId} uploads={uploads} />
+        <AttachmentStrip legacyId={legacyId} storyId={activeStoryId} uploads={uploads} seeded={seeded} />
 
         {activeStoryId && (
           <AudiencePanel

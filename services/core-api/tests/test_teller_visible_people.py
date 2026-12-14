@@ -76,6 +76,7 @@ def _photo(owner: User, name: str) -> Media:
         size_bytes=10,
         storage_path=f"user/{owner.id}/{name}.jpg",
         confirmed_at=datetime.now(timezone.utc),
+        prepared_at=datetime.now(timezone.utc),
     )
 
 

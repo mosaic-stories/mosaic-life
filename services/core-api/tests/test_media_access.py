@@ -116,6 +116,7 @@ async def _media(
         size_bytes=1024,
         storage_path=f"user/{owner.id}/{uuid4()}.jpg",
         confirmed_at=datetime.now(UTC) if confirmed else None,
+        prepared_at=datetime.now(UTC) if confirmed else None,
     )
     db.add(media)
     await db.flush()

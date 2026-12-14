@@ -58,4 +58,18 @@ describe('MediaThumbnail', () => {
 
     expect(container.querySelector('[data-slot="badge"]')).not.toBeInTheDocument();
   });
+
+  it('uses the description as alt text, then the caption, then "Photo"', () => {
+    const props = { isSelected: false, isProfile: false, isFavorited: false, onClick: vi.fn() };
+    const { rerender } = render(
+      <MediaThumbnail media={mediaItem} description="Two chairs on a porch." {...props} />,
+    );
+    expect(screen.getByRole('img')).toHaveAttribute('alt', 'Two chairs on a porch.');
+
+    rerender(<MediaThumbnail media={mediaItem} {...props} />);
+    expect(screen.getByRole('img')).toHaveAttribute('alt', 'Family photo');
+
+    rerender(<MediaThumbnail media={{ ...mediaItem, caption: null }} {...props} />);
+    expect(screen.getByRole('img')).toHaveAttribute('alt', 'Photo');
+  });
 });

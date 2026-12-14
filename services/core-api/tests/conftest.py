@@ -775,6 +775,7 @@ async def test_media(
         size_bytes=1024,
         storage_path=f"user/{test_user.id}/test-media-id.jpg",
         confirmed_at=datetime.now(timezone.utc),
+        prepared_at=datetime.now(timezone.utc),
     )
     db_session.add(media)
     await db_session.flush()

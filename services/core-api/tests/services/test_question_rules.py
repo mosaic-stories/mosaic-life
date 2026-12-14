@@ -7,10 +7,12 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.schemas.world import (
+    WorldAttachment,
     WorldClaim,
     WorldClaimSource,
     WorldEvidence,
     WorldLegacy,
+    WorldMedia,
     WorldNode,
     WorldStory,
     WorldView,
@@ -200,3 +202,79 @@ def test_gap_candidates_lists_rules_in_priority_order() -> None:
         "no_home",
         "no_objects",
     ]
+
+
+def photo(
+    *,
+    in_gallery: bool = True,
+    content_type: str = "image/jpeg",
+    preparing: bool = False,
+    created: datetime = T0,
+) -> WorldMedia:
+    media_id = uuid4()
+    return WorldMedia(
+        id=media_id,
+        owner_id=uuid4(),
+        content_type=content_type,
+        filename="photo.jpg",
+        size_bytes=1,
+        in_gallery=in_gallery,
+        content_path=f"/media/{media_id}",
+        preparing=preparing,
+        created_at=created,
+    )
+
+
+def media_view(media: list[WorldMedia], stories: list[WorldStory]) -> WorldView:
+    return make_view([], [], stories).model_copy(update={"media": media})
+
+
+def carrying(*items: WorldMedia) -> WorldStory:
+    return story().model_copy(
+        update={
+            "attachments": [
+                WorldAttachment(media_id=m.id, role="illustration", position=i)
+                for i, m in enumerate(items)
+            ]
+        }
+    )
+
+
+class TestPhotoUntold:
+    def test_fires_for_a_gallery_image_no_story_carries(self) -> None:
+        p = photo(created=T0 + timedelta(days=2))
+        [cand] = rules.photo_untold(media_view([p], []), {})
+        assert (cand.rule, cand.media_id, cand.node_id, cand.entity) == (
+            "photo_untold",
+            p.id,
+            None,
+            None,
+        )
+        assert cand.gathered_at == p.created_at
+        assert cand.subject == p.id
+
+    def test_does_not_fire_once_a_story_in_the_view_carries_it(self) -> None:
+        told, untold = photo(), photo()
+        view = media_view([told, untold], [carrying(told)])
+        assert [c.media_id for c in rules.photo_untold(view, {})] == [untold.id]
+
+    def test_skips_preparing_non_gallery_and_non_images(self) -> None:
+        view = media_view(
+            [
+                photo(preparing=True),
+                photo(in_gallery=False),
+                photo(content_type="audio/webm"),
+                photo(content_type="application/pdf"),
+            ],
+            [],
+        )
+        assert rules.photo_untold(view, {}) == []
+
+    def test_listed_between_object_untold_and_no_objects(self) -> None:
+        p = photo()
+        view = media_view([p], [])
+        assert [c.rule for c in rules.gap_candidates(view, {})] == [
+            "no_home",
+            "photo_untold",
+            "no_objects",
+        ]

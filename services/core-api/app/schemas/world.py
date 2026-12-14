@@ -14,7 +14,7 @@ Enumerations and field names are shared with ``app.schemas.knowledge``.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
@@ -169,11 +169,100 @@ class WorldMedia(BaseModel):
         description="Stable address of the content. Fetch it to be redirected "
         "to a short-lived signed URL; it is never itself signed."
     )
+    preparing: bool = Field(
+        default=False,
+        description="True only for the uploader, while a new image is still "
+        "being prepared and is held back from other members. False for "
+        "everyone else, and once the image is prepared.",
+    )
     created_at: datetime
 
 
-def world_media(media: "Media", legacy_id: UUID, *, in_gallery: bool) -> WorldMedia:
-    """Build a :class:`WorldMedia` for *media* as seen through *legacy_id*."""
+class WorldMediaSuggestions(BaseModel):
+    """What the file said about itself, offered to its uploader alone."""
+
+    taken_on: date | None = Field(
+        default=None, description="The date the file records, as `YYYY-MM-DD`."
+    )
+    place: str | None = Field(
+        default=None, description="A town-level place name. Never coordinates."
+    )
+
+
+DescriptionStatus = Literal["none", "queued", "waiting", "ready", "failed"]
+
+
+class WorldMediaDetail(WorldMedia):
+    """One media item as `getMedia` returns it.
+
+    `preparation_failed` and `suggestions` are for the uploader only; for any
+    other caller `preparation_failed` is false and `suggestions` is absent.
+    """
+
+    preparation_failed: bool = Field(
+        default=False,
+        description="True only for the uploader, when preparing the image "
+        "failed. The image stays with the uploader, who may retry or remove it.",
+    )
+    suggestions: WorldMediaSuggestions | None = Field(
+        default=None,
+        description="Uploader only, and only while a suggestion is unused and "
+        "undismissed. Absent for every other caller.",
+    )
+    description_status: DescriptionStatus = Field(
+        default="none",
+        description="State of the photo's automatic description, the same for "
+        "every caller who can read the photo: `none`, `queued`, `waiting` (no "
+        "provider is available yet), `ready` (read it with `listDerivedTexts`) "
+        "or `failed`.",
+    )
+    can_describe: bool = Field(
+        default=False,
+        description="For the caller: they may ask for a description now. False "
+        "for an admirer, when a description exists or is queued or waiting, and "
+        "while the photo is not yet prepared.",
+    )
+    can_remove_description: bool = Field(
+        default=False,
+        description="For the caller: a description exists and they asked for it "
+        "or own the photo.",
+    )
+
+
+class WorldMediaDescriptionState(BaseModel):
+    """What `requestMediaDescription` answers: the state after the request."""
+
+    description_status: DescriptionStatus
+
+
+class WorldMediaDetailsUpdate(BaseModel):
+    """Body of `updateMediaDetails`. Only the fields sent are changed.
+
+    Using a suggestion is one call: send the value as `date_taken` or
+    `location` and name the suggestion in `dismiss`. `null` clears a field.
+    """
+
+    caption: str | None = Field(default=None, max_length=2000)
+    date_taken: str | None = Field(default=None, max_length=100)
+    location: str | None = Field(default=None, max_length=255)
+    dismiss: list[Literal["taken_on", "place"]] = Field(
+        default_factory=list,
+        max_length=2,
+        description="Suggestions to remove for good. Uploader only (403).",
+    )
+
+
+def world_media(
+    media: "Media",
+    legacy_id: UUID,
+    *,
+    in_gallery: bool,
+    viewer_id: UUID | None = None,
+) -> WorldMedia:
+    """Build a :class:`WorldMedia` for *media* as seen through *legacy_id*.
+
+    ``viewer_id`` is the caller: ``preparing`` is true only for the uploader.
+    """
     return WorldMedia(
         id=media.id,
         owner_id=media.owner_id,
@@ -187,7 +276,18 @@ def world_media(media: "Media", legacy_id: UUID, *, in_gallery: bool) -> WorldMe
         era=media.era,
         in_gallery=in_gallery,
         content_path=media_content_path(legacy_id, media.id),
+        preparing=media_preparing(media, viewer_id),
         created_at=media.created_at,
+    )
+
+
+def media_preparing(media: "Media", viewer_id: UUID | None) -> bool:
+    """Whether the viewer is the uploader of a confirmed, held-back image."""
+    return (
+        viewer_id is not None
+        and media.owner_id == viewer_id
+        and media.confirmed_at is not None
+        and media.prepared_at is None
     )
 
 
@@ -393,16 +493,22 @@ class WorldWaiting(BaseModel):
 
 
 class WorldQuestionGap(BaseModel):
-    """Why a gap question was asked: the rule, the entity it concerns, a reason."""
+    """Why a gap question was asked: the rule, what it concerns, a reason."""
 
     rule: str = Field(
         description="The house-lens rule that found the gap: `no_home`, "
-        "`home_thin`, `object_untold` or `no_objects`."
+        "`home_thin`, `object_untold`, `photo_untold` or `no_objects`."
     )
     node_id: UUID | None = Field(
         default=None,
         description="The entity the question concerns, when the rule names one. "
         "Always an entity in the caller's own view.",
+    )
+    media_id: UUID | None = Field(
+        default=None,
+        description="The photo the question concerns, for `photo_untold` only; "
+        "null otherwise. Always a gallery photo in the caller's own view "
+        "(resolves in the snapshot's `media`).",
     )
     reason: str = Field(
         description="A written sentence saying why the question is asked, for "
@@ -415,7 +521,7 @@ class WorldQuestion(BaseModel):
 
     id: str = Field(
         description="Stable identifier: the same for every member while the gap or "
-        "starter exists, and it does not reveal the entity."
+        "starter exists, and it does not reveal the entity or photo."
     )
     lens: Literal["house"] | None = Field(
         default=None, description="The question's lens; null for a starter with none."
@@ -429,7 +535,8 @@ class WorldQuestion(BaseModel):
         default=None, description="Present for a gap question only."
     )
     answer_with: list[Literal["story", "conversation", "recording"]] = Field(
-        description="The ways the question can be answered."
+        description="The ways the question can be answered: all three, except "
+        "`story` and `recording` only for a `photo_untold` question."
     )
 
 
@@ -557,6 +664,12 @@ class WorldAudienceFile(BaseModel):
         description="Legacies whose members can already open the file through "
         "their gallery, whatever happens to the story."
     )
+    owned_by_other: bool = Field(
+        default=False,
+        description="True when the story's author does not own the file: "
+        "another member's gallery photo. Attaching it grants nothing, so only "
+        "the members of `gallery_audiences` can see it on the story.",
+    )
 
 
 class WorldAudienceDerivedText(BaseModel):
@@ -647,6 +760,19 @@ class RecordingCaptureCreate(BaseModel):
     media_id: UUID
     question_id: str | None = Field(None, min_length=1, max_length=32)
     teller: TellerChoice | RecordingTeller | None = None
+    illustrations: list[UUID] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Photos for the draft, in order. Each is one the member may "
+        "attach to a story in this legacy as an illustration, checked now. The "
+        "draft attaches those that still pass after the recording.",
+    )
+
+    @model_validator(mode="after")
+    def _illustrations_are_unique(self) -> "RecordingCaptureCreate":
+        if len(set(self.illustrations)) != len(self.illustrations):
+            raise ValueError("illustrations must not repeat a photo")
+        return self
 
 
 class TranscriptState(BaseModel):

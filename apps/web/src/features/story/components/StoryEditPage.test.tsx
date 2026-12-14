@@ -11,6 +11,7 @@ import {
   worldStoryAudienceFixture,
   worldAttachmentFixture,
   worldAttachmentWithMediaFixture,
+  worldMediaDetailFixture,
   worldMediaFixture,
   worldMediaUploadFixture,
   worldPaths,
@@ -70,7 +71,12 @@ vi.mock('@/features/story/hooks/useStories', () => ({
 import StoryEditPage from './StoryEditPage';
 
 function renderEditPage(
-  options: { storyId?: string; seedQuote?: string; questionId?: string } = {},
+  options: {
+    storyId?: string;
+    seedQuote?: string;
+    questionId?: string;
+    attachMediaIds?: string[];
+  } = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const entry = {
@@ -78,7 +84,11 @@ function renderEditPage(
       ? `/legacy/legacy-1/story/${options.storyId}/edit`
       : '/legacy/legacy-1/story/new',
     state: options.seedQuote
-      ? { seedQuote: options.seedQuote, ...(options.questionId ? { questionId: options.questionId } : {}) }
+      ? {
+          seedQuote: options.seedQuote,
+          ...(options.questionId ? { questionId: options.questionId } : {}),
+          ...(options.attachMediaIds ? { attachMediaIds: options.attachMediaIds } : {}),
+        }
       : undefined,
   };
 
@@ -680,6 +690,192 @@ describe('StoryEditPage', () => {
       const retry = await screen.findByRole('button', { name: /try again/i });
       expect(retry.className).toMatch(/\bmin-h-11\b/);
       expect(screen.getByRole('button', { name: /skip/i }).className).toMatch(/\bmin-h-11\b/);
+    });
+  });
+
+  describe('photos from a photo question', () => {
+    const MEDIA = mswPath(worldPaths.media);
+    const ATTACHMENTS = mswPath(worldPaths.storyAttachments);
+    const ATTACHMENT = mswPath(worldPaths.storyAttachment);
+    const RESPONSE = mswPath(worldPaths.questionResponse);
+
+    interface Served {
+      attached: { storyId: string; mediaId: string; body: unknown }[];
+      answers: unknown[];
+      reads: string[];
+      list: WorldAttachmentWithMedia[];
+    }
+
+    /** Serves a gallery photo to read, the attach write and the answer write. */
+    function serve(options: { failAttach?: () => boolean; failRead?: boolean } = {}) {
+      const served: Served = { attached: [], answers: [], reads: [], list: [] };
+      server.use(
+        http.get(MEDIA, ({ params }) => {
+          served.reads.push(String(params.media_id));
+          if (options.failRead) return new HttpResponse(null, { status: 404 });
+          return HttpResponse.json(
+            worldMediaDetailFixture({
+              id: String(params.media_id),
+              caption: 'Karen on the porch',
+            }),
+          );
+        }),
+        http.get(ATTACHMENTS, () => HttpResponse.json({ attachments: served.list })),
+        http.put(ATTACHMENT, async ({ params, request }) => {
+          if (options.failAttach?.()) return new HttpResponse(null, { status: 500 });
+          const mediaId = String(params.media_id);
+          served.attached.push({
+            storyId: String(params.story_id),
+            mediaId,
+            body: await request.json(),
+          });
+          served.list = [
+            ...served.list,
+            worldAttachmentWithMediaFixture({
+              media: worldMediaFixture({ id: mediaId, filename: 'porch.jpg' }),
+            }),
+          ];
+          return HttpResponse.json(worldAttachmentFixture({ media_id: mediaId }));
+        }),
+        http.put(RESPONSE, async ({ request }) => {
+          served.answers.push(await request.json());
+          return HttpResponse.json({
+            question_id: 'q_photo',
+            response: 'answered',
+            story_id: 'new-story-id',
+            conversation_id: null,
+            updated_at: '2026-12-05T00:00:00Z',
+          });
+        }),
+      );
+      return served;
+    }
+
+    const open = (ids = ['photo-1']) =>
+      renderEditPage({
+        seedQuote: 'Do you know the story behind this photo?',
+        questionId: 'q_photo',
+        attachMediaIds: ids,
+      });
+
+    it('shows the photo as not attached yet and writes nothing until the first input', async () => {
+      const served = serve();
+      const { unmount } = open();
+
+      const photo = await screen.findByRole('img', { name: 'Karen on the porch' });
+      expect(photo).toHaveAttribute('src', expect.stringContaining('/content'));
+      expect(screen.getByText('Not attached yet')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /remove photo karen on the porch/i })).toBeInTheDocument();
+
+      await new Promise((r) => setTimeout(r, 50));
+      unmount();
+      expect(mocks.createStory).not.toHaveBeenCalled();
+      expect(served.attached).toHaveLength(0);
+      expect(served.answers).toHaveLength(0);
+    });
+
+    it('attaches the photo as an illustration to the draft on first input, then records the answer', async () => {
+      const served = serve();
+      const user = userEvent.setup();
+      open();
+      await screen.findByRole('img', { name: 'Karen on the porch' });
+
+      await user.type(screen.getByLabelText(/story title/i), 'Porch');
+
+      await waitFor(() => expect(served.attached).toHaveLength(1));
+      expect(mocks.createStory).toHaveBeenCalledTimes(1);
+      expect(served.attached[0]).toEqual({
+        storyId: 'new-story-id',
+        mediaId: 'photo-1',
+        body: { role: 'illustration' },
+      });
+      await waitFor(() => expect(served.answers).toHaveLength(1));
+      expect(served.answers[0]).toEqual({ response: 'answered', story_id: 'new-story-id' });
+      // The tile is no longer "not attached" once the photo is on the story.
+      await waitFor(() => expect(screen.queryByText('Not attached yet')).not.toBeInTheDocument());
+      await waitFor(() =>
+        expect(mocks.navigate).toHaveBeenCalledWith('/legacy/legacy-1/story/new-story-id/edit', {
+          replace: true,
+        }),
+      );
+      expect(served.attached).toHaveLength(1);
+    });
+
+    it('keeps the draft and its text when attaching fails, and offers to try again', async () => {
+      let fail = true;
+      const served = serve({ failAttach: () => fail });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const user = userEvent.setup();
+      open();
+      await screen.findByRole('img', { name: 'Karen on the porch' });
+
+      const title = screen.getByLabelText(/story title/i);
+      await user.type(title, 'Porch');
+
+      const line = await screen.findByText(/couldn.t add this photo/i);
+      expect(line.closest('[role="status"]')).not.toBeNull();
+      expect(mocks.createStory).toHaveBeenCalledTimes(1);
+      expect(title).toHaveValue('Porch');
+      expect(screen.queryByText("Couldn't save")).not.toBeInTheDocument();
+      // The question is still answered: the draft exists.
+      await waitFor(() => expect(served.answers).toHaveLength(1));
+      // The route stays put so the retry line is not lost.
+      expect(mocks.navigate).not.toHaveBeenCalled();
+
+      fail = false;
+      await user.click(screen.getByRole('button', { name: /try again/i }));
+
+      await waitFor(() => expect(served.attached).toHaveLength(1));
+      expect(served.attached[0]?.storyId).toBe('new-story-id');
+      await waitFor(() =>
+        expect(screen.queryByText(/couldn.t add this photo/i)).not.toBeInTheDocument(),
+      );
+      await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+      expect(mocks.createStory).toHaveBeenCalledTimes(1);
+      warn.mockRestore();
+    });
+
+    it('does not attach a photo the member removed before typing', async () => {
+      const served = serve();
+      const user = userEvent.setup();
+      open();
+      await screen.findByRole('img', { name: 'Karen on the porch' });
+
+      await user.click(screen.getByRole('button', { name: /remove photo karen on the porch/i }));
+      expect(screen.queryByText('Not attached yet')).not.toBeInTheDocument();
+
+      await user.type(screen.getByLabelText(/story title/i), 'Porch');
+      await waitFor(() => expect(mocks.createStory).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(served.answers).toHaveLength(1));
+      expect(served.attached).toHaveLength(0);
+      await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+    });
+
+    it('attaches only the photos that are left when one of several is removed', async () => {
+      const served = serve();
+      const user = userEvent.setup();
+      open(['photo-1', 'photo-2']);
+      await waitFor(() => expect(screen.getAllByText('Not attached yet')).toHaveLength(2));
+
+      await user.click(screen.getAllByRole('button', { name: /remove photo/i })[0]!);
+      await user.type(screen.getByLabelText(/story title/i), 'Porch');
+
+      await waitFor(() => expect(served.attached).toHaveLength(1));
+      expect(served.attached[0]?.mediaId).toBe('photo-2');
+    });
+
+    it('shows a calm placeholder when the photo cannot be read, and still attaches it', async () => {
+      const served = serve({ failRead: true });
+      const user = userEvent.setup();
+      open();
+
+      await waitFor(() => expect(served.reads).toEqual(['photo-1']));
+      expect(screen.getByText('Not attached yet')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /remove photo photo/i })).toBeInTheDocument();
+      expect(screen.queryByText(/couldn.t add this photo/i)).not.toBeInTheDocument();
+
+      await user.type(screen.getByLabelText(/story title/i), 'Porch');
+      await waitFor(() => expect(served.attached).toHaveLength(1));
     });
   });
 

@@ -18,6 +18,7 @@ import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.associations import StoryLegacy
 from app.models.legacy import Legacy
 from app.models.media import Media
 from app.models.story import Story
@@ -28,8 +29,16 @@ from app.schemas.world import PageRange
 from app.services import attachments as attachment_service
 from app.services import media as media_service
 from app.services import world_snapshot as ws
+from app.services.world_media import in_legacy_scope
 from tests.conftest import create_auth_headers_for_user
-from tests.test_media_access import _legacy, _media, _member, _story, _user
+from tests.test_media_access import (
+    _access,
+    _legacy,
+    _media,
+    _member,
+    _story,
+    _user,
+)
 from tests.world_client import ClientState, unresolved_references, view_of
 from tests.world_tripwire import WorldTripwire
 
@@ -233,6 +242,7 @@ class TestSnapshotMedia:
             "era": None,
             "in_gallery": False,
             "content_path": _content_path(scene.legacy, photo),
+            "preparing": False,
             "created_at": item["created_at"],
         }
         # The photo's owner is in the user collection.
@@ -315,11 +325,12 @@ class TestSnapshotMedia:
         ]
         _assert_media_resolves(own)
 
-    async def test_attachment_not_made_by_the_media_owner_is_absent(
+    async def test_attachment_not_made_by_the_media_owner_lists_for_its_owner(
         self, client: AsyncClient, db_session: AsyncSession
     ) -> None:
-        """The snapshot agrees with ``can_read_media``: only the owner's own
-        attachment counts, even for media the caller owns."""
+        """The listing counts an attachment by anyone for a caller who may read
+        the photo by another route (here the owner), and only for them
+        (photo-intake D7, 6.2). The attachment itself grants nothing."""
         scene = await _scene(db_session)
         story = await _seed_story(db_session, scene, scene.author)
         planted = await _seed_media(db_session, scene.reader)
@@ -336,9 +347,17 @@ class TestSnapshotMedia:
             await db_session.commit()
 
         body = await _full(client, scene.reader, scene.legacy)
-        assert _story_of(body, story)["attachments"] == []
-        assert str(planted.id) not in _ids(body, "media")
+        assert [a["media_id"] for a in _story_of(body, story)["attachments"]] == [
+            str(planted.id)
+        ]
+        assert str(planted.id) in _ids(body, "media")
         _assert_media_resolves(body)
+
+        # The attacher is a member who cannot read the photo any other way:
+        # they see no trace of it.
+        stranger = await _full(client, scene.other, scene.legacy)
+        assert _story_of(stranger, story)["attachments"] == []
+        assert str(planted.id) not in str(stranger)
 
     async def test_gallery_photo_is_listed_as_in_the_gallery(
         self, client: AsyncClient, db_session: AsyncSession
@@ -422,6 +441,115 @@ class TestSnapshotMedia:
         )
         assert repeat.status_code == 304
         assert repeat.content == b""
+
+
+@dataclass
+class Shared:
+    """A story in two legacies and a photo in the first one's gallery."""
+
+    home: Legacy  # Karen's legacy: holds the photo, story's primary legacy
+    away: Legacy  # the story's second legacy
+    uploader: User  # owns the photo; member of home only
+    author: User  # member of home and away; writes the story
+    both: User  # member of home and away (reads, may see the photo)
+    away_only: User  # member of away only
+    story: Story
+    photo: Media
+
+
+async def _shared(db: AsyncSession) -> Shared:
+    with _seed():
+        uploader = await _user(db, "uploader")
+        author = await _user(db, "sharedauthor")
+        both = await _user(db, "both")
+        away_only = await _user(db, "awayonly")
+        home = await _legacy(db, "Home Legacy", uploader)
+        away = await _legacy(db, "Away Legacy", author)
+        await _member(db, home, author, "advocate")
+        await _member(db, home, both, "advocate")
+        await _member(db, away, both, "advocate")
+        await _member(db, away, away_only, "advocate")
+        story = await _story(db, author=author, legacy=home, visibility="private")
+        db.add(
+            StoryLegacy(story_id=story.id, legacy_id=away.id, role="linked", position=1)
+        )
+        photo = await _media(db, uploader, galleries=(home,))
+        await db.commit()
+    return Shared(home, away, uploader, author, both, away_only, story, photo)
+
+
+class TestNonOwnerAttachments:
+    async def test_gallery_member_sees_the_photo_on_the_story(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        scene = await _scene(db_session)
+        story = await _seed_story(db_session, scene, scene.author)
+        photo = await _seed_media(db_session, scene.creator, galleries=(scene.legacy,))
+        await _attach(db_session, story, photo, scene.author)
+
+        body = await _full(client, scene.reader, scene.legacy)
+        assert _story_of(body, story)["attachments"] == [
+            {
+                "media_id": str(photo.id),
+                "role": "illustration",
+                "position": 0,
+                "range": None,
+            }
+        ]
+        item = _media_of(body, photo)
+        assert item["owner_id"] == str(scene.creator.id)
+        assert item["in_gallery"] is True
+        _assert_media_resolves(body)
+
+    async def test_member_of_both_legacies_sees_it_through_the_other_gallery(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        shared = await _shared(db_session)
+        await _attach(db_session, shared.story, shared.photo, shared.author)
+
+        body = await _full(client, shared.both, shared.away)
+        assert [
+            a["media_id"] for a in _story_of(body, shared.story)["attachments"]
+        ] == [str(shared.photo.id)]
+        item = _media_of(body, shared.photo)
+        assert item["in_gallery"] is False  # not in the away legacy's gallery
+        assert item["content_path"] == _content_path(shared.away, shared.photo)
+        _assert_media_resolves(body)
+
+        # The away legacy's content route can serve it: it is on a story there.
+        access = _access(shared.both, shared.away, "advocate")
+        assert await in_legacy_scope(db_session, access, shared.photo)
+
+    async def test_reader_outside_the_gallery_sees_no_trace(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        shared = await _shared(db_session)
+        await _attach(db_session, shared.story, shared.photo, shared.author)
+
+        body = await _full(client, shared.away_only, shared.away)
+        assert _story_of(body, shared.story)["attachments"] == []
+        assert body["media"] == []
+        assert str(shared.photo.id) not in str(body)
+        assert str(shared.uploader.id) not in str(body["users"])
+        _assert_media_resolves(body)
+
+    async def test_unseen_attachment_leaves_the_view_and_answers_304(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        shared = await _shared(db_session)
+        first = await _get(client, shared.away_only, shared.away)
+        assert first.status_code == 200
+        etag = first.headers["etag"]
+
+        await _attach(db_session, shared.story, shared.photo, shared.author)
+
+        repeat = await _get(client, shared.away_only, shared.away, etag=etag)
+        assert repeat.status_code == 304
+        assert repeat.content == b""
+        # Someone who can read the photo gets a changed view.
+        seen = await _get(client, shared.both, shared.away)
+        assert seen.status_code == 200
+        assert str(shared.photo.id) in seen.text
 
 
 class TestMediaSync:

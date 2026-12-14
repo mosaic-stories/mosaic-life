@@ -230,6 +230,7 @@ docker compose -f infra/compose/docker-compose.yml exec postgres psql -U postgre
 Apps read the knowledge layer through `/api/world/v1` (snapshot, incremental sync, SSE events, app state). Full guide: [apps/docs/docs/developer-guide/world-api.md](apps/docs/docs/developer-guide/world-api.md). Rules to keep:
 
 - **Change log.** `world_heads` and `world_changes` record what changed per legacy. Any write path that can change what a member sees of a legacy (stories, claims, entities, membership, names, app state) must call `note_change` (or `note_story_fanout` for stories) next to the write, before the commit. The test tripwire (`tests/world_tripwire.py`) fails a commit that touches tracked models without it; bulk statements bypass it and need direct tests.
+- **New images.** A new image is held back from non-owners until `prepared_at` is set, and `media.created` is noted by the `photo.details` job at that point, not at confirm.
 - **App state** lives in `app_registrations` and `app_state`. It never references or writes `kg_*` tables.
 - **Questions** (`GET /questions` and two writes) derive only from the caller's own world view. Replies live in `question_responses`, not in `kg_*` or app state, and note no change.
 - `WORLD_EVENTS_ENABLED` turns the SSE endpoint on (503 when off). It is `true` in `infra/config/runtime-env/` for staging and prod; set it to `"false"` to stop streams without a code change.

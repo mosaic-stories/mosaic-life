@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   discard: vi.fn(),
   recover: vi.fn(),
+  getMedia: vi.fn(),
   state: {} as Record<string, unknown>,
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
@@ -20,6 +21,7 @@ vi.mock('@/features/capture/hooks/useCaptures', () => ({
   useCreateCapture: () => ({ mutateAsync: mocks.create }),
 }));
 vi.mock('@/sdk/world', () => ({
+  getMedia: mocks.getMedia,
   getRecordingConsent: async () => ({
     version: 1,
     knows: 'Everyone knows',
@@ -41,9 +43,9 @@ vi.mock('./useRecorder', () => ({
   }),
 }));
 
-function show() {
+function show(state?: unknown) {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[{ pathname: '/', state }]}>
       <QueryClientProvider client={new QueryClient()}>
         <RecordingPage legacyId="family" />
       </QueryClientProvider>
@@ -146,4 +148,58 @@ it('shows progress and lets a member cancel without creating a draft', async () 
   fireEvent.click(screen.getByText('Cancel'));
   expect(await screen.findByRole('alert')).toHaveTextContent('cancelled');
   expect(mocks.create).not.toHaveBeenCalled();
+});
+
+const photoState = { question: { id: 'q1', text: 'Who was there?' }, photo: { media_id: 'pic' } };
+
+it('shows the question’s photo above it and sends it as an illustration only when kept', async () => {
+  mocks.getMedia.mockResolvedValue({ content_path: '/api/media/pic/content', caption: 'Lake day' });
+  mocks.state = { file: new File(['abc'], 'story') };
+  show(photoState);
+  const image = await screen.findByAltText('Lake day');
+  expect(image).toHaveAttribute('src', '/api/media/pic/content');
+  expect(mocks.getMedia).toHaveBeenCalledWith({}, 'family', 'pic');
+  expect(image.compareDocumentPosition(screen.getByText('Who was there?'))).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(mocks.create).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByLabelText('Everyone knows'));
+  fireEvent.click(screen.getByText('Keep'));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+  expect(mocks.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: 'recording',
+      question_id: 'q1',
+      illustrations: ['pic'],
+    }),
+  );
+});
+
+it('falls back to "Photo" alt text and sends nothing when the photo is left without keeping', async () => {
+  mocks.getMedia.mockResolvedValue({ content_path: '/api/media/pic/content', caption: null });
+  show(photoState);
+  expect(await screen.findByAltText('Photo')).toBeInTheDocument();
+  await screen.findByText('Start recording');
+  expect(mocks.create).not.toHaveBeenCalled();
+  expect(mocks.upload).not.toHaveBeenCalled();
+});
+
+it('still records and sends the photo when it cannot be loaded', async () => {
+  mocks.getMedia.mockRejectedValue(new Error('gone'));
+  mocks.state = { file: new File(['abc'], 'story') };
+  show(photoState);
+  expect(await screen.findByText(/couldn’t show the photo/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByLabelText('Everyone knows'));
+  fireEvent.click(screen.getByText('Keep'));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ illustrations: ['pic'] }));
+});
+
+it('sends no illustrations for a recording with no photo', async () => {
+  mocks.state = { file: new File(['abc'], 'story') };
+  show();
+  fireEvent.click(await screen.findByLabelText('Everyone knows'));
+  fireEvent.click(screen.getByText('Keep'));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+  expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('illustrations');
 });

@@ -89,6 +89,7 @@ async def _photo(db: AsyncSession, owner: User, legacy: Legacy, *tagged: UUID) -
         size_bytes=1024,
         storage_path=f"users/{owner.id}/{uuid4()}.jpg",
         confirmed_at=datetime.now(timezone.utc),
+        prepared_at=datetime.now(timezone.utc),
     )
     db.add(media)
     await db.flush()
