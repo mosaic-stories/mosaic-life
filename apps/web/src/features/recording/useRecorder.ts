@@ -3,7 +3,12 @@ import type { components } from '@/sdk/world';
 import { stored } from './storage';
 
 export type Question = { id: string; text: string };
-type Meta = { question?: Question; consent: components['schemas']['Consent'] };
+type Meta = {
+  question?: Question;
+  /** The photo a photo question asks about; kept so a recovered recording still carries it. */
+  photoId?: string;
+  consent: components['schemas']['Consent'];
+};
 export type Saved = Meta & { type: string; started: number; count: number };
 export const recordingKey = (user: string, legacy: string) =>
   JSON.stringify(['audio', user, legacy]);

@@ -22,6 +22,7 @@ from app.models.story_version import StoryVersion
 from app.services import capture_rules, story_audience
 from app.services.ai_usage import usage_scope
 from app.services.knowledge import remove_story_knowledge
+from app.services.photos.inline import sync_inline_attachments
 from app.services.story_access import require_story_write_access
 from app.services.teller import notify_named_tellers, remove_unused_person
 from app.services.story_version import (
@@ -499,9 +500,15 @@ async def _restore_base_version(
     await db.flush()
 
     # Update story to reflect restored content
+    content_changes = story.content != base_version.content
     story.title = base_version.title
     story.content = base_version.content
     story.active_version_id = restored.id
+    if content_changes:
+        # The base text may show photos the story no longer has attached
+        # (photo-intake D10). Adds only; notes story.updated itself.
+        await db.flush()
+        await sync_inline_attachments(db, story)
 
     logger.info(
         "evolution.restore_base.restored",

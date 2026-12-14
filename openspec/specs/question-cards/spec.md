@@ -3,9 +3,7 @@
 ## Purpose
 
 The question cards the web app shows on Overview and on a legacy page: which question is shown, how a member writes about it, talks it through, asks for another or puts it away, and how the cards stay calm and current.
-
 ## Requirements
-
 ### Requirement: Overview shows one question
 Overview SHALL show a question card in the place the story prompt card held, with one open question from one legacy, naming that legacy. The legacy SHALL be the one where the member most recently wrote, among legacies where the member is `advocate` or above. The card SHALL NOT be shown when the member contributes to no legacy or no question is open. The card SHALL obtain questions only through the World API client.
 
@@ -89,3 +87,14 @@ A question card SHALL reflect the member's own responses at once. Both cards SHA
 #### Scenario: No extra stream
 - **WHEN** a member opens a legacy's Stories section with a question card in the sidebar
 - **THEN** the number of open event streams for that member is the same as without the card
+
+### Requirement: Saying it out loud
+Each question card SHALL offer "Say it out loud" beside "Write about it" and "Talk it through". It SHALL open the recorder for the card's legacy with the question shown above it, writing nothing until the member keeps a recording. The recording capture SHALL name the question, so the answer is recorded when the draft is made. If the member leaves without keeping a recording, nothing SHALL be recorded and the question SHALL still be offered.
+
+#### Scenario: Member says it out loud
+- **WHEN** a member chooses "Say it out loud" on "What was on Karen's kitchen table every morning?", records a minute and keeps it
+- **THEN** the recording uploads, a draft beginning with the question is made from it, and the question is no longer offered to the member
+
+#### Scenario: Member changes their mind
+- **WHEN** a member chooses "Say it out loud" and leaves the recorder without keeping a recording
+- **THEN** nothing is uploaded or recorded, and the question is still offered

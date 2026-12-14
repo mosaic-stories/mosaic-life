@@ -15,9 +15,13 @@ knowledge read rules, applied to the whole legacy at once:
 * stories are every story the caller can read that belongs to this legacy, and
   evidence lists name only those stories;
 * media (``story-attachments`` design D6) are the items the caller may read
-  (``readable_media_filters``) that are in this legacy's gallery or attached to
-  a returned story; a story lists only attachments whose media is returned, so
-  an attachment appears only on a readable story and only to readable media;
+  (``readable_media_filters``, including a gallery of another legacy the caller
+  belongs to) that are in this legacy's gallery or attached to a returned
+  story; a story lists only attachments whose media is returned, so an
+  attachment appears only on a readable story and only to readable media. That
+  holds for an attachment by anyone: another member's gallery photo on a story
+  (``photo-intake`` D7) is listed for those who can read the photo, and leaves
+  no trace for those who cannot;
 * people (``story-told-by`` design D9) are the tellers of the returned stories
   and no one else, so a teller named only on a story the caller cannot read is
   never returned. Each is shown as seen through this legacy: its subject (kind
@@ -532,15 +536,19 @@ async def compute_world_view(
 
     # 7. Readable media in this legacy's gallery or attached to a returned
     # story. ``readable_media_filters`` alone also admits the caller's own media
-    # from anywhere, hence the restriction. Like ``can_read_media``, only an
-    # attachment made by the media's owner counts (design D6).
+    # from anywhere, hence the restriction. The read rule counts only an
+    # attachment made by the media's owner (design D6), but the listing counts
+    # any attachment: a photo another member placed in a gallery the caller
+    # belongs to is shown on a story that carries it, whoever attached it
+    # (photo-intake D7). An attachment grants nothing, so a caller who cannot
+    # read the photo by another route sees no trace of it, and the view, and
+    # with it the entity tag, does not move.
     returned_story_ids = readable_stories_of_legacy(Story.id)
     in_gallery = in_legacy_gallery(legacy_id)
     on_returned_story = (
         select(StoryAttachment.media_id)
         .where(
             StoryAttachment.media_id == Media.id,
-            StoryAttachment.added_by == Media.owner_id,
             StoryAttachment.story_id.in_(returned_story_ids),
         )
         .correlate(Media)
@@ -559,15 +567,19 @@ async def compute_world_view(
                 Media.location,
                 Media.era,
                 Media.created_at,
+                Media.prepared_at,
                 in_gallery.label("in_gallery"),
             )
-            .where(*readable_media_filters(access), or_(in_gallery, on_returned_story))
+            .where(
+                *readable_media_filters(access, any_gallery=True),
+                or_(in_gallery, on_returned_story),
+            )
             .order_by(Media.created_at, Media.id)
         )
     ).all()
     readable_media_ids = {row.id for row in media_rows}
 
-    # 8. Attachments of the returned stories whose media is returned. Filtering
+    # 8. Attachments of the returned stories, by anyone, whose media is returned. Filtering
     # here against 4 and 7 keeps every attachment on a readable story and on
     # readable media, even if a row changed between the queries.
     attachments: dict[UUID, list[WorldAttachment]] = defaultdict(list)
@@ -580,11 +592,7 @@ async def compute_world_view(
                 StoryAttachment.position,
                 StoryAttachment.range,
             )
-            .join(Media, Media.id == StoryAttachment.media_id)
-            .where(
-                StoryAttachment.story_id.in_(returned_story_ids),
-                StoryAttachment.added_by == Media.owner_id,
-            )
+            .where(StoryAttachment.story_id.in_(returned_story_ids))
             .order_by(
                 StoryAttachment.story_id,
                 StoryAttachment.position,
@@ -669,6 +677,9 @@ async def compute_world_view(
             # The stable World address, never a signed URL, so an unchanged
             # item serializes identically and the entity tag holds.
             content_path=media_content_path(legacy_id, row.id),
+            # Only the uploader's own held-back image is unprepared here; the
+            # filters admit no one else's (photo-intake D4).
+            preparing=row.prepared_at is None and row.owner_id == access.user_id,
             created_at=row.created_at,
         )
         for row in media_rows

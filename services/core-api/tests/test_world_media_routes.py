@@ -14,7 +14,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.models.associations import MediaLegacy
 from app.models.legacy import Legacy, LegacyMember
@@ -25,6 +25,8 @@ from app.models.user import User
 from app.models.world import WorldChange
 from app.routes import world_media as world_media_routes
 from tests.conftest import create_auth_headers_for_user
+from tests.photo_details_support import run_photo_details
+from tests.services.photo_fixtures import plain_jpeg
 from tests.test_media_access import (
     _attach,
     _legacy,
@@ -41,6 +43,8 @@ pytestmark = [
 ]
 
 _WIRE: list[WorldTripwire] = []
+
+PHOTO = plain_jpeg().data
 
 
 @pytest.fixture(autouse=True)
@@ -107,11 +111,15 @@ async def _create(
 
 
 async def _put_file(
-    client: AsyncClient, user: User, upload: dict[str, Any], size: int
+    client: AsyncClient,
+    user: User,
+    upload: dict[str, Any],
+    size: int,
+    content: bytes | None = None,
 ) -> None:
     response = await client.put(
         upload["upload_url"],
-        content=b"x" * size,
+        content=b"x" * size if content is None else content,
         headers={**_h(user), **upload["upload_headers"]},
     )
     assert response.status_code == 200
@@ -124,10 +132,11 @@ async def _uploaded(
     *,
     gallery: bool | None = None,
 ) -> dict[str, Any]:
-    response = await _create(client, user, legacy, gallery=gallery)
+    """A real JPEG uploaded, so the photo.details job can prepare it."""
+    response = await _create(client, user, legacy, size=len(PHOTO), gallery=gallery)
     assert response.status_code == 201, response.text
     upload: dict[str, Any] = response.json()
-    await _put_file(client, user, upload, 12)
+    await _put_file(client, user, upload, len(PHOTO), PHOTO)
     return upload
 
 
@@ -159,12 +168,12 @@ async def _noted_kinds(db: AsyncSession, legacy: Legacy) -> list[str]:
 
 class TestClientFlow:
     async def test_upload_confirm_attach_list_content(
-        self, client: AsyncClient, db_session: AsyncSession
+        self, client: AsyncClient, db_session: AsyncSession, db_engine: AsyncEngine
     ) -> None:
         scene = await _scene(db_session)
         story = await _published_story(db_session, scene)
 
-        created = await _create(client, scene.owner, scene.legacy)
+        created = await _create(client, scene.owner, scene.legacy, size=len(PHOTO))
         assert created.status_code == 201
         assert created.headers["cache-control"] == "private, no-store"
         upload = created.json()
@@ -184,13 +193,13 @@ class TestClientFlow:
             await db_session.scalar(select(func.count()).select_from(MediaLegacy)) == 0
         )
 
-        await _put_file(client, scene.owner, upload, 12)
+        await _put_file(client, scene.owner, upload, len(PHOTO), PHOTO)
         confirmed = await _confirm(client, scene.owner, scene.legacy, media_id)
         assert confirmed.status_code == 200, confirmed.text
         media = confirmed.json()
         assert media["id"] == media_id
         assert media["in_gallery"] is False
-        assert media["size_bytes"] == 12
+        assert media["size_bytes"] == len(PHOTO)
         assert (
             media["content_path"] == f"{_base(scene.legacy)}/media/{media_id}/content"
         )
@@ -211,6 +220,14 @@ class TestClientFlow:
         assert (
             await db_session.scalar(select(func.count()).select_from(MediaLegacy)) == 0
         )
+
+        # Until the photo is prepared, the story's readers do not see it.
+        listed = await client.get(
+            f"{_base(scene.legacy)}/stories/{story.id}/attachments",
+            headers=_h(scene.reader),
+        )
+        assert listed.json()["attachments"] == []
+        assert len(await run_photo_details(db_engine, refresh=db_session)) == 1
 
         # A member who reads the private story sees the attachment and the file.
         listed = await client.get(
@@ -235,10 +252,11 @@ class TestClientFlow:
 
         kinds = await _noted_kinds(db_session, scene.legacy)
         assert "story.updated" in kinds
-        assert not [k for k in kinds if k.startswith("media.")]
+        # Releasing the photo announces it where the story is read.
+        assert [k for k in kinds if k.startswith("media.")] == ["media.created"]
 
     async def test_gallery_upload_joins_gallery_only_when_asked(
-        self, client: AsyncClient, db_session: AsyncSession
+        self, client: AsyncClient, db_session: AsyncSession, db_engine: AsyncEngine
     ) -> None:
         scene = await _scene(db_session)
         upload = await _uploaded(client, scene.owner, scene.legacy, gallery=True)
@@ -266,6 +284,16 @@ class TestClientFlow:
         confirmed = await _confirm(client, scene.owner, scene.legacy, media_id)
         assert confirmed.status_code == 200
         assert confirmed.json()["in_gallery"] is True
+        # Held back until prepared (photo-intake D4).
+        assert "media.created" not in await _noted_kinds(db_session, scene.legacy)
+        listing = await client.get(
+            "/api/media/",
+            params={"legacy_id": str(scene.legacy.id)},
+            headers=_h(scene.reader),
+        )
+        assert media_id not in {m["id"] for m in listing.json()}
+
+        assert len(await run_photo_details(db_engine, refresh=db_session)) == 1
         assert "media.created" in await _noted_kinds(db_session, scene.legacy)
 
         listing = await client.get(
@@ -555,12 +583,13 @@ class TestContent:
             assert response.status_code == 404
 
     async def test_withdrawal_denies_the_next_request(
-        self, client: AsyncClient, db_session: AsyncSession
+        self, client: AsyncClient, db_session: AsyncSession, db_engine: AsyncEngine
     ) -> None:
         scene = await _scene(db_session)
         story = await _published_story(db_session, scene)
         upload = await _uploaded(client, scene.owner, scene.legacy)
         await _confirm(client, scene.owner, scene.legacy, upload["media_id"])
+        await run_photo_details(db_engine, refresh=db_session)
         await client.put(
             _att(scene.legacy, story, upload["media_id"]),
             json={"role": "source"},

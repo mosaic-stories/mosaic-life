@@ -8,7 +8,7 @@ import { useCreateCapture } from '@/features/capture/hooks/useCaptures';
 import { worldClient } from '@/features/knowledge/worldClient';
 import { usePeople } from '@/features/story/hooks/usePeople';
 import { choiceFor } from '@/features/story/components/TellerControl';
-import { getRecordingConsent, type components } from '@/sdk/world';
+import { getMedia, getRecordingConsent, WorldApiError, type components } from '@/sdk/world';
 import { uploadRecording } from './upload';
 import { recordingKey, useRecorder, type Question } from './useRecorder';
 
@@ -20,6 +20,31 @@ function Preview({ file }: { file: File }) {
     return () => URL.revokeObjectURL(address);
   }, [file]);
   return <audio className="w-full" controls src={url || undefined} aria-label="Listen back" />;
+}
+
+function QuestionPhoto({ legacyId, mediaId }: { legacyId: string; mediaId: string }) {
+  const photo = useQuery({
+    queryKey: ['recording-photo', legacyId, mediaId],
+    queryFn: () => getMedia(worldClient, legacyId, mediaId),
+    retry: false,
+  });
+  const [broken, setBroken] = useState(false);
+  if (photo.isPending) return null;
+  if (photo.isError || broken) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        We couldn’t show the photo, but you can still tell its story.
+      </p>
+    );
+  }
+  return (
+    <img
+      src={photo.data.content_path}
+      alt={photo.data.caption || 'Photo'}
+      className="mx-auto max-h-80 w-auto max-w-full rounded-md border bg-neutral-50 object-contain"
+      onError={() => setBroken(true)}
+    />
+  );
 }
 
 export default function RecordingPage({ legacyId }: { legacyId: string }) {
@@ -54,6 +79,11 @@ function RecordingForm({ legacyId, userId }: { legacyId: string; userId: string 
   const question: Question | undefined = recorder.saved
     ? recorder.saved.question
     : location.state?.question;
+  // A recovered recording brings its photo back with its question: router state
+  // is gone after a crash or a closed tab.
+  const photoId: string | undefined = recorder.saved
+    ? recorder.saved.photoId
+    : location.state?.photo?.media_id;
   const busy = progress !== undefined;
   const recovering = recorder.saved && !file;
   const recording = recorder.status === 'recording' || recorder.status === 'paused';
@@ -97,17 +127,28 @@ function RecordingForm({ legacyId, userId }: { legacyId: string; userId: string 
           })
         ).id;
       setMedia(id);
-      const capture = await create.mutateAsync({
-        kind: 'recording',
+      const body = {
+        kind: 'recording' as const,
         media_id: id,
         ...(question && { question_id: question.id }),
         teller:
           person === 'new'
-            ? { kind: 'new', name: name.trim() }
+            ? { kind: 'new' as const, name: name.trim() }
             : visible
               ? choiceFor(visible, legacyId)
               : null,
-      });
+      };
+      const capture = await (photoId
+        ? create.mutateAsync({ ...body, illustrations: [photoId] }).catch((error: unknown) => {
+            // The photo may have been removed since the recording began. The
+            // recording is the story's source, so keep it without the photo
+            // rather than leave it stuck.
+            if (error instanceof WorldApiError && error.status === 422) {
+              return create.mutateAsync(body);
+            }
+            throw error;
+          })
+        : create.mutateAsync(body));
       await recorder.discard().catch(() => undefined);
       navigate(`/legacy/${legacyId}/capture/${capture.id}`, { replace: true });
     } catch {
@@ -130,6 +171,7 @@ function RecordingForm({ legacyId, userId }: { legacyId: string; userId: string 
       <h1 className="font-serif text-3xl font-semibold">
         {uploadOnly ? 'Upload a recording' : 'Record a story'}
       </h1>
+      {photoId && <QuestionPhoto legacyId={legacyId} mediaId={photoId} />}
       {question && (
         <blockquote className="border-l-2 border-theme-primary pl-4 font-serif text-xl">
           {question.text}
@@ -183,7 +225,11 @@ function RecordingForm({ legacyId, userId }: { legacyId: string; userId: string 
                     disabled={!basis}
                     onClick={() =>
                       basis &&
-                      void recorder.start({ consent: { version: config.version, basis }, question })
+                      void recorder.start({
+                        consent: { version: config.version, basis },
+                        question,
+                        photoId,
+                      })
                     }
                   >
                     <Mic />

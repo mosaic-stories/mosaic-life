@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import { useMedia } from '@/features/media/hooks/useMedia';
-import MediaUploader from '@/features/media/components/MediaUploader';
+import BulkPhotoUploader from '@/features/media/components/BulkPhotoUploader';
 import MediaGalleryHeader from '@/features/media/components/MediaGalleryHeader';
 import MediaBrowser from '@/features/media/components/MediaBrowser';
 import { ApiError } from '@/lib/api/client';
@@ -62,7 +62,7 @@ export default function MediaSection({
       {/* Upload zone */}
       {showUploader && (
         <div ref={uploaderRef} className="mb-6">
-          <MediaUploader legacyId={legacyId} />
+          <BulkPhotoUploader legacyId={legacyId} />
         </div>
       )}
 
@@ -72,6 +72,13 @@ export default function MediaSection({
         error={showEmptyForRestrictedPublicViewer ? null : (error as Error | null)}
         isAuthenticated={isAuthenticated}
         legacyId={legacyId}
+        renderThumbnailBadge={(item) =>
+          item.preparing ? (
+            <span className="bg-stone-700/85 backdrop-blur-sm text-white text-[10px] font-semibold px-2 py-0.5 rounded-full">
+              Preparing
+            </span>
+          ) : null
+        }
         profileImageId={profileImageId}
         backgroundImageId={backgroundImageId}
         emptySubMessage={

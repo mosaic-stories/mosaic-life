@@ -116,6 +116,7 @@ async def _upload(
         size_bytes=1024,
         storage_path=f"user/{owner.id}/{uuid4()}",
         confirmed_at=datetime.now(UTC) if confirmed else None,
+        prepared_at=datetime.now(UTC) if confirmed else None,
         upload_legacy_id=legacy.id if legacy is not None else None,
     )
     db.add(media)
@@ -1462,3 +1463,180 @@ async def test_recording_rejects_non_audio_and_missing_consent(
     assert (
         await client.post(_base(legacy), headers=_h(member), json=data)
     ).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Recording captures with photos (photo-intake D9)
+# ---------------------------------------------------------------------------
+
+
+async def _recording(db: AsyncSession, member: User, legacy: Legacy) -> Media:
+    audio = await _upload(db, member, legacy, content_type="audio/mpeg")
+    audio.duration_ms = 60000
+    audio.consent = {
+        "basis": "knows",
+        "confirmed_by": str(member.id),
+        "confirmed_at": "2026-12-01T12:00:00+00:00",
+        "version": 1,
+    }
+    await db.commit()
+    return audio
+
+
+async def _gallery_photo(db: AsyncSession, owner: User, legacy: Legacy) -> Media:
+    photo = await _upload(db, owner, None)
+    db.add(MediaLegacy(media_id=photo.id, legacy_id=legacy.id, role="primary"))
+    await db.commit()
+    return photo
+
+
+class TestRecordingIllustrations:
+    async def _post(
+        self, client: AsyncClient, world: World, audio: Media, photos: list[Any]
+    ) -> Response:
+        return await client.post(
+            _base(world.legacy),
+            headers=_h(world.member),
+            json={
+                "kind": "recording",
+                "media_id": str(audio.id),
+                "illustrations": [str(p) for p in photos],
+            },
+        )
+
+    async def test_gallery_photo_becomes_an_illustration_after_the_source(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        from app.services.capture.tidy import empty_tidy
+
+        member, owner, legacy = kg_world.member, kg_world.owner, kg_world.legacy
+        audio = await _recording(db_session, member, legacy)
+        gallery = await _gallery_photo(db_session, owner, legacy)
+        own = await _upload(db_session, member, legacy)
+
+        response = await self._post(client, kg_world, audio, [gallery.id, own.id])
+        assert response.status_code == 202, response.text
+        capture = await db_session.get(Capture, UUID(response.json()["id"]))
+        assert capture
+        assert capture.illustration_media_ids == [str(gallery.id), str(own.id)]
+
+        story = await draft_module.make_draft(db_session, capture, tidy=empty_tidy)
+
+        rows = (
+            (
+                await db_session.execute(
+                    select(StoryAttachment)
+                    .where(StoryAttachment.story_id == story.id)
+                    .order_by(StoryAttachment.position)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [(r.media_id, r.role, r.added_by) for r in rows] == [
+            (audio.id, "source", member.id),
+            (gallery.id, "illustration", member.id),
+            (own.id, "illustration", member.id),
+        ]
+
+    async def test_no_photos_stores_nothing_extra(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        audio = await _recording(db_session, kg_world.member, kg_world.legacy)
+        response = await self._post(client, kg_world, audio, [])
+        assert response.status_code == 202, response.text
+        capture = await db_session.get(Capture, UUID(response.json()["id"]))
+        assert capture and capture.illustration_media_ids is None
+
+    async def test_photo_the_member_may_not_attach_is_refused_and_nothing_stored(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        member, owner, legacy = kg_world.member, kg_world.owner, kg_world.legacy
+        audio = await _recording(db_session, member, legacy)
+        good = await _gallery_photo(db_session, owner, legacy)
+        private = await _upload(db_session, owner, legacy)  # in no gallery
+        elsewhere = await _gallery_photo(db_session, owner, kg_world.other_legacy)
+        before = await _counts(db_session)
+
+        for bad in (private.id, elsewhere.id, uuid4()):
+            response = await self._post(client, kg_world, audio, [good.id, bad])
+            assert response.status_code == 422, response.text
+            assert await _counts(db_session) == before
+
+        # The recording itself and a capture's page are never illustrations.
+        response = await self._post(client, kg_world, audio, [audio.id])
+        assert response.status_code == 422
+        assert await _counts(db_session) == before
+
+    async def test_more_than_ten_or_repeated_photos_are_refused(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        audio = await _recording(db_session, kg_world.member, kg_world.legacy)
+        photo = await _gallery_photo(db_session, kg_world.owner, kg_world.legacy)
+        assert (
+            await self._post(client, kg_world, audio, [uuid4() for _ in range(11)])
+        ).status_code == 422
+        assert (
+            await self._post(client, kg_world, audio, [photo.id, photo.id])
+        ).status_code == 422
+        assert await _count(db_session, Capture) == 0
+
+    async def test_photo_deleted_before_the_draft_is_skipped(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        from app.services.capture.tidy import empty_tidy
+
+        member, owner, legacy = kg_world.member, kg_world.owner, kg_world.legacy
+        audio = await _recording(db_session, member, legacy)
+        doomed = await _gallery_photo(db_session, owner, legacy)
+        kept = await _gallery_photo(db_session, owner, legacy)
+        response = await self._post(client, kg_world, audio, [doomed.id, kept.id])
+        assert response.status_code == 202, response.text
+        capture = await db_session.get(Capture, UUID(response.json()["id"]))
+        assert capture
+
+        await db_session.delete(doomed)
+        await db_session.commit()
+        story = await draft_module.make_draft(db_session, capture, tidy=empty_tidy)
+
+        attached = (
+            await db_session.execute(
+                select(StoryAttachment.media_id, StoryAttachment.role)
+                .where(StoryAttachment.story_id == story.id)
+                .order_by(StoryAttachment.position)
+            )
+        ).all()
+        assert attached == [(audio.id, "source"), (kept.id, "illustration")]
+        await db_session.refresh(capture)
+        assert capture.status == "ready" and capture.story_id == story.id
+
+    async def test_photo_no_longer_in_the_gallery_is_skipped(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        from app.services.capture.tidy import empty_tidy
+
+        member, owner, legacy = kg_world.member, kg_world.owner, kg_world.legacy
+        audio = await _recording(db_session, member, legacy)
+        photo = await _gallery_photo(db_session, owner, legacy)
+        response = await self._post(client, kg_world, audio, [photo.id])
+        capture = await db_session.get(Capture, UUID(response.json()["id"]))
+        assert capture
+
+        await db_session.execute(
+            MediaLegacy.__table__.delete().where(MediaLegacy.media_id == photo.id)
+        )
+        await db_session.commit()
+        story = await draft_module.make_draft(db_session, capture, tidy=empty_tidy)
+
+        roles = (
+            (
+                await db_session.execute(
+                    select(StoryAttachment.role).where(
+                        StoryAttachment.story_id == story.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert roles == ["source"]

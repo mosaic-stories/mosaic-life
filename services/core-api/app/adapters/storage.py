@@ -83,6 +83,12 @@ class UploadPart:
     etag: str
 
 
+# A failed delete of a replaced version is tried this many times, pausing
+# attempt * backoff seconds between tries.
+DELETE_VERSION_ATTEMPTS = 3
+DELETE_VERSION_BACKOFF_SECONDS = 0.2
+
+
 class StorageAdapter(ABC):
     """Abstract base class for storage adapters."""
 
@@ -143,6 +149,27 @@ class StorageAdapter(ABC):
                 Nothing past the limit is read.
         """
         pass
+
+    @abstractmethod
+    def write_bytes(self, path: str, data: bytes, content_type: str) -> None:
+        """Replace the object at ``path`` with ``data``.
+
+        The write is synchronous; async callers run it in a thread. On a
+        versioned S3 bucket the previous version is deleted, so the old bytes
+        do not live on.
+        """
+        pass
+
+    def purge_old_versions(self, path: str) -> None:
+        """Delete every non-current version of the object at ``path``.
+
+        Replacing an object on a versioned bucket keeps the old bytes as a
+        non-current version until something deletes it. ``write_bytes`` deletes
+        the version it replaced, and a caller that must be sure no old copy
+        remains (location removal) calls this before it releases the file. The
+        default does nothing: stores that keep no versions have no old copy.
+        """
+        return None
 
     @abstractmethod
     def delete_file(self, path: str) -> None:
@@ -279,6 +306,22 @@ class LocalStorageAdapter(StorageAdapter):
         if len(data) > max_bytes:  # grew while reading
             raise ObjectTooLargeError(path, max_bytes)
         return data
+
+    def write_bytes(self, path: str, data: bytes, content_type: str) -> None:
+        """Replace a local file atomically; a reader sees the old or new bytes."""
+        destination = self._contained(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as out:
+            try:
+                out.write(data)
+            except BaseException:
+                Path(out.name).unlink(missing_ok=True)
+                raise
+        try:
+            Path(out.name).replace(destination)
+        except BaseException:
+            Path(out.name).unlink(missing_ok=True)
+            raise
 
     def delete_file(self, path: str) -> None:
         """Delete file from local storage."""
@@ -456,6 +499,78 @@ class S3StorageAdapter(StorageAdapter):
             return data
         finally:
             body.close()
+
+    def write_bytes(self, path: str, data: bytes, content_type: str) -> None:
+        """Replace an S3 object and, on a versioned bucket, delete the old version."""
+        old_version: str | None = None
+        try:
+            head = self._ops_client.head_object(Bucket=self.bucket, Key=path)
+            old_version = head.get("VersionId")
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") not in {
+                "NoSuchKey",
+                "NotFound",
+                "404",
+            }:
+                raise
+        put = self._ops_client.put_object(
+            Bucket=self.bucket, Key=path, Body=data, ContentType=content_type
+        )
+        # An unversioned bucket returns no VersionId; a suspended one uses the
+        # literal "null", which the put just overwrote. Neither has an old copy.
+        if (
+            old_version
+            and old_version != "null"
+            and old_version != put.get("VersionId")
+        ):
+            self._delete_version(path, old_version)
+        logger.info("s3.file_written", extra={"path": path})
+
+    def _delete_version(self, path: str, version_id: str) -> None:
+        """Delete one version, trying again on a transient failure.
+
+        The old version may hold bytes that must not live on (a photo's
+        location), so a failure is retried and then raised, never swallowed.
+        """
+        for attempt in range(1, DELETE_VERSION_ATTEMPTS + 1):
+            try:
+                self._ops_client.delete_object(
+                    Bucket=self.bucket, Key=path, VersionId=version_id
+                )
+                return
+            except ClientError:
+                if attempt == DELETE_VERSION_ATTEMPTS:
+                    logger.error(
+                        "s3.old_version_delete_failed",
+                        extra={
+                            "path": path,
+                            "version_id": version_id,
+                            "attempts": attempt,
+                        },
+                    )
+                    raise
+                time.sleep(DELETE_VERSION_BACKOFF_SECONDS * attempt)
+
+    def purge_old_versions(self, path: str) -> None:
+        """Delete every non-current version of exactly this key."""
+        paginator = self._ops_client.get_paginator("list_object_versions")
+        stale: list[str] = []
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=path):
+            for item in page.get("Versions", []):
+                version_id = item.get("VersionId")
+                if (
+                    item.get("Key") == path
+                    and not item.get("IsLatest")
+                    and version_id
+                    and version_id != "null"
+                ):
+                    stale.append(version_id)
+        for version_id in stale:
+            self._delete_version(path, version_id)
+        if stale:
+            logger.info(
+                "s3.old_versions_purged", extra={"path": path, "count": len(stale)}
+            )
 
     def delete_file(self, path: str) -> None:
         """Delete file from S3."""

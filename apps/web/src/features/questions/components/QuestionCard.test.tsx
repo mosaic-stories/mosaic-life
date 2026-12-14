@@ -5,12 +5,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
-import { mswPath, worldPaths } from '@/sdk/world/testing';
+import { mswPath, worldMediaDetailFixture, worldPaths } from '@/sdk/world/testing';
 import QuestionCard from './QuestionCard';
 
 const QUESTIONS = mswPath(worldPaths.questions);
 const RESPONSE = mswPath(worldPaths.questionResponse);
 const CONVERSATION = mswPath(worldPaths.questionConversation);
+const MEDIA = mswPath(worldPaths.media);
 
 const GAP = {
   id: 'q_gap',
@@ -18,7 +19,15 @@ const GAP = {
   kind: 'gap',
   text: 'Where did Karen call home?',
   gap: { rule: 'no_home', node_id: null, reason: 'No home has been described yet' },
-  answer_with: ['story', 'conversation'],
+  answer_with: ['story', 'conversation', 'recording'],
+};
+const PHOTO = {
+  id: 'q_photo',
+  lens: 'house',
+  kind: 'gap',
+  text: 'What was happening in this photo?',
+  gap: { rule: 'photo_untold', media_id: 'm_photo', node_id: null, reason: 'This photo has no story yet' },
+  answer_with: ['story', 'recording'],
 };
 const STARTER = {
   id: 'q_starter',
@@ -26,7 +35,7 @@ const STARTER = {
   kind: 'starter',
   text: 'What made Karen laugh?',
   gap: null,
-  answer_with: ['story', 'conversation'],
+  answer_with: ['story', 'conversation', 'recording'],
 };
 const THIRD = { ...STARTER, id: 'q_third', text: 'What did Karen cook?' };
 
@@ -68,6 +77,10 @@ function listing(questions: object[], hasMore = false) {
     }),
   );
   return asked;
+}
+
+function photoIs(detail: ReturnType<typeof worldMediaDetailFixture>) {
+  server.use(http.get(MEDIA, () => HttpResponse.json(detail)));
 }
 
 describe('QuestionCard', () => {
@@ -112,6 +125,125 @@ describe('QuestionCard', () => {
     await userEvent.click(why);
     expect(why).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('No home has been described yet')).toBeInTheDocument();
+  });
+
+  it('offers a photo question the story and recording paths, with no conversation', async () => {
+    listing([PHOTO]);
+    photoIs(worldMediaDetailFixture({ id: 'm_photo' }));
+    renderCard();
+    await screen.findByText(/What was happening in this photo\?/);
+    expect(screen.getByRole('button', { name: /say it out loud/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tell the story of this photo' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /talk it through/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Write about it' })).toBeNull();
+  });
+
+  it('keeps "Talk it through" and "Write about it" on every other question', async () => {
+    listing([GAP, STARTER]);
+    renderCard();
+    await screen.findByText(/Where did Karen call home\?/);
+    expect(screen.getByRole('button', { name: 'Talk it through' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Write about it' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Another question' }));
+    expect(screen.getByRole('button', { name: 'Talk it through' })).toBeInTheDocument();
+  });
+
+  it('shows the photo with its caption, date and place, using the caption as alt text', async () => {
+    listing([PHOTO]);
+    photoIs(
+      worldMediaDetailFixture({
+        id: 'm_photo',
+        content_path: '/photos/m_photo/content',
+        caption: 'On the porch',
+        date_taken: 'Summer 1987',
+        location: 'Asheville',
+      }),
+    );
+    renderCard();
+    const img = await screen.findByRole('img', { name: 'On the porch' });
+    expect(img).toHaveAttribute('src', '/photos/m_photo/content');
+    expect(screen.getByText('Summer 1987 · Asheville')).toBeInTheDocument();
+  });
+
+  it('falls back to "Photo" as alt text and shows no details when there are none', async () => {
+    listing([PHOTO]);
+    photoIs(worldMediaDetailFixture({ id: 'm_photo' }));
+    renderCard();
+    expect(await screen.findByRole('img', { name: 'Photo' })).toBeInTheDocument();
+    expect(document.querySelector('figcaption')).toBeNull();
+  });
+
+  it('"Tell the story of this photo" carries the photo in the navigation state', async () => {
+    listing([PHOTO]);
+    photoIs(worldMediaDetailFixture({ id: 'm_photo' }));
+    renderCard();
+    await userEvent.click(await screen.findByRole('button', { name: 'Tell the story of this photo' }));
+
+    expect(await screen.findByTestId('where')).toHaveTextContent('/legacy/l1/story/new');
+    expect(JSON.parse(screen.getByTestId('state').textContent ?? '')).toEqual({
+      seedQuote: 'What was happening in this photo?',
+      questionId: 'q_photo',
+      attachMediaIds: ['m_photo'],
+    });
+  });
+
+  it('"Say it out loud" on a photo question passes the photo to the recorder', async () => {
+    listing([PHOTO]);
+    photoIs(worldMediaDetailFixture({ id: 'm_photo' }));
+    renderCard();
+    await userEvent.click(await screen.findByRole('button', { name: 'Say it out loud' }));
+
+    expect(await screen.findByTestId('where')).toHaveTextContent('/legacy/l1/capture/recording');
+    expect(JSON.parse(screen.getByTestId('state').textContent ?? '')).toEqual({
+      question: { id: 'q_photo', text: 'What was happening in this photo?' },
+      photo: { media_id: 'm_photo' },
+    });
+  });
+
+  it('"Say it out loud" on a non-photo question passes no photo', async () => {
+    listing([GAP]);
+    renderCard();
+    await userEvent.click(await screen.findByRole('button', { name: 'Say it out loud' }));
+    await screen.findByTestId('where');
+    expect(JSON.parse(screen.getByTestId('state').textContent ?? '')).toEqual({
+      question: { id: 'q_gap', text: 'Where did Karen call home?' },
+    });
+  });
+
+  it('moves to the next question, with no error, when the photo is gone', async () => {
+    listing([PHOTO, STARTER]);
+    server.use(http.get(MEDIA, () => HttpResponse.json({ detail: 'not found' }, { status: 404 })));
+    renderCard();
+    expect(await screen.findByText(/What made Karen laugh\?/)).toBeInTheDocument();
+    expect(screen.queryByText(/What was happening in this photo\?/)).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('renders nothing when the only question is a photo that is gone', async () => {
+    listing([PHOTO]);
+    server.use(http.get(MEDIA, () => HttpResponse.json({ detail: 'not found' }, { status: 404 })));
+    const { container } = renderCard();
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it('keeps the photo question when the photo cannot be read for another reason', async () => {
+    listing([PHOTO]);
+    server.use(http.get(MEDIA, () => HttpResponse.json({ detail: 'oops' }, { status: 500 })));
+    renderCard();
+    expect(await screen.findByText(/What was happening in this photo\?/)).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getByText(/What was happening in this photo\?/)).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it('shows no count of photos on a photo question', async () => {
+    listing([PHOTO, STARTER], true);
+    photoIs(worldMediaDetailFixture({ id: 'm_photo', caption: 'On the porch' }));
+    const { container } = renderCard();
+    await screen.findByRole('img', { name: 'On the porch' });
+    expect(container.textContent).not.toMatch(/\d/);
+    expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
   it('offers no reason for a starter question', async () => {

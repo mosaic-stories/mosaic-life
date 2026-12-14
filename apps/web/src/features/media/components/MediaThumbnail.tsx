@@ -9,6 +9,12 @@ interface MediaThumbnailProps {
   isFavorited: boolean;
   onClick: () => void;
   badge?: React.ReactNode;
+  /**
+   * The photo's automatic description, when the caller already has it. The
+   * gallery grid does not load it per tile, so tiles there fall back to the
+   * caption, then "Photo".
+   */
+  description?: string | null;
 }
 
 export default function MediaThumbnail({
@@ -18,6 +24,7 @@ export default function MediaThumbnail({
   isFavorited,
   onClick,
   badge,
+  description,
 }: MediaThumbnailProps) {
   return (
     <button
@@ -32,7 +39,7 @@ export default function MediaThumbnail({
     >
       <img
         src={rewriteBackendUrlForDev(getMediaContentUrl(media.id))}
-        alt={media.caption || media.filename}
+        alt={description || media.caption || 'Photo'}
         className="w-full h-full object-cover transition-transform duration-300 hover:scale-105"
       />
 

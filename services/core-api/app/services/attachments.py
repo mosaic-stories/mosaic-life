@@ -1,8 +1,17 @@
-"""Attach media to a story and detach it (``story-attachments`` design D2, D6).
+"""Attach media to a story and detach it (``story-attachments`` D2, D6;
+``photo-intake`` D7).
 
-Only the story's author attaches, and only their own confirmed media. Attaching
-never adds the media to a gallery, so ``added_by`` is always the media's owner
-and the media read rule (``media_access``) counts the attachment.
+Only the story's author attaches. They may attach their own confirmed media in
+any role, or, as an ``illustration`` only, a prepared image another member
+placed in the gallery of one of the story's legacies that the author may read
+and that is not a recording or capture material. ``added_by`` is the attaching
+user. Attaching never adds the media to a gallery, and an attachment by someone
+other than the media's owner grants no read access (``media_access`` counts
+only ``added_by = owner_id``). :func:`attach_refusal` is the one eligibility
+check: inline images and recording captures reuse it.
+
+Detaching is for the author, or for the media's owner on any story they can
+read (photo-intake D7, owner control).
 
 Both writes note ``story.updated`` for the story in each of its legacies, so the
 World change log moves. They note nothing for the media item: the delta already
@@ -13,16 +22,16 @@ attach inside its own.
 
 Status codes: 403 for a non-author, 404 for another author's draft, a missing
 attachment, or a story outside the route's legacy (``load_story_in_legacy``),
-422 for malformed input,
-unowned or unconfirmed media, a story already holding the maximum, and a
-``source`` or capture-originated file that would be placed publicly
-(``capture_rules``).
+422 for malformed input, media the author may not attach (with one answer for
+media they may not read, so its existence is not disclosed), unconfirmed
+media, a story already holding the maximum, and a ``source`` or
+capture-originated file that would be placed publicly (``capture_rules``).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 from uuid import UUID
 
@@ -35,17 +44,36 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models.associations import StoryLegacy
 from ..models.media import Media
 from ..models.story import Story
-from ..models.story_attachment import ATTACHMENT_ROLES, StoryAttachment
+from ..models.story_attachment import (
+    ATTACHMENT_ROLES,
+    ROLE_ILLUSTRATION,
+    StoryAttachment,
+)
 from ..observability.metrics import STORY_ATTACHMENTS
 from ..schemas.world import PageRange, SpanRange, parse_attachment_range
-from .capture_rules import SOURCE_ROLE, ensure_source_attach_allowed
-from .story_access import require_story_write_access
+from .capture_rules import (
+    SOURCE_ROLE,
+    ensure_source_attach_allowed,
+    is_capture_source,
+)
+from .media_access import can_read_media, in_any_gallery
+from .story_access import require_story_read_access, require_story_write_access
 from .world_changes import note_change
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer("core-api.attachments")
 
 MAX_ATTACHMENTS_PER_STORY = 50
+
+# One answer for media that does not exist, that the author may not read, or
+# that is in none of the story's galleries, so a refusal discloses nothing.
+MEDIA_NOT_ATTACHABLE = (
+    "You can only attach your own media or a photo from this story's galleries"
+)
+UPLOAD_NOT_CONFIRMED = "The upload has not been confirmed"
+RECORDING_NOT_ATTACHABLE = "Recordings must be attached through a capture."
+ONLY_AS_ILLUSTRATION = "Another member's photo can only be attached as an illustration"
+NOT_A_GALLERY_PHOTO = "Only a prepared photo from the gallery can be attached"
 
 
 def _validated_range(
@@ -77,12 +105,18 @@ async def load_story_in_legacy(
     user_id: UUID,
     *,
     action: str = "attach media to",
+    detach_media_id: UUID | None = None,
 ) -> Story:
     """The story for an attachment write made through one legacy (World routes).
 
     404 when the story is not in that legacy, before any other check, so a
     route scoped to one legacy never discloses another legacy's story. Then
     the story write rule: 404 for another author's draft, 403 for a non-author.
+
+    With ``detach_media_id`` (a detach), the owner of that media item needs
+    only to read the story (photo-intake D7). Anyone else, including for an id
+    that does not exist, gets the write rule, so the answer reveals nothing
+    about media the caller does not own.
     """
     in_legacy = await db.scalar(
         select(StoryLegacy.story_id).where(
@@ -91,7 +125,122 @@ async def load_story_in_legacy(
     )
     if in_legacy is None:
         raise HTTPException(status_code=404, detail="Story not found")
+    if detach_media_id is not None:
+        owner_id = await db.scalar(
+            select(Media.owner_id).where(Media.id == detach_media_id)
+        )
+        return await _require_detach_access(db, story_id, owner_id, user_id)
     return await require_story_write_access(db, story_id, user_id, action=action)
+
+
+async def _require_detach_access(
+    db: AsyncSession, story_id: UUID, media_owner_id: UUID | None, user_id: UUID
+) -> Story:
+    """The story, for its author or for the owner of the media being detached.
+
+    The media's owner may detach it from any story they can read (photo-intake
+    D7, owner control): 404 for another author's draft, 403 for a story they
+    cannot read. Everyone else needs the story write rule.
+    """
+    if media_owner_id is not None and media_owner_id == user_id:
+        return await require_story_read_access(db, story_id, user_id)
+    return await require_story_write_access(
+        db, story_id, user_id, action="detach media from"
+    )
+
+
+async def media_attach_refusal(
+    db: AsyncSession,
+    media: Media,
+    user_id: UUID,
+    legacy_ids: Collection[UUID],
+    *,
+    role: str = ROLE_ILLUSTRATION,
+) -> str | None:
+    """Why *user_id* may not attach *media* to a story in *legacy_ids*, or None.
+
+    The media side of the attach rule (story-attachments D2, photo-intake D7),
+    for callers that have no story yet, such as a recording capture's
+    illustrations (photo-intake D9). It checks neither the story write rule
+    nor capture placement nor the per-story cap; :func:`attach_refusal` adds
+    placement for a known story.
+
+    * The user's own media: confirmed, and a recording only as a capture
+      ``source``.
+    * Someone else's media: only as an ``illustration``, and only a confirmed,
+      prepared image the user may read, in the gallery of one of
+      *legacy_ids*, that is not a recording or capture material.
+
+    Media the user may not read, or that is in none of those galleries, gets
+    :data:`MEDIA_NOT_ATTACHABLE`, the same answer as a missing id.
+    """
+    if media.owner_id == user_id:
+        if media.confirmed_at is None:
+            return UPLOAD_NOT_CONFIRMED
+        if media.consent is not None and (
+            not media.from_capture or role != SOURCE_ROLE
+        ):
+            return RECORDING_NOT_ATTACHABLE
+        return None
+
+    if not legacy_ids:
+        return MEDIA_NOT_ATTACHABLE
+    readable, _reason = await can_read_media(db, media, user_id, surface="attach")
+    if not readable:
+        return MEDIA_NOT_ATTACHABLE
+    if not await in_any_gallery(db, media.id, legacy_ids):
+        return MEDIA_NOT_ATTACHABLE
+    if role != ROLE_ILLUSTRATION:
+        return ONLY_AS_ILLUSTRATION
+    if (
+        media.confirmed_at is None
+        or media.prepared_at is None
+        or not media.content_type.startswith("image/")
+        or await is_capture_source(db, media.id)
+    ):
+        return NOT_A_GALLERY_PHOTO
+    return None
+
+
+async def attach_refusal(
+    db: AsyncSession,
+    story: Story,
+    media: Media,
+    user_id: UUID,
+    *,
+    role: str = ROLE_ILLUSTRATION,
+) -> str | None:
+    """Why *user_id* may not attach *media* to *story* in *role*, or None.
+
+    The check :func:`attach` applies to the media: :func:`media_attach_refusal`
+    for the story's legacies, then the capture placement rule for a
+    ``source`` or a capture-originated file. It does not check that the user
+    is the story's author or that the story has room: :func:`attach` does
+    both. Inline images use it to decide what to attach (photo-intake D10).
+    """
+    legacy_ids = await _story_legacy_ids(db, story)
+    refusal = await media_attach_refusal(db, media, user_id, legacy_ids, role=role)
+    if refusal is not None:
+        return refusal
+    if role == SOURCE_ROLE or media.from_capture:
+        # A capture-originated file stays capture material in any role.
+        try:
+            await ensure_source_attach_allowed(db, story, media.id)
+        except HTTPException as exc:
+            return str(exc.detail)
+    return None
+
+
+async def can_attach_media(
+    db: AsyncSession,
+    story: Story,
+    media: Media,
+    user_id: UUID,
+    *,
+    role: str = ROLE_ILLUSTRATION,
+) -> bool:
+    """Whether :func:`attach_refusal` allows it."""
+    return await attach_refusal(db, story, media, user_id, role=role) is None
 
 
 def _note(db: AsyncSession, legacy_ids: list[UUID], story_id: UUID) -> None:
@@ -110,6 +259,9 @@ async def attach(
 ) -> StoryAttachment:
     """Attach *media* to *story*, or update the existing attachment (upsert).
 
+    The author only (story write rule), and only media :func:`attach_refusal`
+    allows (422 with its reason otherwise).
+
     ``position`` None appends after the story's last attachment (max + 1, or 0
     for the first). A given position is stored as is; attachments are listed by
     position. Re-attaching an item replaces its role, position and range.
@@ -122,17 +274,9 @@ async def attach(
     if position is not None and position < 0:
         raise HTTPException(status_code=422, detail="Invalid attachment position")
     stored_range = _validated_range(range)
-    if media.owner_id != user_id:
-        raise HTTPException(
-            status_code=422, detail="You can only attach media you uploaded"
-        )
-    if media.confirmed_at is None:
-        raise HTTPException(status_code=422, detail="The upload has not been confirmed")
-    if media.consent is not None and (not media.from_capture or role != SOURCE_ROLE):
-        raise HTTPException(422, "Recordings must be attached through a capture.")
-    if role == SOURCE_ROLE or media.from_capture:
-        # A capture-originated file stays capture material in any role.
-        await ensure_source_attach_allowed(db, story, media.id)
+    refusal = await attach_refusal(db, story, media, user_id, role=role)
+    if refusal is not None:
+        raise HTTPException(status_code=422, detail=refusal)
 
     with tracer.start_as_current_span("story.attachment.attach") as span:
         span.set_attribute("story_id", str(story.id))
@@ -163,7 +307,9 @@ async def attach(
                 if position is not None
                 else (last + 1 if count else 0),
                 range=stored_range,
-                added_by=media.owner_id,
+                # The attaching user. Only an attachment by the media's owner
+                # grants read access (media_access, photo-intake D7).
+                added_by=user_id,
             )
             db.add(row)
         else:
@@ -189,10 +335,12 @@ async def attach(
 
 
 async def detach(db: AsyncSession, story: Story, media: Media, user_id: UUID) -> None:
-    """Remove *media* from *story*; 404 when it is not attached."""
-    story = await require_story_write_access(
-        db, story.id, user_id, action="detach media from"
-    )
+    """Remove *media* from *story*; 404 when it is not attached.
+
+    The story's author may detach anything. The media's owner may detach it
+    from any story they can read (photo-intake D7).
+    """
+    story = await _require_detach_access(db, story.id, media.owner_id, user_id)
     with tracer.start_as_current_span("story.attachment.detach") as span:
         span.set_attribute("story_id", str(story.id))
         span.set_attribute("media_id", str(media.id))

@@ -1043,6 +1043,23 @@ async def get_user_data_export(
             .order_by(StoryAttachment.story_id, StoryAttachment.position)
         )
         attachment_rows = list(attachment_result.scalars().all())
+    # Another member's gallery photo on the member's story (photo-intake D7) is
+    # listed by media id only: the media list above holds the member's own
+    # files, and ``owned_by_other`` says why this one has no entry there.
+    owned_attached: set[UUID] = set()
+    if attachment_rows:
+        owned_attached = set(
+            (
+                await db.execute(
+                    select(Media.id).where(
+                        Media.id.in_({row.media_id for row in attachment_rows}),
+                        Media.owner_id == user_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
     story_attachments = [
         {
             "story_id": str(row.story_id),
@@ -1051,6 +1068,7 @@ async def get_user_data_export(
             "position": row.position,
             "range": row.range,
             "added_by": str(row.added_by),
+            "owned_by_other": row.media_id not in owned_attached,
         }
         for row in attachment_rows
     ]

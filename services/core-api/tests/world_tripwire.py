@@ -237,36 +237,65 @@ def media_world_legacy_ids(session: Session, media_id: UUID) -> list[UUID]:
     return legacy_ids
 
 
-def _unconfirmed(media: Media) -> bool:
-    """True when the row's upload is unconfirmed, without loading anything.
+# A media row is visible to anyone but its owner only once both are set: an
+# upload is confirmed, and an image is prepared by ``photo.details``
+# (photo-intake D4; everything else is prepared at confirmation).
+VISIBILITY_FIELDS = ("confirmed_at", "prepared_at")
 
-    A row that was never given ``confirmed_at`` holds no value for it, which
-    reads as unconfirmed. An expired attribute is unknown, which reads as
-    confirmed: a listener must not lazy-load, and the stricter answer is safer.
+
+def _hidden(media: Media) -> bool:
+    """True when the row is visible to nobody but its owner, without loading.
+
+    A row that was never given a visibility field holds no value for it, which
+    reads as unset. An expired attribute is unknown, which reads as set: a
+    listener must not lazy-load, and the stricter answer is safer.
     """
     state = inspect(media)
-    if "confirmed_at" in state.expired_attributes:
-        return False
-    return state.dict.get("confirmed_at") is None
+    return any(
+        name not in state.expired_attributes and state.dict.get(name) is None
+        for name in VISIBILITY_FIELDS
+    )
+
+
+def _was_hidden(media: Media) -> bool:
+    """``_hidden`` as of the row's last flush (a new row was hidden).
+
+    A changed field whose old value was never loaded is unknown, which reads as
+    set, the stricter answer.
+    """
+    state = inspect(media)
+    if state.pending:
+        return True
+    for name in VISIBILITY_FIELDS:
+        history = state.attrs[name].history
+        if history.has_changes():
+            if history.deleted and history.deleted[0] is None:
+                return True
+        elif name not in state.expired_attributes and state.dict.get(name) is None:
+            return True
+    return False
 
 
 def media_legacy_ids(media: Media) -> Iterable[UUID | None]:
     """Legacies a Media write affects; only what the change log carries counts.
 
-    A change to a field ``WorldMedia`` carries, or a delete, is tracked. An
-    unconfirmed upload is visible to nobody else, so it is not, until its
-    confirmation. Bookkeeping columns (favorite count, AI text) are not.
+    A change to a field ``WorldMedia`` carries, a change in who can see the
+    row, or a delete, is tracked. A row visible to nobody but its owner, before
+    and after the write (unconfirmed, or an image not yet prepared), is not.
+    Bookkeeping columns (favorite count, AI text, suggestions) are not.
     """
     session = object_session(media)
     if session is None:
         return []
     state = inspect(media)
-    confirmation_changed = state.attrs["confirmed_at"].history.has_changes()
-    if _unconfirmed(media) and not confirmation_changed:
+    if _was_hidden(media) and _hidden(media):
         return []
     if media not in session.deleted and not (
         state.pending
-        or any(state.attrs[name].history.has_changes() for name in WORLD_MEDIA_FIELDS)
+        or any(
+            state.attrs[name].history.has_changes()
+            for name in (*WORLD_MEDIA_FIELDS, *VISIBILITY_FIELDS)
+        )
     ):
         return []
     return media_world_legacy_ids(session, media.id)
@@ -276,7 +305,8 @@ def media_legacy_link(link: MediaLegacy) -> Iterable[UUID | None]:
     """A MediaLegacy row counts when added or removed, once its media is visible.
 
     Role and position do not count. A gallery association made while the upload
-    is still unconfirmed shares nothing yet; confirmation notes it.
+    is still unconfirmed, or the image not yet prepared, shares nothing yet;
+    confirmation or preparation notes it.
     """
     session = object_session(link)
     if session is None:
@@ -284,7 +314,7 @@ def media_legacy_link(link: MediaLegacy) -> Iterable[UUID | None]:
     if not (inspect(link).pending or link in session.deleted):
         return []
     media = _media_in_session(session, link.media_id)
-    if media is not None and _unconfirmed(media):
+    if media is not None and _hidden(media):
         return []
     return [link.legacy_id]
 

@@ -20,7 +20,7 @@ function question(id: string, kind: 'gap' | 'starter' = 'starter') {
     kind,
     text: `Question ${id}`,
     gap: kind === 'gap' ? { rule: 'no_home', node_id: null, reason: 'No home yet' } : null,
-    answer_with: ['story', 'conversation'],
+    answer_with: ['story', 'conversation', 'recording'],
   };
 }
 
@@ -61,6 +61,24 @@ describe('useQuestions', () => {
     const { result } = renderHook(() => useQuestions(LEGACY, { limit: 5 }), { wrapper });
     await waitFor(() => expect(result.current.data?.questions).toHaveLength(1));
     expect(search).toBe('?limit=5');
+  });
+
+  it('keeps the photo a photo gap concerns and the paths it answers with', async () => {
+    const photo = {
+      id: 'q_photo',
+      lens: 'house',
+      kind: 'gap',
+      text: 'What was happening in this photo?',
+      gap: { rule: 'photo_untold', media_id: 'm_photo', node_id: null, reason: 'No story yet' },
+      answer_with: ['story', 'recording'],
+    };
+    server.use(http.get(QUESTIONS, () => HttpResponse.json({ ...list([]), questions: [photo] })));
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useQuestions(LEGACY), { wrapper });
+    await waitFor(() => expect(result.current.data?.questions).toHaveLength(1));
+    const [q] = result.current.data?.questions ?? [];
+    expect(q?.gap?.media_id).toBe('m_photo');
+    expect(q?.answer_with).toEqual(['story', 'recording']);
   });
 
   it('makes no request when disabled', async () => {

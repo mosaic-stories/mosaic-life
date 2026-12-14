@@ -16,7 +16,7 @@ Each question card SHALL offer a way to write: "Write about it" on most question
 - **THEN** the draft exists with the photo attached to it as an illustration, and that photo question is no longer offered to the member
 
 ### Requirement: Talking a question through
-A question card whose question can be answered by conversation SHALL offer "Talk it through". It SHALL start a biographer conversation from the question and open the legacy's AI chat on that conversation, where the biographer's opening streams in as it does for other seeded conversations. A card whose question can be answered only by a story SHALL NOT offer it.
+A question card whose question can be answered by conversation SHALL offer "Talk it through". It SHALL start a biographer conversation from the question and open the legacy's AI chat on that conversation, where the biographer's opening streams in as it does for other seeded conversations. A card whose question cannot be answered by conversation SHALL NOT offer it.
 
 #### Scenario: Member talks it through
 - **WHEN** a member chooses "Talk it through" on a question
@@ -25,6 +25,21 @@ A question card whose question can be answered by conversation SHALL offer "Talk
 #### Scenario: Photo question
 - **WHEN** a member is shown a photo question
 - **THEN** the card offers no "Talk it through"
+
+### Requirement: Saying it out loud
+A question card whose question can be answered by recording SHALL offer "Say it out loud" beside its other answers. It SHALL open the recorder for the card's legacy with the question shown above it and, for a photo question, the photo, writing nothing until the member keeps a recording. The recording capture SHALL name the question, and for a photo question the photo, so the answer is recorded and the photo attached when the draft is made. If the member leaves without keeping a recording, nothing SHALL be recorded and the question SHALL still be offered.
+
+#### Scenario: Member says it out loud
+- **WHEN** a member chooses "Say it out loud" on "What was on Karen's kitchen table every morning?", records a minute and keeps it
+- **THEN** the recording uploads, a draft beginning with the question is made from it, and the question is no longer offered to the member
+
+#### Scenario: Member changes their mind
+- **WHEN** a member chooses "Say it out loud" and leaves the recorder without keeping a recording
+- **THEN** nothing is uploaded or recorded, and the question is still offered
+
+#### Scenario: Saying the story of a photo out loud
+- **WHEN** a member chooses "Say it out loud" on a photo question, records and keeps it
+- **THEN** the recorder showed the photo, and the draft made from the recording carries the recording as its source and the photo as an illustration
 
 ## ADDED Requirements
 

@@ -93,6 +93,61 @@ export async function putUpload(
   if (!res.ok) throw new WorldApiError(res.status, undefined, res.statusText);
 }
 
+export interface PutProgressOptions {
+  /** Cancels the transfer. The returned promise then rejects with the signal's reason. */
+  signal?: AbortSignal;
+  /** Called as bytes go out, with a fraction from 0 to 1. */
+  progress?: (fraction: number) => void;
+}
+
+/**
+ * Like `putUpload`, but reports progress, which `fetch` cannot, so it uses
+ * `XMLHttpRequest`. It sends exactly the headers `createMediaUpload` returned,
+ * with no credentials, and asks for nothing in the response (no ETag: the
+ * single-PUT photo path does not need one). Throws `WorldApiError` with the
+ * storage status when the PUT is refused, and a plain `Error` when the
+ * connection drops or times out.
+ */
+export function putUploadWithProgress(
+  upload: Pick<WorldMediaUpload, 'upload_url' | 'upload_headers'>,
+  file: Blob,
+  options: PutProgressOptions = {},
+): Promise<void> {
+  const { signal, progress } = options;
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    xhr.open('PUT', upload.upload_url);
+    xhr.withCredentials = false;
+    for (const [name, value] of Object.entries(upload.upload_headers)) {
+      xhr.setRequestHeader(name, value);
+    }
+    xhr.upload.onprogress = (event) => {
+      if (progress && event.lengthComputable && event.total > 0) {
+        progress(Math.min(1, event.loaded / event.total));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        progress?.(1);
+        resolve();
+      } else {
+        reject(new WorldApiError(xhr.status, undefined, xhr.statusText));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Upload interrupted'));
+    xhr.ontimeout = () => reject(new Error('Upload timed out'));
+    xhr.onabort = () => reject(signal?.reason ?? new DOMException('Upload cancelled', 'AbortError'));
+    xhr.onloadend = () => signal?.removeEventListener('abort', abort);
+    signal?.addEventListener('abort', abort, { once: true });
+    xhr.send(file);
+  });
+}
+
 /**
  * Confirm a stored upload. The server checks the stored size against the one
  * declared. Throws `WorldApiError`: 400 when the file is missing, oversize or

@@ -146,7 +146,9 @@ async def _member_counts(
     return {row[0]: (int(row[1]), int(row[2] or 0)) for row in rows.all()}
 
 
-async def _files(db: AsyncSession, story_id: UUID) -> list[WorldAudienceFile]:
+async def _files(
+    db: AsyncSession, story_id: UUID, author_id: UUID
+) -> list[WorldAudienceFile]:
     rows = (
         await db.execute(
             select(StoryAttachment, Media)
@@ -172,6 +174,7 @@ async def _files(db: AsyncSession, story_id: UUID) -> list[WorldAudienceFile]:
                 )
                 for legacy_id in galleries.get(media.id, [])
             ],
+            owned_by_other=media.owner_id != author_id,
         )
         for attachment, media in rows
     ]
@@ -284,7 +287,7 @@ async def compute_story_audience(
         public = target_visibility == "public"
         draft = story.status == "draft"
         others = any(counts.get(a.legacy_id, (0, 0))[1] for a in audiences)
-        files = await _files(db, story.id)
+        files = await _files(db, story.id, story.author_id)
         captured = await is_captured_story(db, story)
 
         span.set_attribute("visibility", target_visibility)

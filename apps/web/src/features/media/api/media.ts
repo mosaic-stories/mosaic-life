@@ -62,6 +62,8 @@ export interface MediaItem {
   era?: string | null;
   tags: TagItem[];
   people: MediaPersonItem[];
+  /** True only for the viewer's own photo that is still being prepared. */
+  preparing?: boolean;
 }
 
 export interface MediaDetail extends MediaItem {

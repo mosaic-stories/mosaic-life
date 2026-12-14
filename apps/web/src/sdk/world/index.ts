@@ -72,6 +72,8 @@ export {
   detachMedia,
   listStoryAttachments,
   putUpload,
+  putUploadWithProgress,
+  type PutProgressOptions,
   type AttachmentRole,
   type AttachmentWrite,
   type CreateMediaUploadBody,
@@ -82,6 +84,20 @@ export {
   type WorldMediaUpload,
   type WorldMediaUploadRequest,
 } from './attachments';
+export {
+  removeMediaDescription,
+  requestMediaDescription,
+  type WorldMediaDescriptionState,
+} from './mediaDescription';
+export {
+  getMedia,
+  retryMediaPreparation,
+  updateMediaDetails,
+  type WorldMediaDetail,
+  type WorldMediaDetailsUpdate,
+  type WorldMediaSuggestionKind,
+  type WorldMediaSuggestions,
+} from './mediaDetails';
 export {
   createCapture,
   draftCapture,

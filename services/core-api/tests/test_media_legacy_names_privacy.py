@@ -70,6 +70,7 @@ async def _photo(
         size_bytes=1024,
         storage_path=f"users/{owner.id}/{uuid4()}.jpg",
         confirmed_at=datetime.now(UTC),
+        prepared_at=datetime.now(UTC),
     )
     db.add(media)
     await db.flush()

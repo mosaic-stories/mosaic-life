@@ -95,6 +95,7 @@ async def _photo(db: AsyncSession, owner: User, legacy: Legacy, *tagged: UUID) -
         size_bytes=1024,
         storage_path=f"users/{owner.id}/{uuid4()}.jpg",
         confirmed_at=datetime.now(timezone.utc),
+        prepared_at=datetime.now(timezone.utc),
     )
     db.add(media)
     await db.flush()
@@ -457,6 +458,7 @@ class TestTagPersonById:
             size_bytes=1024,
             storage_path=f"users/{test_user.id}/loose.jpg",
             confirmed_at=datetime.now(timezone.utc),
+            prepared_at=datetime.now(timezone.utc),
         )
         db_session.add(media)
         mine = await _person(db_session, "Cousin", created_by_user_id=test_user.id)

@@ -203,6 +203,7 @@ async def _scene(
                 size_bytes=1024,
                 storage_path=path,
                 confirmed_at=datetime.now(UTC),
+                prepared_at=datetime.now(UTC),
                 upload_legacy_id=legacy.id,
             )
             db.add(item)

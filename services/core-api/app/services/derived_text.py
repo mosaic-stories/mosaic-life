@@ -13,18 +13,21 @@ is never a knowledge source).
 
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.derived_text import DerivedText
+from ..models.derived_text import KIND_DESCRIPTION, DerivedText
 from ..models.media import Media
 from ..schemas.derived_text import WorldDerivedText
 from .knowledge_read import KnowledgeAccess
 from .media_access import require_media_read
 from .world_media import MEDIA_NOT_FOUND, in_legacy_scope
+
+logger = logging.getLogger(__name__)
 
 
 async def _in_scope(db: AsyncSession, access: KnowledgeAccess, media: Media) -> bool:
@@ -78,3 +81,36 @@ async def list_derived_texts(
         )
         for row in rows
     ]
+
+
+async def delete_derived_text(
+    db: AsyncSession,
+    media_id: UUID,
+    kind: str,
+    *,
+    user_id: UUID | None = None,
+) -> bool:
+    """Delete the media item's derived text of ``kind``; commit; say if one existed.
+
+    There is one row per ``(media_id, kind)``. This checks no permission: the
+    caller decides who may remove it (for a photo description, the member who
+    asked for it or the photo's owner, in the route). It notes no World change,
+    like every derived-text write. ``user_id`` is the member removing it, for
+    the log line only. The text is never logged.
+    """
+    result = await db.execute(
+        delete(DerivedText).where(
+            DerivedText.media_id == media_id, DerivedText.kind == kind
+        )
+    )
+    await db.commit()
+    removed = bool(result.rowcount)  # type: ignore[attr-defined]
+    if removed and kind == KIND_DESCRIPTION:
+        logger.info(
+            "photo.description.removed",
+            extra={
+                "media_id": str(media_id),
+                "user_id": str(user_id) if user_id else None,
+            },
+        )
+    return removed

@@ -30,6 +30,7 @@ from .registry import (
     register_provider_check,
     registered_kinds,
 )
+from .requeue import JobRequeueError, requeue
 
 __all__ = [
     "EmptyPayload",
@@ -39,6 +40,7 @@ __all__ = [
     "JobHook",
     "JobKind",
     "JobRegistrationError",
+    "JobRequeueError",
     "LeaseLostError",
     "Outcome",
     "OutcomeRefusedError",
@@ -56,4 +58,5 @@ __all__ = [
     "periodic_kinds",
     "register_provider_check",
     "registered_kinds",
+    "requeue",
 ]

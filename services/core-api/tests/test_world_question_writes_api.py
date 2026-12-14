@@ -23,6 +23,7 @@ from app.models.world import WorldChange
 from app.services import world_snapshot as ws
 from tests.conftest import create_auth_headers_for_user
 from tests.kg_support import World, make_story
+from tests.test_media_access import _attach, _media
 
 pytestmark = pytest.mark.asyncio
 
@@ -329,6 +330,132 @@ class TestRespond:
 
         after = WORLD_QUESTION_RESPONSES.labels(response="put_away")._value.get()
         assert after == before + 1
+
+
+class TestRespondPhotoQuestion:
+    """A photo question closes when its photo is attached, so the editor's
+    reply, sent after the attach, still has to be recorded (photo-intake 14.5)."""
+
+    async def _photo_question(
+        self, client: AsyncClient, db: AsyncSession, kg_world: World
+    ) -> tuple[Any, Any]:
+        photo = await _media(db, kg_world.owner, galleries=(kg_world.legacy,))
+        await db.commit()
+        photo_questions = [
+            q
+            for q in await _questions(client, kg_world.member, kg_world.legacy)
+            if (q.get("gap") or {}).get("media_id") == str(photo.id)
+        ]
+        assert len(photo_questions) == 1
+        return photo, photo_questions[0]["id"]
+
+    async def test_reply_after_the_attach_is_recorded(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        photo, key = await self._photo_question(client, db_session, kg_world)
+        await _attach(
+            db_session, kg_world.member_story, photo, added_by=kg_world.member
+        )
+        await db_session.commit()
+        assert key not in {
+            q["id"] for q in await _questions(client, kg_world.member, kg_world.legacy)
+        }
+
+        response = await _respond(
+            client,
+            kg_world.member,
+            kg_world.legacy,
+            key,
+            {"response": "answered", "story_id": str(kg_world.member_story.id)},
+        )
+
+        assert response.status_code == 200
+        row = await db_session.get(
+            QuestionResponse, (kg_world.member.id, kg_world.legacy.id, key)
+        )
+        assert row is not None
+        assert row.response == "answered"
+        assert row.story_id == kg_world.member_story.id
+
+    async def test_a_photo_not_on_that_story_is_404(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        photo, key = await self._photo_question(client, db_session, kg_world)
+        # The photo is on another of the member's stories, not on the one named.
+        second = await make_story(
+            db_session, kg_world.member, kg_world.legacy, title="Second"
+        )
+        await _attach(db_session, second, photo, added_by=kg_world.member)
+        await db_session.commit()
+
+        response = await _respond(
+            client,
+            kg_world.member,
+            kg_world.legacy,
+            key,
+            {"response": "answered", "story_id": str(kg_world.member_story.id)},
+        )
+
+        assert response.status_code == 404
+        assert await _count(db_session, QuestionResponse) == 0
+
+    async def test_someone_elses_story_is_404(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        photo, key = await self._photo_question(client, db_session, kg_world)
+        await _attach(
+            db_session, kg_world.chicago_story, photo, added_by=kg_world.owner
+        )
+        await db_session.commit()
+
+        response = await _respond(
+            client,
+            kg_world.member,
+            kg_world.legacy,
+            key,
+            {"response": "answered", "story_id": str(kg_world.chicago_story.id)},
+        )
+
+        assert response.status_code == 404
+        assert await _count(db_session, QuestionResponse) == 0
+
+    async def test_put_away_after_the_attach_is_404(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        photo, key = await self._photo_question(client, db_session, kg_world)
+        await _attach(
+            db_session, kg_world.member_story, photo, added_by=kg_world.member
+        )
+        await db_session.commit()
+
+        response = await _respond(
+            client,
+            kg_world.member,
+            kg_world.legacy,
+            key,
+            {"response": "put_away", "story_id": str(kg_world.member_story.id)},
+        )
+
+        assert response.status_code == 404
+
+    async def test_a_made_up_key_with_an_attached_story_is_404(
+        self, client: AsyncClient, db_session: AsyncSession, kg_world: World
+    ) -> None:
+        photo, _key = await self._photo_question(client, db_session, kg_world)
+        await _attach(
+            db_session, kg_world.member_story, photo, added_by=kg_world.member
+        )
+        await db_session.commit()
+
+        response = await _respond(
+            client,
+            kg_world.member,
+            kg_world.legacy,
+            "q_" + "a" * 20,
+            {"response": "answered", "story_id": str(kg_world.member_story.id)},
+        )
+
+        assert response.status_code == 404
 
 
 class TestStartConversation:

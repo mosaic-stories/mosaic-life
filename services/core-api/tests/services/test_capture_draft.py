@@ -92,6 +92,7 @@ async def _page(
         size_bytes=1024,
         storage_path=f"user/{owner.id}/{uuid4()}.jpg",
         confirmed_at=datetime.now(UTC),
+        prepared_at=datetime.now(UTC),
         upload_legacy_id=legacy.id,
     )
     db.add(media)

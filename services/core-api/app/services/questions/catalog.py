@@ -27,6 +27,7 @@ RULE_NAMES: Final[tuple[str, ...]] = (
     "no_home",
     "home_thin",
     "object_untold",
+    "photo_untold",
     "no_objects",
 )
 """House rules in priority order."""

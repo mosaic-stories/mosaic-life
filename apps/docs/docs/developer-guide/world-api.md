@@ -134,7 +134,7 @@ Each question has:
 | `kind` | `gap` (a rule found it in the caller's view) or `starter` (a written question) |
 | `text` | The question, ready to show |
 | `gap` | Gap questions only: `rule`, `node_id` (the entity it concerns, when there is one) and `reason`, a written sentence saying why it is asked |
-| `answer_with` | The ways to answer it: `story`, `conversation` |
+| `answer_with` | The ways to answer it: `story`, `conversation`, `recording`. A photo question (`photo_untold`) carries only `story` and `recording` |
 
 **Who gets questions.** Only members who can add stories to the legacy: `advocate` and above. Anyone else gets an empty list and `viewer.can_review: false`, and the rules never run. A caller who is not signed in or not a member is refused as for any World read (401, 403).
 
@@ -203,13 +203,14 @@ A member can answer a question or put it away.
 - The latest reply for a question replaces the earlier one, so a member can put a question away and later answer it.
 - A reply is **not knowledge**. It is a row in `question_responses` (member, legacy, question identifier, response, optional story and conversation, times). It creates no entity, claim or review mark, never touches the `kg_*` tables or app state, and notes no world change. The question text is not stored; the identifier is enough to derive it again.
 - A reply is accepted only for a question that is open for the caller now. Anything else answers 404, so a reply cannot be planted for an arbitrary identifier.
+- One exception: attaching a photo closes its photo question, so an `answered` reply that names the caller's own story with that photo attached is also accepted for the photo's question. The server recomputes the question's identifier from each photo on the story; a `put_away`, another member's story, or a photo that is not on the named story still answers 404.
 
 `PUT /questions/{question_id}/response` takes `{"response": "answered" | "put_away", "story_id": <uuid, optional>}` and returns `{question_id, response, story_id, conversation_id, updated_at}`. `story_id` is the story the member wrote for the question and must be their own story that belongs to the legacy.
 
 | Code | Meaning |
 |---|---|
 | 401, 403 | No session, not a member, or a role below `advocate` |
-| 404 | The question is not among the caller's open questions |
+| 404 | The question is not among the caller's open questions (or, for `answered`, the photo question of a photo on the named story) |
 | 422 | `story_id` is not the caller's own story in this legacy, or the body is malformed |
 
 **Export and deletion.** The data export has a `questions` section with each of the member's replies: question identifier, legacy, response, any story or conversation identifier, and times. Deleting the account removes the member's replies, and deleting a legacy removes all of its replies. Deleting a story or a conversation keeps the reply and clears the reference.
@@ -505,6 +506,100 @@ The web app does this with a 3-second interval that is paused in a background ta
 
 - A capture belongs to its member. `getCapture`, `draftCapture` and `retryCapture` answer 404 for another member's capture, as for one that does not exist. `listCaptures` lists only the caller's own.
 - A capture is in no member's view, so none of its operations notes a World change. The draft it makes is an ordinary author-only story.
+
+## Photos
+
+A photo a member uploads to a legacy is read and cleaned before anyone else can see it. This section covers what that means for a client: the hold-back, the suggestions the file offers its uploader, the operations that change a photo's details, automatic descriptions, photos on stories and questions, and the two places where other writes bring photos in (recording captures and inline story images).
+
+!!! warning "Experimental"
+    The photo operations below are marked `x-experimental` in the contract and can change until it is declared stable.
+
+### Preparation and hold-back
+
+Confirming a new image does not release it. The `photo.details` job reads the file, then:
+
+- takes the date the file records and its GPS position, and turns the position into a town-level place. Coordinates are never stored.
+- removes the GPS position, camera owner, body serial number and location XMP by editing the file's segments in place. The pixels are not re-encoded and stay byte-identical.
+- sets `prepared_at` on the item, which releases it to others.
+
+Until `prepared_at` is set, a new image is visible only to its uploader. The uploader sees it in their own snapshot with `preparing: true` on the `WorldMedia`. Other members do not see it in the snapshot, `media`, a content request or the event stream.
+
+`media.created` is noted by the job at release, for each legacy whose view carries the item, and not when the upload is confirmed. A client that treats `media.created` as "sync now" therefore hears about a photo only when others can see it. Recordings are not held back: they are prepared at confirm and do not go through the job. Photos that were already in the system before the release were released by a data migration and are not held back.
+
+When preparation fails, the photo stays with its uploader and is never released with its location:
+
+- A file that cannot be read or cleaned safely fails the job at once.
+- A storage error is retried with the worker's backoff, up to five attempts.
+
+`getMedia` then answers `preparation_failed: true` for the uploader. `retryMediaPreparation` runs preparation again.
+
+| operationId | Method and path (after `/api/world/v1/legacies/{legacy_id}`) | Who may call | Status codes |
+|---|---|---|---|
+| `retryMediaPreparation` | `POST /media/{media_id}/preparation` | The uploader, and only when preparation failed | 200; 403 a reader who is not the uploader; 404 not readable in this legacy; 409 not in the failed state (already prepared, still being prepared, or not confirmed); 422 |
+
+### Suggestions
+
+The file can offer its uploader two suggestions: the date it records (`taken_on`, `YYYY-MM-DD`) and a town-level place. They are shown to the uploader alone, and only until they are used or dismissed. `getMedia` returns them as `suggestions: {taken_on?, place?}`. For anyone else the field is absent, and the snapshot never carries it.
+
+To use a suggestion, send its value as `date_taken` or `location` and name it in `dismiss` in the same `updateMediaDetails` call. To dismiss one without using it, send only `dismiss`. A dismissed suggestion is gone for good: the job reads a file once, so a later run never refills it.
+
+### `getMedia` and `updateMediaDetails`
+
+| operationId | Method and path (after `/api/world/v1/legacies/{legacy_id}`) | Who may call | Status codes |
+|---|---|---|---|
+| `getMedia` | `GET /media/{media_id}` | Anyone who may read the item in this legacy | 200; 401; 403; 404 not readable in this legacy, including another member's photo that is not yet prepared; 422 |
+| `updateMediaDetails` | `PATCH /media/{media_id}/details` | The uploader, and non-pending members of a legacy whose gallery holds the item. `dismiss` is the uploader only | 200; 403 a reader who may not change it, or `dismiss` by someone else; 404; 422 |
+
+`getMedia` is the only single-item read; use the snapshot for lists. Besides the owner-only fields above, it returns `description_status` for every caller, and `can_describe` and `can_remove_description` for the caller themselves (see [Descriptions](#descriptions)).
+
+`updateMediaDetails` takes `caption`, `date_taken` and `location`, each of which may be `null` to clear it, and `dismiss` (`taken_on` or `place`). Only the fields sent change. A change notes `media.updated` for each gallery legacy the item is in.
+
+### Descriptions
+
+A photo can have one automatic description: a short plain-text account of what the image shows, written from the image alone by a Haiku model (`claude-haiku-5-5` by default). It is labelled as written by a machine, and the UI shows it under "Described automatically". It never replaces the caption, and no other model reads it.
+
+| operationId | Method and path (after `/api/world/v1/legacies/{legacy_id}`) | Who may call | Status codes |
+|---|---|---|---|
+| `requestMediaDescription` | `POST /media/{media_id}/description` | The photo's owner, and `advocate` and above in this legacy or in a legacy whose gallery holds the photo | 202 with `description_status`; 403 an `admirer`; 404; 409 not a prepared photo (still being prepared, a recording or a captured page); 422; 429 over the limit, with `Retry-After` |
+| `removeMediaDescription` | `DELETE /media/{media_id}/description` | The member who asked for the description, and the photo's owner | 204; 403 any other reader; 404 not readable, or no description; 422 |
+
+- **Asking.** A request answers 202 with `description_status`. It is `queued` when this request started the work. When a description already exists (`ready`) or is on its way (`queued`, `waiting`), the answer is the current state, nothing is queued twice and the request does not count against the limit. A `failed` description can be asked again. The limit is 30 requests an hour per member.
+- **States.** `description_status` is `none`, `queued`, `waiting`, `ready` or `failed`, and is the same for everyone who can read the photo. `waiting` means no image-capable provider is available yet. The job waits rather than failing, and it resumes on its own. The photo itself is unaffected.
+- **Reading.** A `ready` description is read with `listDerivedTexts`, as a `description` item (see [Derived text](#derived-text)). Its `model` and `requested_by_user_id` say how it was made. The text is plain text: show it as such, and use it as the image's alternative text, falling back to the caption and then to "Photo".
+- **Removing.** `removeMediaDescription` deletes the description. After that a contributor may ask for a new one.
+- **Change log.** Descriptions are not in the snapshot, so asking or removing notes no World change.
+
+### Another member's photo on a story
+
+An author who is `advocate` or above may attach a prepared photo that another member placed in a gallery of one of the story's legacies, as an `illustration` only. The attach rule in [Upload, confirm and attach](#upload-confirm-and-attach) has this extra case, and the rules for the photo do not change:
+
+- **It grants nothing.** The reader of the story can open the photo only if they could already read it through a gallery. A reader who cannot is not told the photo exists. The author's attachment does not make the photo public, and a photo attached only to a `personal` story is still visible to no one else.
+- **The audience preview says so.** In `getStoryAudience`, a file the author does not own has `owned_by_other: true`, and its `gallery_audiences` lists the only legacies whose members can see it on the story. The web preview uses this to say that only those members can see the photo.
+- **The owner keeps control.** The photo's owner may detach it from any story they can read, with `detachMedia`. The author may too. Deleting the photo removes every attachment of it.
+- **Errors.** Attaching another member's photo in any role other than `illustration` is a 422. So is a photo that is in none of the story's galleries, which answers the same as one that does not exist.
+
+### Photo questions
+
+The house lens has one photo rule, `photo_untold`. It asks about a gallery photo that no visible story tells: one question per such photo, for any contributor who can see the photo, whoever uploaded it. Only prepared images that are not still being prepared count. Newer photos come first.
+
+- **The question** names no entity. Its `gap.media_id` is the photo, and the snapshot's `media` collection resolves it. The question text is in the question catalog and is reviewed as copy.
+- **Answer types.** A photo question offers `story` and `recording`, and not `conversation`, since the biographer cannot see the photo. Other questions are unchanged.
+- **Writing.** A `story` answer opens the new-story page with the photo as a pending illustration, marked "Not attached yet". The story is created, the photo is attached with `attachMedia` as an `illustration`, and then the answer is recorded. A photo that fails to attach leaves the draft in place and shows "Try again" on that photo.
+- **Saying it out loud.** A `recording` answer shows the photo above the question, and the recording capture is made with `illustrations` (below), so the photo is attached to the draft.
+
+### Recording captures with photos
+
+`createCapture` with `kind: "recording"` takes `illustrations`: up to ten media ids, in order, for the draft. Each must pass the attach rule above for the caller in the capture's legacy. A failure answers 422 before anything is stored. When the draft is made, each photo is attached after the recording's source, in order. A photo that no longer passes is skipped and logged, and the capture still succeeds. The draft stays author-only; the photos' own access rules still apply to everyone else. Page captures take no `illustrations`.
+
+### Inline images become attachments
+
+A photo used only inside a story body would otherwise have no attachment, so readers could not open it unless they were gallery members. When a story is saved, the server reads the body's image links to content (both the `/api/media/{id}/content` form and the storage form) and adds an `illustration` attachment for each inline image the author may attach under the rule above. It runs in the same transaction as the save, with no model call.
+
+- **Add only.** Removing an image from the body does not detach it, so an edit cannot quietly change what readers can open.
+- **Skipped, not failed.** An image that fails the rule, or that would take the story past 50 attachments, is skipped and counted in the log. The save still succeeds.
+- **Backfill.** A one-shot job, `story.inline_backfill`, applied the same rule to existing stories in batches. Running it again adds nothing.
+
+No client call is needed. A story's inline images appear in its `attachments` like any other.
 
 ## People and tellers
 

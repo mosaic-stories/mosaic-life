@@ -55,6 +55,62 @@ describe('AudiencePanel', () => {
     expect(screen.getByText('Only you can see this')).toBeInTheDocument();
   });
 
+  it('says only the gallery members can see another member’s photo', () => {
+    renderPanel({
+      audience: worldStoryAudienceFixture({
+        files: [
+          worldAudienceFileFixture({
+            filename: 'porch.jpg',
+            in_gallery: true,
+            owned_by_other: true,
+            gallery_audiences: [{ legacy_id: KAREN, legacy_name: 'Karen Ellis' }],
+          }),
+        ],
+      }),
+    });
+    const list = screen.getByTestId('gallery-audiences');
+    expect(list).toHaveTextContent('porch.jpg');
+    expect(list).toHaveTextContent('Only members of Karen Ellis can see this photo.');
+    expect(list).not.toHaveTextContent('is already in');
+  });
+
+  it('joins the galleries of another member’s photo held in two legacies', () => {
+    renderPanel({
+      audience: worldStoryAudienceFixture({
+        files: [
+          worldAudienceFileFixture({
+            in_gallery: true,
+            owned_by_other: true,
+            gallery_audiences: [
+              { legacy_id: KAREN, legacy_name: 'Karen Ellis' },
+              { legacy_id: PAT, legacy_name: 'Pat Doyle' },
+            ],
+          }),
+        ],
+      }),
+    });
+    expect(screen.getByTestId('gallery-audiences')).toHaveTextContent(
+      'Only members of Karen Ellis and Pat Doyle can see this photo.',
+    );
+  });
+
+  it('keeps the usual wording when the photo is the author’s own', () => {
+    renderPanel({
+      audience: worldStoryAudienceFixture({
+        files: [
+          worldAudienceFileFixture({
+            in_gallery: true,
+            owned_by_other: false,
+            gallery_audiences: [{ legacy_id: KAREN, legacy_name: 'Karen Ellis' }],
+          }),
+        ],
+      }),
+    });
+    const list = screen.getByTestId('gallery-audiences');
+    expect(list).toHaveTextContent('This photo is already in Karen Ellis’s gallery');
+    expect(list).not.toHaveTextContent('Only members of');
+  });
+
   it('lists each legacy, how it is reached, and the whole files before sharing', () => {
     renderPanel({
       visibility: 'private',

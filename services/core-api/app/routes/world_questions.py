@@ -27,6 +27,7 @@ from ..services.questions.read import find_open_question, read_questions
 from ..services.questions.respond import (
     create_question_conversation,
     is_own_story_in_legacy,
+    story_tells_photo_question,
 )
 from ..services.questions.responses import upsert_response
 from ..services.world_snapshot import etag_for, etag_matches
@@ -136,8 +137,10 @@ def _require_contributor(access: KnowledgeAccess) -> None:
         "question from the caller for good; `put_away` hides it for 30 days. Other "
         "members' questions and the legacy's knowledge are unchanged and no world "
         "change is recorded. Requires role `advocate` or above (403). 404 unless "
-        "`question_id` is among the caller's open questions, so replies cannot be "
-        "planted for arbitrary keys. 422 unless `story_id`, when given, is the "
+        "`question_id` is among the caller's open questions, or is the photo "
+        "question of a photo already attached to the caller's own `story_id` (an "
+        "attached photo closes its question), so replies cannot be planted for "
+        "arbitrary keys. 422 unless `story_id`, when given, is the "
         "caller's own story in this legacy."
     ),
     responses={
@@ -156,7 +159,24 @@ async def respond_to_question(
     with tracer.start_as_current_span("world.questions.respond") as span:
         span.set_attribute("legacy_id", str(access.legacy_id))
         span.set_attribute("response", body.response)
-        if await find_open_question(db, access, question_id) is None:
+        if await find_open_question(db, access, question_id) is None and not (
+            # A photo question closes when its photo is attached, which the
+            # editor does before it records the answer.
+            body.response == "answered"
+            and body.story_id is not None
+            and await is_own_story_in_legacy(
+                db,
+                user_id=access.user_id,
+                legacy_id=access.legacy_id,
+                story_id=body.story_id,
+            )
+            and await story_tells_photo_question(
+                db,
+                legacy_id=access.legacy_id,
+                story_id=body.story_id,
+                question_id=question_id,
+            )
+        ):
             raise HTTPException(status_code=404, detail=QUESTION_NOT_FOUND)
         if body.story_id is not None and not await is_own_story_in_legacy(
             db,

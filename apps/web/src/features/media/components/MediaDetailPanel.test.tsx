@@ -43,6 +43,18 @@ vi.mock('@/features/media/hooks/useMedia', async () => {
   };
 });
 
+// The World API reads and writes are covered in MediaDetailPanel.photo.test.tsx.
+vi.mock('@/features/media/hooks/usePhotoDetails', () => ({
+  useMediaDetail: () => ({ data: undefined }),
+  useMediaDescription: () => ({ text: null, isLoading: false }),
+  usePhotoActions: () => ({
+    updateDetails: { mutate: vi.fn(), isPending: false, isError: false },
+    retryPreparation: { mutate: vi.fn(), isPending: false, isError: false },
+    requestDescription: { mutate: vi.fn(), isPending: false, isError: false },
+    removeDescription: { mutate: vi.fn(), isPending: false, isError: false },
+  }),
+}));
+
 vi.mock('@/features/favorites/hooks/useFavorites', () => ({
   useFavoriteCheck: mocks.favoriteCheck,
 }));

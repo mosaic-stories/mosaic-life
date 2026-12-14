@@ -7,7 +7,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TypedDict, cast
-from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import BackgroundTasks, HTTPException
@@ -47,6 +46,7 @@ from .story_access import (
 from . import capture_rules
 from . import story_audience
 from .knowledge import remove_story_knowledge
+from .photos.inline import IMAGE_LINK_RE, storage_media_id, sync_inline_attachments
 from .subject_discovery import legacy_known_to
 from .world_changes import note_change, note_story_fanout
 from .story_version import create_version as create_story_version
@@ -66,35 +66,25 @@ PREVIEW_MAX_LENGTH = 200
 # Maximum length for a derived working title
 TITLE_MAX_LENGTH = 60
 
-MEDIA_OBJECT_PATH_RE = re.compile(r"^/users/[0-9a-fA-F-]+/([0-9a-fA-F-]{36})\.[^/]+$")
-
 
 def normalize_media_urls_for_story_content(content: str) -> str:
-    """Replace legacy direct S3 media URLs with stable API content URLs."""
+    """Replace legacy direct S3 media URLs with stable API content URLs.
+
+    Shares its image-link regex and storage-URL parsing with
+    ``photos.inline`` (photo-intake D10), so every link rewritten here is also
+    an inline image there.
+    """
 
     def _replace(match: re.Match[str]) -> str:
         alt_text = match.group(1)
-        url = match.group(2)
         title_part = match.group(3) or ""
-
-        try:
-            parsed = urlparse(url)
-        except ValueError:
+        media_id = storage_media_id(match.group(2))
+        if media_id is None:
             return match.group(0)
-
-        if parsed.scheme not in {"http", "https"}:
-            return match.group(0)
-
-        path_match = MEDIA_OBJECT_PATH_RE.match(parsed.path)
-        if not path_match:
-            return match.group(0)
-
-        media_id = path_match.group(1)
         stable_url = f"/api/media/{media_id}/content"
         return f"![{alt_text}]({stable_url}{title_part})"
 
-    image_link_re = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(\s+\"[^\"]*\")?\)")
-    return image_link_re.sub(_replace, content)
+    return IMAGE_LINK_RE.sub(_replace, content)
 
 
 # Role levels used for update authorization.
@@ -491,6 +481,11 @@ async def add_story(
         user_id=user_id,
         change_summary="Initial version",
     )
+
+    # Inline images become illustrations (photo-intake D10). The legacies and
+    # the story are flushed by now; the sync adds attachments in this
+    # transaction and notes story.updated beside the story.created below.
+    await sync_inline_attachments(db, story)
 
     for legacy_id in sorted(set(legacy_ids), key=str):
         note_change(db, legacy_id, "story.created", "story", story.id)
@@ -1455,7 +1450,8 @@ async def update_story(
     else:
         new_title = story.title
 
-    content_changed = new_title != story.title or new_content != story.content
+    body_changed = new_content != story.content
+    content_changed = new_title != story.title or body_changed
 
     # What the world change log cares about (design D2): title, visibility and
     # legacy associations. A content-only save notes nothing.
@@ -1520,6 +1516,15 @@ async def update_story(
     elif title_changed:
         for legacy_id in sorted(old_legacy_ids, key=str):
             note_change(db, legacy_id, "story.updated", "story", story.id)
+
+    if body_changed:
+        # Inline images become illustrations (photo-intake D10). The sync
+        # reads the story's legacies, so a changed set must be flushed and
+        # reloaded first; it never detaches and notes story.updated itself.
+        if data.legacies is not None:
+            await db.flush()
+            await db.refresh(story, ["legacy_associations"])
+        await sync_inline_attachments(db, story)
 
     story.updated_at = datetime.now(timezone.utc)
 

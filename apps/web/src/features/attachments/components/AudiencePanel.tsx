@@ -40,6 +40,13 @@ function galleryLine(audiences: WorldAudienceGalleryLegacy[]): string {
   )}, so their members can see it.`;
 }
 
+// A photo from another member's gallery: attaching it grants nothing, so only
+// the members of the gallery (or galleries) that hold it can see it here.
+function otherOwnerLine(audiences: WorldAudienceGalleryLegacy[]): string {
+  if (audiences.length === 0) return 'Only members of the gallery that holds it can see this photo.';
+  return `Only members of ${listNames(audiences.map((a) => a.legacy_name))} can see this photo.`;
+}
+
 function viaText(entry: WorldAudienceLegacy, all: WorldAudienceLegacy[]): string {
   if (entry.via !== 'link') return '';
   const from = all.find((a) => a.legacy_id === entry.via_legacy_id)?.legacy_name;
@@ -114,7 +121,7 @@ export function AudiencePanel({
   onConfirm,
 }: AudiencePanelProps) {
   const shown = conflict ?? audience;
-  const galleryFiles = shown?.files.filter((file) => file.in_gallery) ?? [];
+  const galleryFiles = shown?.files.filter((file) => file.in_gallery || file.owned_by_other) ?? [];
   const reachesOthers =
     shown !== undefined &&
     visibility !== 'personal' &&
@@ -174,7 +181,9 @@ export function AudiencePanel({
                 <li key={file.media_id} className="min-w-0 break-words text-sm text-neutral-600">
                   <span className="break-all font-medium text-neutral-800">{file.filename}</span>
                   {': '}
-                  {galleryLine(file.gallery_audiences)}
+                  {file.owned_by_other
+                    ? otherOwnerLine(file.gallery_audiences)
+                    : galleryLine(file.gallery_audiences)}
                 </li>
               ))}
             </ul>

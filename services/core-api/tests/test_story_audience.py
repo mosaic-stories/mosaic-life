@@ -545,6 +545,7 @@ class TestPreview:
         assert [a["legacy_id"] for a in after["audiences"]] == [str(scene.karen.id)]
         (file,) = after["files"]
         assert file["in_gallery"] is True
+        assert file["owned_by_other"] is False
         assert file["gallery_audiences"] == [
             {"legacy_id": str(garden.id), "legacy_name": "Garden"}
         ]
@@ -559,6 +560,34 @@ class TestPreview:
             True,
             "story_reader",
         )
+
+    async def test_another_members_gallery_photo_is_named_and_flagged(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        """photo-intake D7: the preview names the gallery that holds the photo
+        and marks it as not the author's, so the web can say who sees it."""
+        scene = await _scene(db_session)
+        with _seed():
+            photo = await _media(db_session, scene.member, galleries=(scene.karen,))
+            story = await _story(db_session, author=scene.author, legacy=scene.karen)
+            await db_session.commit()
+
+        attached = await client.put(
+            f"/api/world/v1/legacies/{scene.karen.id}/stories/{story.id}"
+            f"/attachments/{photo.id}",
+            json={"role": "illustration"},
+            headers=_h(scene.author),
+        )
+        assert attached.status_code == 200, attached.text
+
+        body = (await _preview(client, scene.author, scene.karen, story)).json()
+        (file,) = body["files"]
+        assert file["media_id"] == str(photo.id)
+        assert file["owned_by_other"] is True
+        assert file["in_gallery"] is True
+        assert file["gallery_audiences"] == [
+            {"legacy_id": str(scene.karen.id), "legacy_name": "Karen"}
+        ]
 
     async def test_only_the_author_previews(
         self, client: AsyncClient, db_session: AsyncSession

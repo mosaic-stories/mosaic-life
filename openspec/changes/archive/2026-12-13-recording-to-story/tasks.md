@@ -204,7 +204,7 @@ Depends on: 1–11.
 - [x] 12.7 [main] On staging:
   1. Choose "Say it out loud" on a question card, record, keep, and record that the question is gone from Overview and the draft begins with it.
   2. With `TRANSCRIPTION_PROVIDER: none`, record that a capture still opens an empty draft with the recording and the "not available" message.
-- [ ] 12.8 [main] Archive the change with `/opsx:archive` after the last PR merges
+- [x] 12.8 [main] Archive the change with `/opsx:archive` after the last PR merges
 
 ## Local verification on 2026-12-12
 

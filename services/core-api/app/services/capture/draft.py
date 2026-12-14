@@ -62,7 +62,7 @@ from ...models.job import (
 )
 from ...models.media import Media
 from ...models.story import Story
-from ...models.story_attachment import ROLE_SOURCE
+from ...models.story_attachment import ROLE_ILLUSTRATION, ROLE_SOURCE
 from ...schemas.associations import LegacyAssociationCreate
 from ...schemas.story import StoryCreate
 from ...schemas.teller import MemberTellerChoice, TellerChoice
@@ -218,6 +218,36 @@ async def _link_named_member(db: AsyncSession, capture: Capture) -> None:
         for person in people
     ):
         await member_person(db, choice.user_id, capture.user_id)
+
+
+async def _attach_illustrations(
+    db: AsyncSession, story: Story, capture: Capture
+) -> int:
+    """Attach the photos a recording capture named, in order; returns how many
+    were skipped (photo-intake D9).
+
+    Each goes through ``attach()`` as an ``illustration`` after the sources. A
+    photo that is gone, or that the member may no longer attach, is skipped and
+    counted: a photo never fails the capture. ``attach`` refuses before it
+    writes, so a skipped photo leaves nothing behind (no savepoint, which would
+    release the transaction's noted World changes early).
+    """
+    skipped = 0
+    for raw in capture.illustration_media_ids or []:
+        try:
+            media = await db.get(Media, UUID(str(raw)))
+        except ValueError:
+            media = None
+        if media is None:
+            skipped += 1
+            continue
+        try:
+            await attach(
+                db, story, media, ROLE_ILLUSTRATION, None, None, capture.user_id
+            )
+        except HTTPException:
+            skipped += 1
+    return skipped
 
 
 async def _apply_teller(db: AsyncSession, story: Story, capture: Capture) -> None:
@@ -404,11 +434,21 @@ async def _draft(
                 await db.flush()
                 for position, media in enumerate(pages):
                     await attach(db, story, media, ROLE_SOURCE, position, None, user_id)
+                skipped = await _attach_illustrations(db, story, current)
             except HTTPException as exc:
                 if exc.status_code in (403, 404):
                     raise CaptureNotAllowedError(str(exc.detail)) from exc
                 raise CaptureDraftError(str(exc.detail)) from exc
 
+            if skipped:
+                logger.info(
+                    "capture.illustrations_skipped",
+                    extra={
+                        "capture_id": str(capture_id),
+                        "story_id": str(story.id),
+                        "skipped": skipped,
+                    },
+                )
             await _apply_teller(db, story, current)
             if (
                 current.kind == "recording"

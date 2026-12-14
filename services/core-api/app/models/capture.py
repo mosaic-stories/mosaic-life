@@ -106,6 +106,11 @@ class Capture(Base):
         String(QUESTION_ID_MAX_LENGTH), nullable=True
     )
     question_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Photos a recording capture names, as a JSON list of media ids in order
+    # (photo-intake D9). Attached as illustrations when the draft is made.
+    illustration_media_ids: Mapped[list[str] | None] = mapped_column(
+        _Json, nullable=True
+    )
     # The current job, for diagnosis and status (no foreign key).
     job_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     drafted_by_hand: Mapped[bool] = mapped_column(

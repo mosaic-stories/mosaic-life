@@ -272,4 +272,5 @@ async def complete(
             media,
             legacy_id,
             in_gallery=await in_legacy_gallery(db, media.id, legacy_id),
+            viewer_id=media.owner_id,
         )

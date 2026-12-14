@@ -314,6 +314,7 @@ class TestCreationByPersonId:
             size_bytes=1,
             storage_path="user/x/p.jpg",
             confirmed_at=datetime.now(timezone.utc),
+            prepared_at=datetime.now(timezone.utc),
         )
         db_session.add_all([teller, tagged, photo])
         await db_session.flush()

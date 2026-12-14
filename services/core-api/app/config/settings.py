@@ -224,6 +224,13 @@ class Settings(BaseModel):
     # Longest image edge sent to the model.
     page_reading_max_edge_px: int = int(os.getenv("PAGE_READING_MAX_EDGE_PX", "1568"))
 
+    # Photo descriptions (photo-intake D6). A model alias from
+    # bedrock_models.yaml (or the provider's model id). The default lives in
+    # ``services.photos.describe.PHOTO_DESCRIPTION_MODEL_ID``.
+    photo_description_model_id: str = os.getenv(
+        "PHOTO_DESCRIPTION_MODEL_ID", "claude-haiku-5-5"
+    )
+
     # Internal API token for CronJob endpoints (cleanup, etc.)
     internal_api_token: str | None = os.getenv("INTERNAL_API_TOKEN")
 

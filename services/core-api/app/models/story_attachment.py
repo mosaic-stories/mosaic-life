@@ -1,9 +1,10 @@
 """A media item attached to a story, with a role, a position and an optional range.
 
 Each media item is attached to a story at most once. Attaching never adds the
-item to a legacy's gallery. Under the owner's decision (D2 (a)) only the
-author attaches, and only their own confirmed media, so ``added_by`` is always
-the media's owner; the read rule counts only such attachments. See the
+item to a legacy's gallery. Only the author attaches: their own confirmed media,
+or another member's gallery photo as an illustration (``photo-intake`` D7).
+``added_by`` is the attaching user, and the media read rule counts only
+attachments whose ``added_by`` is the media's owner. See the
 ``story-attachments`` OpenSpec change (D1, D2).
 """
 

@@ -13,6 +13,11 @@ The rules (design "Rules (house lens)"):
 * ``home_thin``: a visible residence is evidenced by exactly one readable story.
 * ``object_untold``: a visible object is evidenced by one readable story and has
   no ``description``.
+* ``photo_untold`` (photo-intake D8): a prepared image in the legacy's gallery
+  that the caller can see and that no story in the caller's view carries. Both
+  ``view.media`` and each story's ``attachments`` are already limited to what
+  the caller may read, so an attachment the caller cannot see neither removes
+  nor changes the question. It fires whoever uploaded the photo.
 * ``no_objects``: no visible object nodes.
 """
 
@@ -29,21 +34,30 @@ from ...schemas.world import WorldNode, WorldView
 from ..knowledge import IDENTITY_PREDICATE
 
 RESIDENCE_PLACE_TYPE = "residence"
+IMAGE_CONTENT_PREFIX = "image/"
 
 
 @dataclass(frozen=True)
 class GapCandidate:
     """A gap the caller's view shows, before ranking and wording.
 
-    ``node_id`` and ``entity`` are set only for rules that name an entity.
-    ``gathered_at`` is when the entity's identity claim was gathered (newest
-    first in ranking); it falls back to the node's creation time.
+    ``node_id`` and ``entity`` are set only for rules that name an entity, and
+    ``media_id`` only for ``photo_untold``. ``gathered_at`` orders candidates
+    within a rule (newest first): for an entity it is when its identity claim
+    was gathered, falling back to the node's creation time; for a photo it is
+    when the photo was added.
     """
 
     rule: str
     node_id: UUID | None = None
     entity: str | None = None
     gathered_at: datetime | None = None
+    media_id: UUID | None = None
+
+    @property
+    def subject(self) -> UUID | None:
+        """What the gap concerns, for its key: the node, else the photo."""
+        return self.node_id if self.node_id is not None else self.media_id
 
 
 def _stories_by_node(view: WorldView) -> dict[UUID, set[UUID]]:
@@ -116,6 +130,21 @@ def object_untold(
     ]
 
 
+def photo_untold(
+    view: WorldView, attrs: Mapping[UUID, Mapping[str, Any]]
+) -> list[GapCandidate]:
+    """A candidate per prepared gallery image that no story in the view carries."""
+    told = {a.media_id for s in view.stories for a in s.attachments}
+    return [
+        GapCandidate("photo_untold", gathered_at=m.created_at, media_id=m.id)
+        for m in view.media
+        if m.in_gallery
+        and m.content_type.lower().startswith(IMAGE_CONTENT_PREFIX)
+        and not m.preparing
+        and m.id not in told
+    ]
+
+
 def no_objects(
     view: WorldView, attrs: Mapping[UUID, Mapping[str, Any]]
 ) -> list[GapCandidate]:
@@ -133,5 +162,6 @@ def gap_candidates(
         *no_home(view, attrs),
         *home_thin(view, attrs),
         *object_untold(view, attrs),
+        *photo_untold(view, attrs),
         *no_objects(view, attrs),
     ]

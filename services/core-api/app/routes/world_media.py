@@ -1,9 +1,11 @@
 """Experimental World API media and story attachments.
 
-Seven operations under ``/api/world/v1/legacies/{legacy_id}`` (``story-attachments``
-design D5): ``createMediaUpload``, ``confirmMediaUpload``, ``getMediaContent``,
-``listStoryAttachments``, ``getStoryAudience``, ``attachMedia`` and
-``detachMedia``. Writes need role
+Operations under ``/api/world/v1/legacies/{legacy_id}`` (``story-attachments``
+design D5, ``photo-intake`` D11): ``createMediaUpload``, ``confirmMediaUpload``,
+``getMediaContent``, ``listStoryAttachments``, ``getStoryAudience``,
+``attachMedia``, ``detachMedia``, ``getMedia``, ``updateMediaDetails``,
+``retryMediaPreparation``, ``requestMediaDescription`` and
+``removeMediaDescription``. Uploads and attachments need role
 ``advocate`` or above. The media read decision is ``media_access``'s; nothing
 here decides access on its own.
 """
@@ -30,6 +32,9 @@ from ..schemas.world import (
     WorldAttachment,
     WorldAttachmentList,
     WorldMedia,
+    WorldMediaDescriptionState,
+    WorldMediaDetail,
+    WorldMediaDetailsUpdate,
     WorldMediaUpload,
     WorldMediaUploadRequest,
     WorldStoryAudience,
@@ -40,6 +45,7 @@ from ..services import attachments as attachments_service
 from ..services import media as media_service
 from ..services import story_audience as story_audience_service
 from ..services import world_media as world_media_service
+from ..services.ai_rate_limit import AIRateLimitError
 from ..services.knowledge_read import KnowledgeAccess
 from ..services.media_access import require_media_owner, require_media_read
 from ..services.story_access import require_story_read_access
@@ -57,7 +63,7 @@ tracer = trace.get_tracer("core-api.world")
 
 CONTRIBUTE_FORBIDDEN = "Your role does not allow adding media"
 MEDIA_NOT_FOUND = world_media_service.MEDIA_NOT_FOUND
-NOT_YOUR_MEDIA = "You can only attach media you uploaded"
+NOT_YOUR_MEDIA = attachments_service.MEDIA_NOT_ATTACHABLE
 
 _EXPERIMENTAL = {"x-experimental": True}
 _WRITE_RESPONSES: dict[int | str, dict[str, str]] = {
@@ -157,7 +163,9 @@ async def confirm_media_upload(
         in_gallery = await world_media_service.in_legacy_gallery(
             db, media.id, access.legacy_id
         )
-        return world_media(media, access.legacy_id, in_gallery=in_gallery)
+        return world_media(
+            media, access.legacy_id, in_gallery=in_gallery, viewer_id=access.user_id
+        )
 
 
 @router.get(
@@ -208,6 +216,198 @@ async def get_media_content(
     )
     response.headers["Cache-Control"] = PRIVATE_NO_STORE
     return response
+
+
+@router.get(
+    "/media/{media_id}",
+    operation_id="getMedia",
+    response_model=WorldMediaDetail,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(private_no_store)],
+    summary="Read one media item (experimental)",
+    description=(
+        "**Experimental.** One media item as the caller may see it in this "
+        "legacy. For the uploader only, it also says whether a new image is "
+        "still being prepared (`preparing`), whether preparing it failed "
+        "(`preparation_failed`) and the `suggestions` read from the file (a "
+        "date and a town-level place); other callers get neither, and no "
+        "suggestion field at all. Every caller gets `description_status` and, "
+        "for themselves, `can_describe` and `can_remove_description`. 404 for "
+        "an item the caller may not read, "
+        "including another member's image that is not yet prepared, and for "
+        "one that is neither in this legacy's gallery nor attached to a story "
+        "of this legacy that the caller can read (the uploader may always read "
+        "an item started through this legacy)."
+    ),
+    responses={404: {"description": "No such media in this legacy, or not readable"}},
+    openapi_extra=_EXPERIMENTAL,
+)
+async def get_media(
+    media_id: UUID,
+    access: KnowledgeAccess = Depends(world_access),
+    db: AsyncSession = Depends(get_db),
+) -> WorldMediaDetail:
+    with tracer.start_as_current_span("world.media.get") as span:
+        span.set_attribute("legacy_id", str(access.legacy_id))
+        span.set_attribute("media_id", str(media_id))
+        return await world_media_service.get_media_detail(db, access, media_id)
+
+
+@router.patch(
+    "/media/{media_id}/details",
+    operation_id="updateMediaDetails",
+    response_model=WorldMediaDetail,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(private_no_store)],
+    summary="Change a photo's caption, date or place (experimental)",
+    description=(
+        "**Experimental.** Changes the fields sent: `caption`, `date_taken` and "
+        "`location` (`null` clears one). Allowed for the uploader and for "
+        "non-pending members of a legacy whose gallery holds the item. "
+        "`dismiss` removes a suggestion (`taken_on` or `place`) for good and is "
+        "for the uploader only (403). To use a suggestion, send its value as "
+        "`date_taken` or `location` and name it in `dismiss`, in one call. "
+        "Notes `media.updated`. 404 for an item the caller may not read in "
+        "this legacy; 403 for a reader who may not change it."
+    ),
+    responses={
+        403: {"description": "May read but not change the item, or not the uploader"},
+        404: {"description": "No such media in this legacy, or not readable"},
+    },
+    openapi_extra=_EXPERIMENTAL,
+)
+async def update_media_details(
+    media_id: UUID,
+    data: WorldMediaDetailsUpdate,
+    access: KnowledgeAccess = Depends(world_access),
+    db: AsyncSession = Depends(get_db),
+) -> WorldMediaDetail:
+    with tracer.start_as_current_span("world.media.details") as span:
+        span.set_attribute("legacy_id", str(access.legacy_id))
+        span.set_attribute("media_id", str(media_id))
+        span.set_attribute("dismissed", len(data.dismiss))
+        return await world_media_service.update_media_details(
+            db, access, media_id, data
+        )
+
+
+@router.post(
+    "/media/{media_id}/preparation",
+    operation_id="retryMediaPreparation",
+    response_model=WorldMediaDetail,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(private_no_store)],
+    summary="Try preparing a photo again (experimental)",
+    description=(
+        "**Experimental.** For the uploader of a photo whose preparation "
+        "failed (`preparation_failed` from `getMedia`): runs preparation again. "
+        "The photo is released to others if it succeeds. 409 when the photo is "
+        "not in that state (already prepared, still being prepared, or not yet "
+        "confirmed). 403 for a reader who is not the uploader; 404 for an item "
+        "the caller may not read in this legacy."
+    ),
+    responses={
+        403: {"description": "Not the uploader"},
+        404: {"description": "No such media in this legacy, or not readable"},
+        409: {"description": "Preparation has not failed"},
+    },
+    openapi_extra=_EXPERIMENTAL,
+)
+async def retry_media_preparation(
+    media_id: UUID,
+    access: KnowledgeAccess = Depends(world_access),
+    db: AsyncSession = Depends(get_db),
+) -> WorldMediaDetail:
+    with tracer.start_as_current_span("world.media.retry_preparation") as span:
+        span.set_attribute("legacy_id", str(access.legacy_id))
+        span.set_attribute("media_id", str(media_id))
+        return await world_media_service.retry_preparation(db, access, media_id)
+
+
+@router.post(
+    "/media/{media_id}/description",
+    operation_id="requestMediaDescription",
+    response_model=WorldMediaDescriptionState,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(private_no_store)],
+    summary="Ask for a photo's description (experimental)",
+    description=(
+        "**Experimental.** Asks for a short description of what a photo shows, "
+        "written from the image alone and labelled as written by a machine. "
+        "Allowed for the photo's owner and for members who are `advocate` or "
+        "above in this legacy or in a legacy whose gallery holds the photo "
+        "(403 for an `admirer`). Answers 202 with `description_status`: "
+        "`queued` when a request was made now, or the current state when a "
+        "description already exists (`ready`) or is on its way (`queued`, "
+        "`waiting`); nothing is queued twice and nothing counts against the "
+        "limit then. `waiting` means no image-capable provider is available "
+        "yet; the photo is unaffected. A `failed` request is asked again. Read "
+        "a `ready` description with `listDerivedTexts`. 409 for an item that "
+        "is not a prepared photo (still being prepared, a recording, a "
+        "captured page). 429 with `Retry-After` when the caller is over the "
+        "hourly limit. 404 for an item the caller may not read in this legacy."
+    ),
+    responses={
+        403: {"description": "Not the owner and below `advocate`"},
+        404: {"description": "No such media in this legacy, or not readable"},
+        409: {"description": "Not a prepared photo"},
+        429: {"description": "Over the description limit; see `Retry-After`"},
+    },
+    openapi_extra=_EXPERIMENTAL,
+)
+async def request_media_description(
+    media_id: UUID,
+    access: KnowledgeAccess = Depends(world_access),
+    db: AsyncSession = Depends(get_db),
+) -> WorldMediaDescriptionState:
+    with tracer.start_as_current_span("world.media.describe") as span:
+        span.set_attribute("legacy_id", str(access.legacy_id))
+        span.set_attribute("media_id", str(media_id))
+        try:
+            result = await world_media_service.request_media_description(
+                db, access, media_id
+            )
+        except AIRateLimitError as exc:
+            span.set_attribute("outcome", "rate_limited")
+            raise HTTPException(
+                status_code=429,
+                detail=str(exc),
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+            ) from exc
+        span.set_attribute("outcome", result.description_status)
+        return result
+
+
+@router.delete(
+    "/media/{media_id}/description",
+    operation_id="removeMediaDescription",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    dependencies=[Depends(private_no_store)],
+    summary="Remove a photo's description (experimental)",
+    description=(
+        "**Experimental.** Removes the photo's description, after which a "
+        "contributor may ask for a new one. Allowed for the member who asked "
+        "for it and for the photo's owner; any other reader gets 403. 404 for "
+        "an item the caller may not read in this legacy, and for a photo with "
+        "no description."
+    ),
+    responses={
+        403: {"description": "Neither the member who asked nor the owner"},
+        404: {"description": "No such media in this legacy, or no description"},
+    },
+    openapi_extra=_EXPERIMENTAL,
+)
+async def remove_media_description(
+    media_id: UUID,
+    access: KnowledgeAccess = Depends(world_access),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    with tracer.start_as_current_span("world.media.describe_remove") as span:
+        span.set_attribute("legacy_id", str(access.legacy_id))
+        span.set_attribute("media_id", str(media_id))
+        await world_media_service.remove_media_description(db, access, media_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 async def _story_in_legacy(
@@ -318,14 +518,19 @@ async def get_story_audience(
     description=(
         "**Experimental.** Attaches one of the caller's own confirmed media items "
         "to the caller's story in this legacy, or updates the existing "
-        "attachment. Omit `position` to append. Attaching never adds the item to "
-        "a gallery. Requires role `advocate` or above (403). 403 for a story "
-        "written by someone else; 404 for a story not in this legacy or another "
-        "author's draft. 422 for a malformed range, a story already holding 50 "
-        "attachments, an unconfirmed item, and for an item that does not exist or "
-        "is not the caller's, with the same answer for both. 422 also for a "
-        "`source` on a public story or a `source` that is legacy artwork: a "
-        "capture is never placed publicly."
+        "attachment. The caller may also attach, as an `illustration` only, a "
+        "prepared photo another member placed in the gallery of one of the "
+        "story's legacies that the caller can see; that attachment grants no "
+        "one access to the photo. Omit `position` to append. Attaching never "
+        "adds the item to a gallery. Requires role `advocate` or above (403). "
+        "403 for a story written by someone else; 404 for a story not in this "
+        "legacy or another author's draft. 422 for a malformed range, a story "
+        "already holding 50 attachments, an unconfirmed item, another member's "
+        "photo in another role, a recording or captured page that is not the "
+        "caller's, and for an item that does not exist, that the caller cannot "
+        "see, or that is in none of the story's galleries, with the same answer "
+        "for all three. 422 also for a `source` on a public story or a `source` "
+        "that is legacy artwork: a capture is never placed publicly."
     ),
     responses={
         **_WRITE_RESPONSES,
@@ -353,9 +558,10 @@ async def attach_media(
         media = (
             await db.execute(select(Media).where(Media.id == media_id))
         ).scalar_one_or_none()
-        # A missing item and someone else's item answer alike (422), so the
-        # route does not reveal which media ids exist.
-        if media is None or media.owner_id != access.user_id:
+        # A missing item answers like one the caller may not read or attach
+        # (422, the same detail from attach()), so the route does not reveal
+        # which media ids exist.
+        if media is None:
             raise HTTPException(status_code=422, detail=NOT_YOUR_MEDIA)
         row = await attachments_service.attach(
             db, story, media, data.role, data.position, data.range, access.user_id
@@ -373,10 +579,12 @@ async def attach_media(
     summary="Detach media from a story (experimental)",
     description=(
         "**Experimental.** Removes one attachment. The media item is not deleted "
-        "and stays where it was, in any gallery and with its owner. Requires role "
-        "`advocate` or above (403). 403 for a story written by someone else; 404 "
-        "for a story not in this legacy, another author's draft, or an item that "
-        "is not attached."
+        "and stays where it was, in any gallery and with its owner. The story's "
+        "author may detach any item; the item's owner may detach it from any "
+        "story they can read. Requires role `advocate` or above (403). 403 for a "
+        "story written by someone else when the caller does not own the item; "
+        "404 for a story not in this legacy, another author's draft, or an item "
+        "that is not attached."
     ),
     responses={
         **_WRITE_RESPONSES,
@@ -401,6 +609,7 @@ async def detach_media(
             story_id,
             access.user_id,
             action="detach media from",
+            detach_media_id=media_id,
         )
         media = (
             await db.execute(select(Media).where(Media.id == media_id))

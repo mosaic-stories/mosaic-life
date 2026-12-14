@@ -24,6 +24,9 @@ from .jobs.worker import JobWorker
 from .services.capture import sweep_media as _sweep_media  # noqa: F401
 from .services.capture import recording as _recording  # noqa: F401
 from .services.capture import page_read as _page_read  # noqa: F401  (page.read)
+from .services.photos import details_job as _photo_details  # noqa: F401  (photo.details)
+from .services.photos import describe as _photo_describe  # noqa: F401  (photo.describe)
+from .services.photos import inline_backfill as _inline_backfill  # noqa: F401  (story.inline_backfill)
 from .observability.tracing import configure_tracing
 from .services.media_storage_cleanup import run_storage_cleanup_worker
 from .health import router as health_router

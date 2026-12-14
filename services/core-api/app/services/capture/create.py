@@ -42,7 +42,7 @@ from ...models.capture import (
 from ...models.job import WAIT_NO_PROVIDER, Job
 from ...models.media import Media
 from ...models.story import Story
-from ...models.story_attachment import StoryAttachment
+from ...models.story_attachment import ROLE_ILLUSTRATION, StoryAttachment
 from ...schemas.world import (
     RecordingCaptureCreate,
     TranscriptState,
@@ -51,7 +51,8 @@ from ...schemas.world import (
     WorldCapturePage,
 )
 from ..ai_rate_limit import AIRateLimitError, enforce_ai_rate_limit
-from ..capture_rules import mark_capture_sources
+from ..attachments import MEDIA_NOT_ATTACHABLE, media_attach_refusal
+from ..capture_rules import is_capture_source, mark_capture_sources
 from ..knowledge_read import KnowledgeAccess
 from ..questions.read import find_open_question
 from ...jobs import enqueue
@@ -185,6 +186,36 @@ async def _validate_pages(
         raise HTTPException(status_code=422, detail=PAGE_ALREADY_SHARED)
 
 
+async def _validate_illustrations(
+    db: AsyncSession, access: KnowledgeAccess, media_ids: Sequence[UUID]
+) -> None:
+    """422 unless the member may attach each photo to a story in this legacy.
+
+    The attach rule for a story that does not exist yet
+    (``media_attach_refusal``, photo-intake D7), as an ``illustration``. A
+    missing id and a photo the member may not read get the same answer, and
+    capture material is never an illustration. Reads only, so a refusal writes
+    nothing.
+    """
+    for media_id in media_ids:
+        media = await db.get(Media, media_id)
+        refusal = (
+            MEDIA_NOT_ATTACHABLE
+            if media is None
+            else await media_attach_refusal(
+                db, media, access.user_id, [access.legacy_id], role=ROLE_ILLUSTRATION
+            )
+        )
+        if (
+            refusal is None
+            and media is not None
+            and await is_capture_source(db, media.id)
+        ):
+            refusal = MEDIA_NOT_ATTACHABLE
+        if refusal is not None:
+            raise HTTPException(status_code=422, detail=refusal)
+
+
 async def create_capture(
     db: AsyncSession,
     access: KnowledgeAccess,
@@ -235,6 +266,11 @@ async def create_capture(
         else:
             await _validate_pages(db, access, media_ids)
 
+        illustration_ids: list[str] = []
+        if isinstance(data, RecordingCaptureCreate):
+            await _validate_illustrations(db, access, data.illustrations)
+            illustration_ids = [str(media_id) for media_id in data.illustrations]
+
         question_text: str | None = None
         if data.question_id is not None:
             question = await find_open_question(db, access, data.question_id)
@@ -260,6 +296,7 @@ async def create_capture(
                 transcript_status="pending" if recording else None,
                 status=STATUS_PENDING,
                 teller_choice=teller_choice,
+                illustration_media_ids=illustration_ids or None,
                 question_id=data.question_id,
                 question_text=question_text,
             )

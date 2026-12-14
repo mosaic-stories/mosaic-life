@@ -94,6 +94,13 @@ class MediaSummary(BaseModel):
     tags: list[TagResponse] = Field(default_factory=list)
     people: list[MediaPersonResponse] = Field(default_factory=list)
     created_at: datetime
+    preparing: bool = Field(
+        default=False,
+        description=(
+            "True only for the requesting owner's own image that is still held "
+            "back (photo.details has not released it). False for everyone else."
+        ),
+    )
 
     model_config = {"from_attributes": True}
 

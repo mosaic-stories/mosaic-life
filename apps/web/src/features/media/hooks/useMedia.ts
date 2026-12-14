@@ -1,4 +1,5 @@
 // TanStack Query hooks for media
+import { useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   addMediaLegacyAssociation,
@@ -25,6 +26,31 @@ import {
 } from '@/features/media/api/media';
 import { legacyKeys } from '@/features/legacy/hooks/useLegacies';
 
+/** How often the gallery refreshes while the viewer has photos being prepared. */
+export const MEDIA_PREPARING_POLL_MS = 3000;
+
+/**
+ * The longest one polling session lasts. A photo whose preparation failed stays
+ * `preparing` in the list for its uploader, so without a cap the gallery would
+ * poll for as long as it is open. The photo's detail panel shows the failure
+ * and refreshes the list itself once a retry settles.
+ */
+export const MEDIA_POLL_WINDOW_MS = 2 * 60 * 1000;
+
+/**
+ * Poll only while some item is still held back for its owner, and only for
+ * `MEDIA_POLL_WINDOW_MS` after polling began (`startedAt`, epoch ms).
+ */
+export function mediaRefetchInterval(
+  items: MediaItem[] | undefined,
+  startedAt?: number,
+  now: number = Date.now(),
+): number | false {
+  if (!items?.some((item) => item.preparing)) return false;
+  if (startedAt !== undefined && now - startedAt >= MEDIA_POLL_WINDOW_MS) return false;
+  return MEDIA_PREPARING_POLL_MS;
+}
+
 export const mediaKeys = {
   all: ['media'] as const,
   lists: () => [...mediaKeys.all, 'list'] as const,
@@ -37,9 +63,22 @@ export const mediaKeys = {
  * @param options - Query options including enabled flag
  */
 export function useMedia(legacyId?: string, options?: { enabled?: boolean }) {
+  // When the current run of polling began; cleared once nothing is preparing,
+  // so a later upload gets a fresh window.
+  const pollStartedAt = useRef<number | null>(null);
   return useQuery({
     queryKey: mediaKeys.list(legacyId),
     queryFn: () => listMedia(legacyId),
+    // A new photo is held back until its details are read: refresh until released.
+    refetchInterval: (query) => {
+      if (!query.state.data?.some((item) => item.preparing)) {
+        pollStartedAt.current = null;
+        return false;
+      }
+      pollStartedAt.current ??= Date.now();
+      return mediaRefetchInterval(query.state.data, pollStartedAt.current);
+    },
+    refetchIntervalInBackground: false,
     // Only fetch when enabled (defaults to true for backwards compatibility)
     enabled: options?.enabled ?? true,
   });
